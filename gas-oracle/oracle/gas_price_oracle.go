@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-service/retry"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/ethereum-optimism/optimism/gas-oracle/bindings"
@@ -35,17 +36,16 @@ var (
 
 // GasPriceOracle manages a hot key that can update the L2 Gas Price
 type GasPriceOracle struct {
-	l1ChainID  *big.Int
-	l2ChainID  *big.Int
-	ctx        context.Context
-	stop       chan struct{}
-	contract   *bindings.GasPriceOracle
-	l2Backend  DeployContractBackend
-	l1Backend  bind.ContractTransactor
+	l1ChainID *big.Int
+	l2ChainID *big.Int
+	ctx       context.Context
+	cancel    context.CancelFunc
+	contract  *bindings.GasPriceOracle
+	l2Backend DeployContractBackend
+
 	tokenRatio *tokenratio.Client
 	config     *Config
-	// awsSigner is initialized at startup when the aws-kms hsm provider is selected.
-	awsSigner *hsm.AWSKMSSigner
+	makeOpts   func(context.Context) *bind.TransactOpts
 }
 
 // Start runs the GasPriceOracle
@@ -75,19 +75,19 @@ func (g *GasPriceOracle) Start() error {
 }
 
 func (g *GasPriceOracle) Stop() {
-	close(g.stop)
+	g.cancel()
 }
 
 func (g *GasPriceOracle) Wait() {
-	<-g.stop
+	<-g.ctx.Done()
 }
 
 // ensure makes sure that the configured private key is the operator
 // of the `GasPriceOracle`. If it is not the operator, then it will
 // not be able to make updates to the token ratio.
-func (g *GasPriceOracle) ensure() error {
-	operator, err := g.contract.Operator(&bind.CallOpts{
-		Context: g.ctx,
+func (g *GasPriceOracle) ensure(ctx context.Context) error {
+	operator, err := readStartupValue(ctx, "L2 operator", func(ctx context.Context) (common.Address, error) {
+		return g.contract.Operator(&bind.CallOpts{Context: ctx})
 	})
 	if err != nil {
 		return err
@@ -105,59 +105,76 @@ func (g *GasPriceOracle) ensure() error {
 	return nil
 }
 
+const (
+	rpcTimeout    = 10 * time.Second
+	updateTimeout = 30 * time.Second
+)
+
 func (g *GasPriceOracle) TokenRatioLoop() {
 	timer := time.NewTicker(time.Duration(g.config.TokenRatioEpochLengthSeconds) * time.Second)
 	defer timer.Stop()
-
-	updateTokenRatio, err := wrapUpdateTokenRatio(g.l1Backend, g.l2Backend, g.tokenRatio, g.config, g.awsSigner)
-	if err != nil {
-		panic(err)
-	}
 	for {
 		select {
 		case <-timer.C:
-			if err := updateTokenRatio(); err != nil {
+			ctx, cancel := context.WithTimeout(g.ctx, updateTimeout)
+			err := g.updateTokenRatio(ctx, g.makeOpts(ctx))
+			cancel()
+			if err != nil {
 				log.Error("cannot update tokenRatio", "message", err)
 			}
 		case <-g.ctx.Done():
-			g.Stop()
+			return
 		}
 	}
 }
 
 // NewGasPriceOracle creates a new GasPriceOracle based on a Config
-func NewGasPriceOracle(cfg *Config) (*GasPriceOracle, error) {
+func NewGasPriceOracle(cfg *Config) (_ *GasPriceOracle, err error) {
 	if err := cfg.CheckSigner(); err != nil {
 		return nil, fmt.Errorf("invalid signer config: %w", err)
 	}
 
-	tokenRatioClient, err := NewTokenRatioClient(cfg.EthereumHttpUrl, cfg.LayerTwoHttpUrl, cfg.TokenRatioCexURL, cfg.TokenRatioDexURL,
-		cfg.TokenRatioUpdateFrequencySecond)
+	if !(cfg.TokenRatioScalar > 0) || math.IsInf(cfg.TokenRatioScalar, 0) {
+		return nil, errors.New("token ratio scalar must be positive and finite")
+	}
+	if cfg.TokenRatioEpochLengthSeconds == 0 || cfg.TokenRatioEpochLengthSeconds > uint64(math.MaxInt64/int64(time.Second)) {
+		return nil, errors.New("invalid token ratio epoch length")
+	}
+	startup, stopStartup := context.WithTimeout(context.Background(), 90*time.Second)
+	defer stopStartup()
+	backends, err := dialBackends(startup, cfg.EthereumHttpUrl, cfg.LayerTwoHttpUrl)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	context.AfterFunc(ctx, func() {
+		backends.l1Client.Close()
+		backends.l2Client.Close()
+	})
+	defer func() {
+		if err != nil {
+			cancel()
+		}
+	}()
+
+	l2ChainID, err := readStartupValue(startup, "L2 chain ID", backends.l2Client.ChainID)
+	if err != nil {
+		return nil, err
+	}
+	l1ChainID, err := readStartupValue(startup, "L1 chain ID", backends.l1Client.ChainID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Ensure that we can actually connect to both backends
-	log.Info("Connecting to layer two")
-	if err := ensureConnection(tokenRatioClient.l2Client); err != nil {
-		log.Error("Unable to connect to layer two")
-		return nil, err
-	}
-	log.Info("Connecting to layer one")
-	if err := ensureConnection(tokenRatioClient.l1Client); err != nil {
-		log.Error("Unable to connect to layer one")
-		return nil, err
-	}
-
 	address := cfg.GasPriceOracleAddress
-	contract, err := bindings.NewGasPriceOracle(address, tokenRatioClient.l2Client)
+	contract, err := bindings.NewGasPriceOracle(address, backends.l2Client)
 	if err != nil {
 		return nil, err
 	}
 
 	// Fetch the current gas price to use as the current price
-	currentPrice, err := contract.GasPrice(&bind.CallOpts{
-		Context: context.Background(),
+	currentPrice, err := readStartupValue(startup, "L2 gasPrice", func(ctx context.Context) (*big.Int, error) {
+		return contract.GasPrice(&bind.CallOpts{Context: ctx})
 	})
 	if err != nil {
 		return nil, err
@@ -165,15 +182,6 @@ func NewGasPriceOracle(cfg *Config) (*GasPriceOracle, error) {
 
 	// Create a gas pricer for the gas price updater
 	log.Info("Creating GasPricer", "currentPrice", currentPrice)
-
-	l2ChainID, err := tokenRatioClient.l2Client.ChainID(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	l1ChainID, err := tokenRatioClient.l1Client.ChainID(context.Background())
-	if err != nil {
-		return nil, err
-	}
 
 	if cfg.L2ChainID != nil {
 		if cfg.L2ChainID.Cmp(l2ChainID) != 0 {
@@ -199,26 +207,21 @@ func NewGasPriceOracle(cfg *Config) (*GasPriceOracle, error) {
 
 	log.Info("Creating GasPriceUpdater")
 
-	if err != nil {
-		return nil, err
-	}
-
 	gpo := GasPriceOracle{
-		l2ChainID:  l2ChainID,
-		l1ChainID:  l1ChainID,
-		ctx:        context.Background(),
-		stop:       make(chan struct{}),
-		contract:   contract,
-		config:     cfg,
-		l2Backend:  tokenRatioClient.l2Client,
-		l1Backend:  tokenRatioClient.l1Client,
-		tokenRatio: tokenRatioClient.tokenRatio,
+		l2ChainID: l2ChainID,
+		l1ChainID: l1ChainID,
+		ctx:       ctx,
+		cancel:    cancel,
+		contract:  contract,
+		config:    cfg,
+		l2Backend: backends.l2Client,
 	}
 
 	// Initialize the AWS KMS signer synchronously so that configuration, permission
 	// and address problems fail startup instead of the background update loop.
+	var awsSigner *hsm.AWSKMSSigner
 	if cfg.useAWSKMS() {
-		signer, err := hsm.NewAWSKMSSigner(context.Background(), hsm.AWSKMSConfig{
+		signer, err := hsm.NewAWSKMSSigner(startup, hsm.AWSKMSConfig{
 			KeyARN:          cfg.AWSKMSKeyID,
 			ExpectedAddress: cfg.HsmAddress,
 			Timeout:         hsm.DefaultAWSKMSTimeout,
@@ -227,31 +230,49 @@ func NewGasPriceOracle(cfg *Config) (*GasPriceOracle, error) {
 		if err != nil {
 			return nil, fmt.Errorf("could not init aws kms signer: %w", err)
 		}
-		gpo.awsSigner = signer
+		awsSigner = signer
 	}
 
-	if err := gpo.ensure(); err != nil {
+	if err := gpo.ensure(startup); err != nil {
 		return nil, err
 	}
 
+	gpo.makeOpts, err = newTransactOpts(ctx, cfg, awsSigner)
+	if err != nil {
+		return nil, err
+	}
+
+	onchain, err := readStartupValue(startup, "L2 tokenRatio", func(ctx context.Context) (*big.Int, error) {
+		return contract.TokenRatio(&bind.CallOpts{Context: ctx})
+	})
+	if err != nil {
+		return nil, err
+	}
+	value, _ := onchain.Float64()
+	baseline := value / cfg.TokenRatioScalar
+	if math.IsInf(baseline, 0) {
+		return nil, errors.New("invalid on-chain token ratio baseline")
+	}
+	gpo.tokenRatio = tokenratio.NewClientWithBaseline(ctx, cfg.TokenRatioCexURL, cfg.TokenRatioDexURL, cfg.TokenRatioUpdateFrequencySecond, baseline)
+	if gpo.tokenRatio == nil {
+		return nil, errors.New("invalid token price client")
+	}
 	return &gpo, nil
 }
 
-// Ensure that we can actually connect
-func ensureConnection(client *ethclient.Client) error {
-	t := time.NewTicker(1 * time.Second)
-	retries := 0
-	defer t.Stop()
-	for ; true; <-t.C {
-		_, err := client.ChainID(context.Background())
-		if err == nil {
-			break
-		} else {
-			retries += 1
-			if retries > 90 {
-				return err
-			}
+// Retry transient startup failures within the overall startup deadline.
+func readStartupValue[T any](ctx context.Context, name string, read func(context.Context) (T, error)) (T, error) {
+	value, err := retry.Do(ctx, 91, retry.Fixed(time.Second), func() (T, error) {
+		request, cancel := context.WithTimeout(ctx, rpcTimeout)
+		defer cancel()
+		value, err := read(request)
+		if err != nil {
+			log.Warn("startup RPC failed", "operation", name, "err", err)
 		}
+		return value, err
+	})
+	if err != nil {
+		return value, fmt.Errorf("%s: %w", name, err)
 	}
-	return nil
+	return value, nil
 }
