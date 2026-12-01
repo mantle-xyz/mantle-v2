@@ -4116,4 +4116,118 @@ mod tests {
             "expected TxGasLimitGreaterThanCap, got {err:?}",
         );
     }
+
+    // ---- End to end: a Mantle user transaction with its gas and fee accounting pinned ----
+
+    /// Gas used, whether the call succeeded, and the balances of the caller, the beneficiary and
+    /// the base fee, L1 fee and operator fee vaults after the transaction.
+    type MantleUserTxOutcome = (u64, bool, [U256; 5]);
+
+    /// SSTORE(0, 0) on a slot holding 1, then STOP: succeeds with an SSTORE refund.
+    const CLEAR_SLOT: &[u8] = &[0x60, 0x00, 0x60, 0x00, 0x55, 0x00];
+    /// REVERT(0, 0).
+    const REVERT: &[u8] = &[0x60, 0x00, 0x60, 0x00, 0xfd];
+    /// INVALID: halts and consumes all gas.
+    const INVALID: &[u8] = &[0xfe];
+
+    /// Runs one non-deposit transaction calling `code` through the whole Mantle handler
+    /// (token-ratio gas, L1 cost, operator fee, execution, refund, fee distribution).
+    fn run_mantle_user_tx(spec: OpSpecId, code: &[u8]) -> MantleUserTxOutcome {
+        use revm::{ExecuteEvm, bytecode::Bytecode, primitives::TxKind};
+
+        let caller = Address::from([0x11; 20]);
+        let target = Address::from([0x42; 20]);
+        let beneficiary = Address::from([0xbe; 20]);
+
+        let mut db = InMemoryDB::default();
+        db.insert_account_info(
+            caller,
+            AccountInfo { balance: U256::from(10u128.pow(24)), ..Default::default() },
+        );
+        let target_code = Bytecode::new_raw(Bytes::from(code.to_vec()));
+        db.insert_account_info(
+            target,
+            AccountInfo {
+                code_hash: target_code.hash_slow(),
+                code: Some(target_code),
+                ..Default::default()
+            },
+        );
+        db.insert_account_storage(target, U256::ZERO, U256::from(1)).unwrap();
+        let l1_block = db.load_account(L1_BLOCK_CONTRACT).unwrap();
+        l1_block.storage.insert(L1_BASE_FEE_SLOT, U256::from(1_000_000_000u64));
+        // Before Arsia the L1 fee uses the overhead and scalar slots.
+        l1_block.storage.insert(L1_OVERHEAD_SLOT, U256::from(188u64));
+        l1_block.storage.insert(L1_SCALAR_SLOT, U256::from(684_000u64));
+        l1_block.storage.insert(ECOTONE_L1_BLOB_BASE_FEE_SLOT, U256::from(1_000_000_000u64));
+        // baseFeeScalar at bytes 16..20, blobBaseFeeScalar at bytes 20..24
+        l1_block.storage.insert(
+            ECOTONE_L1_FEE_SCALARS_SLOT,
+            (U256::from(1_368u64) << 96) | (U256::from(810_949u64) << 64),
+        );
+        // operatorFeeScalar at bytes 20..24, operatorFeeConstant at bytes 24..32
+        l1_block
+            .storage
+            .insert(OPERATOR_FEE_SCALARS_SLOT, (U256::from(2_000u64) << 64) | U256::from(1_000u64));
+        db.load_account(GAS_ORACLE_CONTRACT)
+            .unwrap()
+            .storage
+            .insert(TOKEN_RATIO_SLOT, U256::from(3_000u64));
+
+        let ctx = Context::op()
+            .with_db(db)
+            .modify_block_chained(|block| {
+                block.number = U256::from(1);
+                block.beneficiary = beneficiary;
+                block.basefee = 20_000_000;
+            })
+            .modify_tx_chained(|tx| {
+                tx.base.caller = caller;
+                tx.base.kind = TxKind::Call(target);
+                tx.base.gas_limit = 500_000_000;
+                tx.base.gas_price = 25_000_000;
+                tx.enveloped_tx = Some(Bytes::from(vec![0xab; 120]));
+            })
+            .modify_cfg_chained(|cfg| {
+                cfg.set_spec_and_mainnet_gas_params(spec);
+                // As alloy-op-evm's `evm_env_for_op` does for every Mantle block.
+                cfg.tx_gas_limit_cap = spec.tx_gas_limit_cap_override();
+            });
+
+        let out = ctx.build_op().replay().unwrap();
+        let balance = |address: Address| {
+            out.state.get(&address).map(|account| account.info.balance).unwrap_or_default()
+        };
+        (
+            out.result.tx_gas_used(),
+            out.result.is_success(),
+            [
+                balance(caller),
+                balance(beneficiary),
+                balance(BASE_FEE_RECIPIENT),
+                balance(L1_FEE_RECIPIENT),
+                balance(OPERATOR_FEE_RECIPIENT),
+            ],
+        )
+    }
+
+    /// Same gas and balances as v1.7.0's op-revm (`8a159aa77`, revm 41), where this test gives
+    /// identical results. Before Arsia, gas is scaled by the token ratio and the L1 fee is charged
+    /// as gas (so the L1 and operator fee vaults get nothing); from Arsia on, gas is not scaled
+    /// and the L1 and operator fees go to their vaults.
+    #[rstest]
+    #[case::isthmus_refund(OpSpecId::ISTHMUS, CLEAR_SLOT, (236_645_000, true, [999_999_994_083_875_000_000_000, 1_183_225_000_000_000, 4_732_900_000_000_000, 0, 0]))]
+    #[case::isthmus_revert(OpSpecId::ISTHMUS, REVERT, (236_045_000, false, [999_999_994_098_875_000_000_000, 1_180_225_000_000_000, 4_720_900_000_000_000, 0, 0]))]
+    #[case::isthmus_halt(OpSpecId::ISTHMUS, INVALID, (500_000_000, false, [999_999_987_500_000_000_000_000, 2_500_000_000_000_000, 10_000_000_000_000_000, 0, 0]))]
+    #[case::arsia_refund(OpSpecId::ARSIA, CLEAR_SLOT, (21_206, true, [999_999_999_749_614_508_799_000, 106_030_000_000, 424_120_000_000, 249_851_100_000_000, 4_241_201_000]))]
+    #[case::arsia_revert(OpSpecId::ARSIA, REVERT, (21_006, false, [999_999_999_749_619_548_799_000, 105_030_000_000, 420_120_000_000, 249_851_100_000_000, 4_201_201_000]))]
+    #[case::arsia_halt(OpSpecId::ARSIA, INVALID, (500_000_000, false, [999_999_987_150_148_899_999_000, 2_500_000_000_000_000, 10_000_000_000_000_000, 249_851_100_000_000, 100_000_000_001_000]))]
+    fn test_mantle_user_tx_end_to_end(
+        #[case] spec: OpSpecId,
+        #[case] code: &[u8],
+        #[case] expected: (u64, bool, [u128; 5]),
+    ) {
+        let (gas_used, success, balances) = expected;
+        assert_eq!(run_mantle_user_tx(spec, code), (gas_used, success, balances.map(U256::from)));
+    }
 }
