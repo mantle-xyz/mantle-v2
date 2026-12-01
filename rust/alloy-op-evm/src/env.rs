@@ -70,7 +70,7 @@ pub fn spec_by_timestamp_after_bedrock(chain_spec: impl OpHardforks, timestamp: 
     OpSpecId::BEDROCK
 }
 
-/// UPSTREAM-MIRROR(copy): alloy-evm@0.37.1 `alloy_evm::eth::env::EvmEnvInput`
+/// UPSTREAM-MIRROR(copy): alloy-evm@0.39.0 `alloy_evm::eth::env::EvmEnvInput`
 ///
 /// Omits upstream `excess_blob_gas` and `slot_number`; OP uses synthetic blob values and zero slot.
 /// Internal helper for constructing EVM environment from block header fields.
@@ -139,9 +139,11 @@ pub fn evm_env_for_op_next_block(
     )
 }
 
-/// UPSTREAM-MIRROR(copy): alloy-evm@0.37.1 `alloy_evm::eth::env::EvmEnv::for_eth`
+/// UPSTREAM-MIRROR(copy): alloy-evm@0.39.0 `alloy_evm::eth::env::EvmEnv::for_eth`
 ///
-/// Copies upstream environment construction with OP fork mapping and blob semantics.
+/// Copies upstream environment construction with OP fork mapping and blob semantics. Upstream
+/// sets `cfg_env.tx_gas_limit_cap` explicitly at Osaka; this leaves it unset and relies on revm's
+/// spec-derived EIP-7825 fallback, which `OpHandler::tx_gas` lifts for deposits.
 fn evm_env_for_op(
     input: EvmEnvInput,
     chain_spec: impl OpHardforks,
@@ -195,7 +197,7 @@ pub fn evm_env_for_op_payload(
     evm_env_for_op(input, chain_spec, chain_id)
 }
 
-/// [MANTLE] A fake Mantle chain spec with configurable fork activation. No published chain spec
+/// `[MANTLE]` A fake Mantle chain spec with configurable fork activation. No published chain spec
 /// sets `is_mantle()`, so the Mantle branch of the spec picker is only reachable through this.
 #[cfg(test)]
 #[derive(Debug)]
@@ -640,7 +642,7 @@ mod tests {
         }
     }
 
-    /// [MANTLE] The mirror of the test above for Mantle chains: their Osaka-level forks do not
+    /// `[MANTLE]` The mirror of the test above for Mantle chains: their Osaka-level forks do not
     /// activate EIP-7825, so the builder holds the cap open where revm would otherwise apply it.
     /// Isthmus is included because it reaches the same effective cap by a different route --
     /// revm's pre-Osaka default -- and the two must not disagree.
