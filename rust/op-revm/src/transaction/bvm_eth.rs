@@ -672,7 +672,7 @@ mod tests {
             enveloped_tx: None,
             deposit: DepositTransactionParts {
                 source_hash: B256::from([9u8; 32]),
-                mint: Some(0),
+                mint: Some(U256::ZERO),
                 is_system_transaction: false,
                 eth_value: Some(eth_value),
                 eth_tx_value: Some(eth_value),
@@ -1048,7 +1048,7 @@ mod tests {
         // Build deposit transaction parts
         let deposit = DepositTransactionParts {
             source_hash,
-            mint: Some(0),
+            mint: Some(U256::ZERO),
             is_system_transaction: false,
             eth_value: Some(eth_value),
             eth_tx_value: Some(eth_tx_value),
@@ -1428,7 +1428,7 @@ mod tests {
                 tx.base.gas_price = 0;
                 tx.base.data = Bytes::from(hex::decode("deadbeef01020304").unwrap());
                 tx.deposit.source_hash = B256::from([0x20; 32]);
-                tx.deposit.mint = Some(0);
+                tx.deposit.mint = Some(U256::ZERO);
                 tx.deposit.eth_value = Some(U256::from(0x38d7ea4c68000u128));
                 tx.deposit.eth_tx_value = Some(U256::from(0x38d7ea4c68000u128));
             });
@@ -1494,7 +1494,7 @@ mod tests {
                 tx.base.gas_price = 0;
                 tx.base.data = Bytes::from(hex::decode("deadbeef").unwrap());
                 tx.deposit.source_hash = B256::from([0x21; 32]);
-                tx.deposit.mint = Some(0);
+                tx.deposit.mint = Some(U256::ZERO);
                 tx.deposit.eth_value = Some(U256::from(0x38d7ea4c68000u128));
                 tx.deposit.eth_tx_value = None;
             });
@@ -1559,7 +1559,7 @@ mod tests {
                 tx.base.gas_price = 0;
                 tx.base.data = Bytes::from(hex::decode("deadbeef").unwrap());
                 tx.deposit.source_hash = B256::from([0x22; 32]);
-                tx.deposit.mint = Some(0);
+                tx.deposit.mint = Some(U256::ZERO);
                 tx.deposit.eth_value = Some(U256::from(0x38d7ea4c68000u128));
                 tx.deposit.eth_tx_value = None;
             });
@@ -1628,7 +1628,7 @@ mod tests {
                 tx.base.gas_price = 0;
                 tx.base.data = Bytes::from(hex::decode("deadbeef").unwrap());
                 tx.deposit.source_hash = B256::from([0x30; 32]);
-                tx.deposit.mint = Some(0);
+                tx.deposit.mint = Some(U256::ZERO);
                 tx.deposit.eth_value = Some(U256::from(0x38d7ea4c68000u128));
                 tx.deposit.eth_tx_value = None;
             });
@@ -1713,7 +1713,7 @@ mod tests {
                 tx.base.gas_price = 0;
                 tx.base.data = Bytes::from(hex::decode("deadbeef").unwrap());
                 tx.deposit.source_hash = B256::from([0x31; 32]);
-                tx.deposit.mint = Some(0);
+                tx.deposit.mint = Some(U256::ZERO);
                 tx.deposit.eth_value = Some(U256::from(mint_amount));
                 tx.deposit.eth_tx_value = None;
             });
@@ -2030,7 +2030,7 @@ mod tests {
                 tx.base.gas_price = 0;
                 tx.base.data = Bytes::new();
                 tx.deposit.source_hash = B256::from([0x60; 32]);
-                tx.deposit.mint = Some(0);
+                tx.deposit.mint = Some(U256::ZERO);
                 tx.deposit.eth_value = Some(U256::from(0x38d7ea4c68000u128));
                 tx.deposit.eth_tx_value = None;
             });

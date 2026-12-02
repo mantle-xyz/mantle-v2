@@ -10,20 +10,33 @@ when synchronizing future upstream changes via `git subtree pull`.
 
 | Item | Value |
 |---|---|
-| Upstream tracking point | optimism `kona-client/v1.9.0` @ **`1286a886f0853e07503b46c2d6233b6a2f623286`** — **no revm pin** (the REVM41-PIN of §2.5 is undone). Its shared crates are tree-identical to `op-reth/v2.8.0`'s, the anchor of mantle-xyz/reth `dev/amsterdam` |
-| Bridge tag | `rust-kona-client-v1.9.0` (= bridge split `169da4e9c3fb4cfbe5159022cfb81f07e6569a1f`, parent `b6beb8e2` = filtered v1.8.0) |
-| Bridge branch (last sync source) | `sync-kona-client-v1.9.0` (bridge `main` deliberately left at the v1.8.0 split: v1.9.0 is only on `dev/amsterdam`) |
+| Upstream tracking point | optimism `kona-node/v1.13.0` @ **`f3c48c1da1119dcacdd824798737b26e3998a1e2`**, the same commit as `op-reth/v2.11.0`, the anchor of mantle-xyz/reth `dev/amsterdam` round 2 |
+| Bridge tag | `rust-kona-node-v1.13.0` (= bridge split `e3de989d353c426770d2f3efb92f422074e2c2fe`, parent `169da4e9` = filtered kona-client v1.9.0) |
+| Bridge branch (last sync source) | `sync-kona-node-v1.13.0` (bridge `main` deliberately left at the v1.8.0 split: v1.9.0 and v1.13.0 are only on `dev/amsterdam`) |
 | Bridge repo | https://github.com/mantle-xyz/optimism-rust-bridge |
 | `git subtree add` commit | `ba2cc4514` ("Add 'rust/' from commit '1ad181f05...'") |
-| Last subtree-pull merge commit | `e518aabb4` (v1.9.0; parents `26156cd16` + bridge split `169da4e9`). v1.8.0 was `341cbfc1bdb9c752454d88755483d5fe2058ee49` (parents `f81803d15` + `b6beb8e2`) |
-| Previous baseline | `kona-client/v1.8.0` @ `a271fd6b` / bridge split `b6beb8e2`. Before that: `kona-client/v1.7.0` @ `64b043ea` / split `fa7ef15e`, filtered to `9ef6825f` |
-| revm | mantle-xyz/revm tag `v119-mantle.1` (revm 43.0.2 + Mantle changes; §2.1) |
-| Rust toolchain | 1.95 (see `rust/rust-toolchain.toml`) |
+| Last subtree-pull merge commit | `717ecabdf` (v1.13.0; parents `21dd57903` + bridge split `e3de989d`). v1.9.0 was `e518aabb4` (parents `26156cd16` + `169da4e9`); v1.8.0 was `341cbfc1bdb9c752454d88755483d5fe2058ee49` (parents `f81803d15` + `b6beb8e2`) |
+| Previous baseline | `kona-client/v1.9.0` @ `1286a886` / bridge split `169da4e9`. Before that: `kona-client/v1.8.0` @ `a271fd6b` / split `b6beb8e2`; `kona-client/v1.7.0` @ `64b043ea` / split `fa7ef15e`, filtered to `9ef6825f` |
+| revm | mantle-xyz/revm tag `v120-mantle.1` (revm 43.0.3 + Mantle changes; §2.1) |
+| Rust toolchain | 1.99.1 (see `rust/rust-toolchain.toml`; `mise.toml` must match) |
 
 **The source SHA is recorded above.** The v1.5.1 and op-reth/v2.4.2 rounds both omitted it; that
 gap is what the rest of this section used to document. Keep recording it.
 
-### How the v1.9.0 sync was performed (read before the next one)
+### How the v1.13.0 sync was performed (read before the next one)
+
+Round 2 of the `dev/amsterdam` sync follows kona-node rather than kona-client: `kona-node/v1.13.0`
+and `op-reth/v2.11.0` are the same upstream commit, so there is no kona-client release to wait
+for. revm stays on 43 (`v120-mantle.1`, 43.0.3).
+
+| Step | What was done |
+|---|---|
+| Bridge split, filtered | Same index-free method as v1.9.0, from optimism `kona-node/v1.13.0` @ `f3c48c1da`, parent `169da4e9`, signed. Filtered tree `e48be061`; the diff to upstream `rust/` is 470 deletions, all under `op-reth/` (310), `kona/sp1/` (146), `op-reth-test-engine/` (8), `lokahi/` (6). 428 files changed vs `169da4e9`. Split `e3de989d`, branch `sync-kona-node-v1.13.0` + tag `rust-kona-node-v1.13.0`. |
+| Merge | `git merge --no-ff --no-commit -Xsubtree=rust/ <split>`, merge base `169da4e9`. **19 conflicted files.** Resolutions are in the merge commit message; §3.14 lists the resulting Mantle deltas. |
+| Port | Mantle code onto the `u128` → `U256` deposit mint (op-alloy `TxDeposit::mint`, op-revm `DepositTransactionParts::mint`), including `unmarshal_deposit_version1`, which now reads the whole `_mntValue` word as op-node does. Tests adapted: L1 headers need a base fee (`MissingL1BaseFee`), OP-only vectors skip the deposit hash or carry Mantle's `eth_value` byte, one more Isthmus-operator-fee test ignored. `op-core/nuts/bundles/lagoon_nut_bundle.json` synced (§3.10). `mise.toml` → Rust 1.99.1. |
+| Verification | §4.3 steps 1–5b green with Rust 1.99.1 (rustfmt `nightly-2026-10-31`, upstream's `mise.toml` pin; clippy: only op-revm's baseline, lib 50 / lib-test 91, identical by kind and file to the pre-sync tree). Tests of the §4.3 crates plus op-revm, revm-ee-tests, kona-registry: 1370 passed, 0 failed, 16 ignored; `test_mantle_user_tx_end_to_end` unchanged; all 14 kona-executor fixtures pass (incl. pre-Arsia `block-26157064`). §4.4 (`OLD_SPLIT=169da4e9`, `NEW_SPLIT=e3de989d`, `PRE=21dd57903`): **115 `KEPT`, 0 `OVERWRITTEN`, 1 `DELETED`** — `kona/bin/node/src/commands/node.rs`, which upstream renamed to `node/command.rs`; its Mantle delta (`check_mantle_fork_order`) moved with it. A line-level check found every missing Mantle-added line accounted for by the resolutions and ports above, and every upstream line in the shared crates present except the registered op-revm deviations (§3.14). |
+
+### How the v1.9.0 sync was performed
 
 The v1.9.0 round (on `dev/amsterdam`) **undoes the REVM41-PIN** (§2.5) and moves the shared
 crates to revm 43 together with mantle-xyz/reth, which anchors on `op-reth/v2.8.0`.
@@ -102,7 +115,11 @@ The table below is kept because two of its traps are still live when auditing th
 
 ## 2. Architecture decisions
 
-### 2.1 revm sourced from mantle-xyz/revm @ tag `v119-mantle.1`
+### 2.1 revm sourced from mantle-xyz/revm @ tag `v120-mantle.1`
+
+> **v1.13.0 sync:** the `[patch.crates-io]` names tag `v120-mantle.1` (commit `a61f9352`,
+> revm 43.0.3 + Mantle changes), the same tag mantle-xyz/reth `dev/amsterdam` round 2 resolves.
+> revm-handler is unchanged from 43.0.2, so the `UPSTREAM-MIRROR` tags moved to `@43.0.3` as-is.
 
 > **v1.9.0 sync:** the `[patch.crates-io]` now names tag `v119-mantle.1` (commit `5b88be58`,
 > revm 43.0.2 + Mantle changes), the same tag mantle-xyz/reth `dev/amsterdam` resolves. Tags on
@@ -1293,6 +1310,22 @@ affected by this tree no longer carrying a stale unbuilt copy.
 | `rust/Cargo.toml` | `[patch.crates-io]` → tag `v119-mantle.1`; `alloy-eip7928 >= 0.4.11`; `rustls-platform-verifier` added (now used by `kona-sources`); no op-reth / kona-sp1 members or deps | §2.1; revm#3916 in `v119-mantle.1` needs the accessor; §3.11 |
 | `rust/Cargo.lock` | Upstream's, re-resolved; `alloy-eip7928` pinned at 0.4.11 | Same version mantle-xyz/reth locks (its vendored engine-tree still reads `CodeChange.new_code`) |
 | `.config/nextest.toml`, `deny.toml`, `justfile` | Kept ours: no op-reth / kona-sp1 overrides or recipes; Mantle's advisory list | §3.11 |
+
+### 3.14 kona-node v1.13.0 sync — new Mantle deltas
+
+| File | Change | Why |
+|---|---|---|
+| `kona/crates/protocol/genesis/src/chain/config.rs` `ChainConfig::base_fee_config` | Falls back to `params::base_fee_config(chain_id)` | Upstream now falls back to OP Mainnet's config unconditionally. The auto-merge took that and silently dropped Mantle's chain-id fallback; restored so a Mantle chain without an `optimism` section gets `MANTLE_BASE_FEE_CONFIG` |
+| `kona/crates/protocol/genesis/src/params.rs` | Upstream removed the OP Sepolia / Base constants and the per-chain `base_fee_params*` lookups; Mantle keeps its constants and a `base_fee_config` with only the Mantle arm | Above |
+| `kona/crates/protocol/genesis/src/chain/mod.rs` `REGISTRY_L1_CHAIN_IDS` | Hoodi added | Upstream's `L1Config::build_l1_configs` and the registry build checks iterate this list; Mantle Hoodi settles on Hoodi (`L1Config::hoodi`) |
+| `alloy-op-hardforks` | `alloy-chains` kept as a dependency | Upstream dropped its OP/Base chain tables and the dependency with them; `MantleHardfork::from_chain_and_timestamp` still needs it |
+| `kona/crates/protocol/protocol/src/deposits.rs` `unmarshal_deposit_version1` | `mint` reads the whole word | `TxDeposit::mint` is `U256` upstream now; matches op-node and upstream's version 0 |
+| `op-revm/src/handler.rs` `catch_error` | Failed-deposit mint saturates at `U256::MAX` | Upstream's change, ported into Mantle's own `catch_error` (upstream's `catch_error_*` helpers are not used) |
+| `op-revm/src/transaction.rs` | Still no `tx_da_footprint` / `encoded_tx_da_footprint` | Registered deviation (`alloy-op-evm` `jovian_da_footprint_estimation`); Mantle's executor skips deposits before estimating, so upstream's new deposit exemption changes nothing here |
+| `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | OSAKA / ARSIA stay on Jovian; LAGOON takes upstream's new `lagoon()` set | Mantle never resolves to KARST or LAGOON |
+| `deny.toml` | Upstream's `[advisories]` (`unmaintained = "none"`, `RUSTSEC-2026-0387`) | Mantle's three ignores were all unmaintained-crate advisories, which upstream no longer checks |
+| `justfile` | Kept ours; `test` gains upstream's `test-custom-embeds`; `KONA_DIR` defined | Upstream defines `KONA_DIR` next to the cannon prestate recipes, which this justfile omits |
+| `Cargo.toml` | `alloy-eip7928` back to upstream's line | revm 43.0.3 itself requires `>= 0.4.11` |
 
 ## 4. Sync workflow
 

@@ -12,6 +12,9 @@ set unstable
 NIGHTLY := `grep -oE 'nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}' ../mise.toml | head -1 || true`
 NIGHTLY_TOOLCHAIN := if NIGHTLY == "" { "nightly" } else { NIGHTLY }
 
+# [MANTLE] Defined by upstream next to the cannon prestate recipes, which this justfile omits.
+KONA_DIR := justfile_directory() / "kona"
+
 # Aliases
 alias t := test
 alias l := lint
@@ -78,7 +81,7 @@ alias build-node := build-kona-node
 ############################### Test ################################
 
 # Run all workspace tests.
-test: test-unit test-beacon-blob-stack test-docs
+test: test-unit test-beacon-blob-stack test-docs test-custom-embeds
 
 # Run unit tests (excluding online tests)
 test-unit *args="-E '!test(test_online)'":
@@ -88,6 +91,10 @@ test-unit *args="-E '!test(test_online)'":
 test-beacon-blob-stack:
   cargo test --profile fast-build --locked -p kona-providers-alloy \
     test_filtered_beacon_blobs_deserializes_on_small_stack
+
+# Build kona-registry with the custom chain configuration fixture and run the tests that use it.
+test-custom-embeds:
+  just --justfile {{KONA_DIR}}/justfile test-custom-embeds
 
 # Run online tests only
 test-online:
@@ -113,14 +120,20 @@ lint: fmt-check lint-clippy lint-docs
 mirrors *ARGS:
   scripts/upstream-mirrors.py {{ replace_regex(ARGS, '(^|\s)stale(\s|$)', '${1}--stale-only${2}') }}
 
-# Run the upstream-mirror checker's contract tests.
+# Run the contract tests of the upstream-mirror checker and the reth forward-sweep prefilter.
 test-upstream-mirrors:
-  python3 -m unittest scripts/test_upstream_mirrors.py
+  python3 -m unittest scripts/test_upstream_mirrors.py scripts/test_reth_forward_prefilter.py
 
 # Fail on malformed tags, ambiguous dependency metadata, unknown crates, or versions ahead of
 # their pin. Staleness is a review worklist, not a defect.
 check-upstream-mirrors: test-upstream-mirrors
   scripts/upstream-mirrors.py --check
+
+# Fail unless reth is pinned by a release or fork tag, in rust/Cargo.toml and every tracked
+# Cargo.lock, and a fork tag is on its op-<base> branch (asks the GitHub API). A `rev` pin is
+# for draft PRs only.
+check-reth-tag-pin:
+  scripts/upstream-mirrors.py --check-tag-pin
 
 # Check formatting (requires nightly)
 fmt-check:
@@ -205,6 +218,7 @@ check-no-std:
 
   no_std_packages=(
     # proof crates
+    kona-client
     kona-executor
     kona-mpt
     kona-preimage

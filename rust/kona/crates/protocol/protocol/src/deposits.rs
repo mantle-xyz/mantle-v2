@@ -82,9 +82,6 @@ pub enum DepositError {
     /// Unexpected opaque data length.
     #[error("Unexpected opaque data length: {0}")]
     UnexpectedOpaqueDataLen(usize),
-    /// Failed to decode the deposit mint value.
-    #[error("Failed to decode the u128 deposit mint value: {0}")]
-    MintDecode(Bytes),
     /// Failed to decode the deposit gas value.
     #[error("Failed to decode the u64 deposit gas value: {0}")]
     GasDecode(Bytes),
@@ -241,10 +238,8 @@ pub(crate) fn unmarshal_deposit_version0(
 
     let mut offset = 0;
 
-    let raw_mint: [u8; 16] = data[offset + 16..offset + 32].try_into().map_err(|_| {
-        DepositError::MintDecode(Bytes::copy_from_slice(&data[offset + 16..offset + 32]))
-    })?;
-    tx.mint = u128::from_be_bytes(raw_mint);
+    // uint256 mint
+    tx.mint = U256::from_be_slice(&data[offset..offset + 32]);
     offset += 32;
 
     // uint256 value
@@ -286,7 +281,7 @@ pub(crate) fn unmarshal_deposit_version0(
 ///
 /// | offset | bytes | field        | -> `TxDeposit`             |
 /// |--------|-------|--------------|----------------------------|
-/// | 0      | 32    | `_mntValue`  | `mint` (u128, low 16 bytes)|
+/// | 0      | 32    | `_mntValue`  | `mint` (U256)              |
 /// | 32     | 32    | `_mntTxValue`| `value` (U256)             |
 /// | 64     | 32    | `msg.value`  | `eth_value` (U256)         |
 /// | 96     | 32    | `_ethTxValue`| `eth_tx_value` (0 => None) |
@@ -304,8 +299,9 @@ pub(crate) fn unmarshal_deposit_version1(
 
     let mut offset = 0;
 
-    // u128 mint (MNT value)
-    tx.mint = decode_u128_field(data, offset, DepositError::MintDecode)?.unwrap_or(0);
+    // uint256 mint (MNT value): the whole word, as op-node reads it and as upstream's version 0
+    // now does.
+    tx.mint = U256::from_be_slice(&data[offset..offset + 32]);
     offset += 32;
 
     // uint256 value (MNT tx value)
@@ -356,24 +352,6 @@ pub(crate) fn unmarshal_deposit_version1(
 /// at or above 2^128. `_ethTxValue` is an unbounded `uint256` that any EOA can set through
 /// `OptimismPortal.depositTransaction`, so a single L1 transaction could split the chain. The
 /// field is `U256` throughout now, so the full word round-trips.
-/// Decodes one 32-byte ABI word as a `u128` amount, for the upstream `mint` field.
-///
-/// Unlike the Mantle `BVM_ETH` fields this stays `u128`, matching upstream op-alloy's
-/// `TxDeposit::mint`. op-node holds `Mint` as a `big.Int` too, so the same truncation exists in
-/// principle — but `mint` is MNT, whose supply is bounded well below 2^128, so the wide range is
-/// unreachable. Widening it would diverge from upstream op-alloy for no gain.
-fn decode_u128_field<E>(
-    data: &[u8],
-    offset: usize,
-    error_fn: impl FnOnce(Bytes) -> E,
-) -> Result<Option<u128>, E> {
-    let raw: [u8; 16] = data[offset + 16..offset + 32]
-        .try_into()
-        .map_err(|_| error_fn(Bytes::copy_from_slice(&data[offset + 16..offset + 32])))?;
-    let value = u128::from_be_bytes(raw);
-    Ok((value != 0).then_some(value))
-}
-
 fn decode_u256_field(data: &[u8], offset: usize) -> Option<U256> {
     let value = U256::from_be_slice(&data[offset..offset + 32]);
     (!value.is_zero()).then_some(value)
@@ -395,6 +373,7 @@ fn decode_u8_field<E>(
 mod test {
     use super::*;
     use alloc::vec;
+    use alloy_eips::eip2718::Decodable2718;
     use alloy_primitives::{LogData, U64, U128, address, b256, hex};
 
     #[test]
@@ -610,7 +589,7 @@ mod test {
         data[24..32].copy_from_slice(&offset);
         let len: [u8; 8] = U64::from(129).to_be_bytes();
         data[56..64].copy_from_slice(&len);
-        // Copy the u128 mint value
+        // Copy the mint into the low 16 bytes of its word
         let mint: [u8; 16] = 10_u128.to_be_bytes();
         data[80..96].copy_from_slice(&mint);
         // Copy the tx value
@@ -650,7 +629,7 @@ mod test {
         data[24..32].copy_from_slice(&offset);
         let len: [u8; 8] = U64::MAX.to_be_bytes();
         data[56..64].copy_from_slice(&len);
-        // Copy the u128 mint value
+        // Copy the mint into the low 16 bytes of its word
         let mint: [u8; 16] = 10_u128.to_be_bytes();
         data[80..96].copy_from_slice(&mint);
         // Copy the tx value
@@ -690,7 +669,7 @@ mod test {
         data[24..32].copy_from_slice(&offset);
         let len: [u8; 8] = U64::from(127).to_be_bytes();
         data[56..64].copy_from_slice(&len);
-        // Copy the u128 mint value
+        // Copy the mint into the low 16 bytes of its word
         let mint: [u8; 16] = 10_u128.to_be_bytes();
         data[80..96].copy_from_slice(&mint);
         // Copy the tx value
@@ -735,7 +714,7 @@ mod test {
         data[24..32].copy_from_slice(&offset);
         let len: [u8; 8] = U64::from(128).to_be_bytes();
         data[56..64].copy_from_slice(&len);
-        // Copy the u128 mint value
+        // Copy the mint into the low 16 bytes of its word
         let mint: [u8; 16] = 10_u128.to_be_bytes();
         data[80..96].copy_from_slice(&mint);
         // Copy the tx value
@@ -775,6 +754,45 @@ mod test {
         assert_eq!(tx, expected);
     }
 
+    /// The log and the encoded deposit are the vector op-node asserts in
+    /// `op-node/rollup/derive/deposit_log_test.go`
+    /// (`TestUnmarshalDepositLogEventMintAbove128Bits`): the mint is a `uint256`, so both clients
+    /// read the whole word and derive the same deposit.
+    #[test]
+    fn test_decode_deposit_mint_above_128_bits() {
+        // 2^128 + 10: both halves of the word are non-zero.
+        let mint = (U256::from(1) << 128usize) + U256::from(10);
+        let mut data = vec![0u8; 192];
+        data[31] = 32; // opaqueData offset
+        data[63] = 128; // opaqueData length
+        data[64..96].copy_from_slice(&mint.to_be_bytes::<32>());
+        data[127] = 100; // value
+        data[128..136].copy_from_slice(&1000_u64.to_be_bytes()); // gas limit
+        data[136] = 1; // isCreation
+        let from = address!("1111111111111111111111111111111111111111");
+        let to = address!("2222222222222222222222222222222222222222");
+        let log = Log {
+            address: Address::default(),
+            data: LogData::new_unchecked(
+                vec![DEPOSIT_EVENT_ABI_HASH, from.into_word(), to.into_word(), B256::ZERO],
+                Bytes::from(data),
+            ),
+        };
+
+        let tx = decode_deposit(B256::ZERO, 0, &log).unwrap();
+
+        assert_eq!(
+            tx,
+            Bytes::from(hex!(
+                // [MANTLE] op-node's vector plus Mantle's `eth_value` (the `80` after
+                // `is_system_transaction`): Mantle's deposit encodes one more field.
+                "7ef887a0ed428e1c45e1d9561b62834e1a2d3015a0caae3bfdc16b4da059ac885b01a1459411111111111111111111111111111111111111118091010000000000000000000000000000000a648203e88080b700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+            ))
+        );
+        let decoded = TxDeposit::decode_2718(&mut tx.as_ref()).unwrap();
+        assert_eq!(decoded.mint, mint);
+    }
+
     #[test]
     fn test_unmarshal_deposit_version0_invalid_len() {
         let data = vec![0u8; 72];
@@ -797,7 +815,7 @@ mod test {
         data[24..32].copy_from_slice(&offset);
         let len: [u8; 8] = U64::from(128).to_be_bytes();
         data[56..64].copy_from_slice(&len);
-        // Copy the u128 mint value
+        // Copy the mint into the low 16 bytes of its word
         let mint: [u8; 16] = 10_u128.to_be_bytes();
         data[80..96].copy_from_slice(&mint);
         // Copy the tx value
@@ -813,7 +831,7 @@ mod test {
             to: TxKind::Call(address!("2222222222222222222222222222222222222222")),
             value: U256::from(100),
             gas_limit: 1000,
-            mint: 10,
+            mint: U256::from(10),
             ..Default::default()
         };
         let to = address!("5555555555555555555555555555555555555555");
