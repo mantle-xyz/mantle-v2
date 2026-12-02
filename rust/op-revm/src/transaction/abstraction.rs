@@ -23,7 +23,7 @@ pub trait OpTxTr: Transaction {
     fn source_hash(&self) -> Option<B256>;
 
     /// Mint of the deposit transaction
-    fn mint(&self) -> Option<u128>;
+    fn mint(&self) -> Option<U256>;
 
     /// Whether the transaction is a system transaction
     fn is_system_transaction(&self) -> bool;
@@ -112,7 +112,7 @@ impl<TX: Transaction + SystemCallTx> SystemCallTx for OpTransaction<TX> {
     }
 }
 
-/// UPSTREAM-MIRROR(delegate): revm-context-interface@43.0.1 `revm_context_interface::Transaction`
+/// UPSTREAM-MIRROR(delegate): revm-context-interface@43.0.2 `revm_context_interface::Transaction`
 ///
 /// Forwards the primitive getters to `self.base` and overrides `tx_type` and
 /// `effective_gas_price` for deposits. Everything not listed here inherits the upstream
@@ -221,7 +221,7 @@ impl<T: Transaction> OpTxTr for OpTransaction<T> {
         Some(self.deposit.source_hash)
     }
 
-    fn mint(&self) -> Option<u128> {
+    fn mint(&self) -> Option<U256> {
         self.deposit.mint
     }
 
@@ -275,7 +275,7 @@ impl OpTransactionBuilder {
     }
 
     /// Set the mint of the deposit transaction.
-    pub const fn mint(mut self, mint: u128) -> Self {
+    pub const fn mint(mut self, mint: U256) -> Self {
         self.deposit.mint = Some(mint);
         self
     }
@@ -403,7 +403,7 @@ mod tests {
             enveloped_tx: None,
             deposit: DepositTransactionParts {
                 is_system_transaction: false,
-                mint: Some(0u128),
+                mint: Some(U256::ZERO),
                 source_hash: B256::default(),
                 eth_value: Some(U256::from(100u128)),
                 eth_tx_value: Some(U256::from(100u128)),

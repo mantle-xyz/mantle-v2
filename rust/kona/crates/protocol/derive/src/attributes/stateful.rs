@@ -360,7 +360,7 @@ mod tests {
     use alloy_consensus::Header;
     use alloy_primitives::{B256, Bytes, Log, LogData, U64, U256, address};
     use kona_genesis::{CONFIG_UPDATE_TOPIC, HardForkConfig, MantleHardForkConfig, SystemConfig};
-    use kona_protocol::{BlockInfo, DepositError};
+    use kona_protocol::{BlockInfo, BlockInfoError, DepositError};
     use kona_registry::L1Config;
 
     fn generate_valid_log() -> Log {
@@ -370,7 +370,7 @@ mod tests {
         data[24..32].copy_from_slice(&offset);
         let len: [u8; 8] = U64::from(128).to_be_bytes();
         data[56..64].copy_from_slice(&len);
-        // Copy the u128 mint value
+        // Copy the mint into the low 16 bytes of its word
         let mint: [u8; 16] = 10_u128.to_be_bytes();
         data[80..96].copy_from_slice(&mint);
         // Copy the tx value
@@ -545,6 +545,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_prepare_payload_missing_l1_base_fee_is_critical() {
+        let block_time = 10;
+        let timestamp = 100;
+        let cfg = Arc::new(RollupConfig { block_time, ..Default::default() });
+        let l1_cfg = Arc::new(L1Config::sepolia().into());
+        let l2_number = 1;
+        let mut fetcher = TestSystemConfigL2Fetcher::default();
+        fetcher.insert(B256::ZERO, SystemConfig::default());
+        let mut provider = TestChainProvider::default();
+        let header = Header { timestamp, base_fee_per_gas: None, ..Default::default() };
+        let hash = header.hash_slow();
+        provider.insert_header(hash, header);
+        let mut builder = StatefulAttributesBuilder::new(cfg, l1_cfg, fetcher, provider, None);
+        let epoch = BlockNumHash { hash, number: l2_number };
+        let l2_parent = L2BlockInfo {
+            block_info: BlockInfo {
+                hash: B256::ZERO,
+                number: l2_number,
+                timestamp,
+                parent_hash: hash,
+            },
+            l1_origin: BlockNumHash { hash, number: l2_number },
+            seq_num: 0,
+        };
+        let err = builder.prepare_payload_attributes(l2_parent, epoch).await.unwrap_err();
+        let expected = PipelineError::AttributesBuilder(BuilderError::Custom(
+            BlockInfoError::MissingL1BaseFee.to_string(),
+        ))
+        .crit();
+        assert_eq!(err, expected);
+    }
+
+    #[tokio::test]
     async fn test_prepare_payload_without_forks() {
         let block_time = 10;
         let timestamp = 100;
@@ -554,7 +587,7 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, SystemConfig::default());
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp, ..Default::default() };
+        let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let prev_randao = header.mix_hash;
         let hash = header.hash_slow();
         provider.insert_header(hash, header);
@@ -608,7 +641,7 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, SystemConfig::default());
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp, ..Default::default() };
+        let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let prev_randao = header.mix_hash;
         let hash = header.hash_slow();
         provider.insert_header(hash, header);
@@ -662,7 +695,7 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, SystemConfig::default());
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp, ..Default::default() };
+        let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let parent_beacon_block_root = Some(header.parent_beacon_block_root.unwrap_or_default());
         let prev_randao = header.mix_hash;
         let hash = header.hash_slow();
@@ -717,7 +750,7 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, SystemConfig::default());
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp, ..Default::default() };
+        let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let prev_randao = header.mix_hash;
         let hash = header.hash_slow();
         provider.insert_header(hash, header);
@@ -779,7 +812,7 @@ mod tests {
         // L2 parent is at number 1, its l1_origin is at genesis (number 0, hash = parent_hash
         // of the epoch header). The epoch is at number 1 — different from l1_origin.number,
         // so the code enters the first-block-of-epoch branch that fetches receipts.
-        let epoch_header = Header { timestamp, ..Default::default() };
+        let epoch_header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let epoch_hash = epoch_header.hash_slow();
         let parent_origin_hash = epoch_header.parent_hash;
 
@@ -881,7 +914,7 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, SystemConfig::default());
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp, ..Default::default() };
+        let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let hash = header.hash_slow();
         provider.insert_header(hash, header);
         let dep_set = build_interop_dep_set(1);
@@ -899,9 +932,9 @@ mod tests {
             seq_num: 0,
         };
         let payload = builder.prepare_payload_attributes(l2_parent, epoch).await.unwrap();
-        // 1 L1InfoTx + 28 bundle txs. Single-chain superchains skip only the
+        // 1 L1InfoTx + 29 bundle txs. Single-chain superchains skip only the
         // setFeature and ETHLiquidity funding wrappers.
-        assert_eq!(payload.transactions.unwrap().len(), 1 + 28);
+        assert_eq!(payload.transactions.unwrap().len(), 1 + 29);
     }
 
     /// Interop-activated, multi-chain `dep-set` → full bundle wrapped with setFeature + funding.
@@ -919,7 +952,7 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, SystemConfig::default());
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp, ..Default::default() };
+        let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let hash = header.hash_slow();
         provider.insert_header(hash, header);
         let dep_set = build_interop_dep_set(2);
@@ -937,8 +970,8 @@ mod tests {
             seq_num: 0,
         };
         let payload = builder.prepare_payload_attributes(l2_parent, epoch).await.unwrap();
-        // 1 L1InfoTx + 30 interop txs (1 setFeature + 28 bundle + 1 ETHLiquidity funding).
-        assert_eq!(payload.transactions.unwrap().len(), 1 + 30);
+        // 1 L1InfoTx + 31 interop txs (1 setFeature + 29 bundle + 1 ETHLiquidity funding).
+        assert_eq!(payload.transactions.unwrap().len(), 1 + 31);
     }
 
     /// The Lagoon activation block reserves the same upgrade gas for every dependency-set size.
@@ -962,7 +995,7 @@ mod tests {
             let mut fetcher = TestSystemConfigL2Fetcher::default();
             fetcher.insert(B256::ZERO, sys_config);
             let mut provider = TestChainProvider::default();
-            let header = Header { timestamp, ..Default::default() };
+            let header = Header { timestamp, base_fee_per_gas: Some(7), ..Default::default() };
             let hash = header.hash_slow();
             provider.insert_header(hash, header);
             let dep_set = build_interop_dep_set(chain_count);
