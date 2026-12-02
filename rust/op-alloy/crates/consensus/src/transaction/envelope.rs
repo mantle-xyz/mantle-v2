@@ -977,7 +977,7 @@ mod tests {
             source_hash: b256!("417d134467f4737fcdf2475f0ecdd2a0ed6d87ecffc888ba9f60ee7e3b8ac26a"),
             from: address!("deaddeaddeaddeaddeaddeaddeaddeaddead0001"),
             to: TxKind::Call(address!("4200000000000000000000000000000000000015")),
-            mint: 0,
+            mint: U256::ZERO,
             value: U256::ZERO,
             gas_limit: 1_000_000,
             is_system_transaction: false,

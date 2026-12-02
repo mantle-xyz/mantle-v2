@@ -2645,7 +2645,7 @@ mod tests {
             .modify_tx_chained(|tx| {
                 tx.base.caller = caller;
                 tx.deposit.source_hash = B256::from([1u8; 32]);
-                tx.deposit.mint = Some(mint_amount.into());
+                tx.deposit.mint = Some(U256::from(mint_amount));
                 tx.deposit.eth_value = Some(U256::from(mint_amount));
                 tx.deposit.eth_tx_value = Some(U256::from(transfer_amount));
                 tx.base.value = U256::from(transfer_amount);
@@ -3070,7 +3070,7 @@ mod tests {
             .modify_tx_chained(|tx| {
                 tx.base.caller = caller;
                 tx.deposit.source_hash = B256::from([1u8; 32]);
-                tx.deposit.mint = Some(mint_amount.into());
+                tx.deposit.mint = Some(U256::from(mint_amount));
                 tx.deposit.eth_value = Some(U256::from(mint_amount));
             })
             .modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(OpSpecId::REGOLITH));
@@ -3153,7 +3153,7 @@ mod tests {
             .modify_tx_chained(|tx| {
                 tx.base.caller = caller;
                 tx.deposit.source_hash = B256::from([1u8; 32]);
-                tx.deposit.mint = Some(mint_amount.into());
+                tx.deposit.mint = Some(U256::from(mint_amount));
                 tx.deposit.eth_value = Some(U256::from(mint_amount));
             })
             .modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(OpSpecId::REGOLITH));
@@ -3640,7 +3640,7 @@ mod tests {
             .modify_tx_chained(|tx| {
                 tx.base.caller = caller;
                 tx.deposit.source_hash = B256::from([1u8; 32]);
-                tx.deposit.mint = Some(eth_value);
+                tx.deposit.mint = Some(U256::from(eth_value));
                 tx.deposit.eth_value = Some(U256::from(eth_value));
             })
             .modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(OpSpecId::REGOLITH));
@@ -3919,7 +3919,7 @@ mod tests {
                 tx.base.value = U256::from(native_value);
                 tx.base.gas_limit = 200_000;
                 tx.deposit.source_hash = B256::from([1u8; 32]);
-                tx.deposit.mint = Some(native_mint);
+                tx.deposit.mint = Some(U256::from(native_mint));
                 tx.deposit.eth_value = Some(U256::from(eth_amount));
                 tx.deposit.eth_tx_value = Some(U256::from(eth_amount));
             })

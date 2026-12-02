@@ -193,7 +193,7 @@ mod mantle_txdeposit_compact_tests {
             source_hash: B256::repeat_byte(0xab),
             from: Address::repeat_byte(0x11),
             to: TxKind::Call(Address::repeat_byte(0x22)),
-            mint: 7,
+            mint: U256::from(7),
             value: U256::from(9u64),
             gas_limit: 300_000,
             is_system_transaction: false,
@@ -316,7 +316,7 @@ mod mantle_compact_layout_tests {
             source_hash,
             from,
             to,
-            mint,
+            mint: mint.map(U256::from),
             value,
             gas_limit,
             is_system_transaction,
@@ -406,7 +406,7 @@ mod mantle_compact_layout_tests {
                         "eth_tx_value changed on the way back in",
                     );
                     assert_eq!(decoded.input, Bytes::copy_from_slice(input));
-                    assert_eq!(decoded.mint, Some(7));
+                    assert_eq!(decoded.mint, Some(U256::from(7)));
                     assert_eq!(decoded.gas_limit, 300_000);
                     checked += 1;
                 }
@@ -701,6 +701,9 @@ mod tests {
     use super::*;
 
     /// [`CompactTxDeposit`] as it was while the mint was a `u128`.
+    ///
+    /// `[MANTLE]` With the two `BVM_ETH` fields before `input`, as Mantle's layout has them, so
+    /// this pins Mantle's on-disk format rather than upstream's.
     #[derive(reth_codecs_derive::Compact)]
     #[reth_codecs(crate = "reth_codecs")]
     struct U128MintCompactTxDeposit {
@@ -711,6 +714,8 @@ mod tests {
         value: U256,
         gas_limit: u64,
         is_system_transaction: bool,
+        eth_value: Option<U256>,
+        eth_tx_value: Option<U256>,
         input: Bytes,
     }
 
@@ -727,6 +732,8 @@ mod tests {
                 value: U256::from(4),
                 gas_limit: 5,
                 is_system_transaction: false,
+                eth_value: U256::from(7),
+                eth_tx_value: Some(U256::from(8)),
                 input: Bytes::from_static(&[6]),
             };
             let old = U128MintCompactTxDeposit {
@@ -737,6 +744,8 @@ mod tests {
                 value: tx.value,
                 gas_limit: tx.gas_limit,
                 is_system_transaction: tx.is_system_transaction,
+                eth_value: Some(tx.eth_value),
+                eth_tx_value: tx.eth_tx_value,
                 input: tx.input.clone(),
             };
             let mut old_bytes = Vec::new();
