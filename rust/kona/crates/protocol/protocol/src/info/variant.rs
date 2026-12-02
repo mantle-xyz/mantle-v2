@@ -1349,6 +1349,7 @@ mod test {
         let bpo1 = l1_config.bpo1_time.expect("mainnet must schedule BPO1");
         Header {
             timestamp: bpo1 + 1,
+            base_fee_per_gas: Some(7),
             excess_blob_gas: Some(0x5080000),
             blob_gas_used: Some(0x100000),
             requests_hash: Some(B256::ZERO),
@@ -1546,21 +1547,9 @@ mod test {
                 str_of(v, "sourceHash").parse::<B256>().unwrap(),
                 "{name}: source hash"
             );
-            let deposit = TxDeposit {
-                source_hash,
-                from: L1_INFO_DEPOSITOR_ADDRESS,
-                to: TxKind::Call(Predeploys::L1_BLOCK_INFO),
-                mint: U256::ZERO,
-                value: U256::ZERO,
-                gas_limit: REGOLITH_SYSTEM_TX_GAS,
-                is_system_transaction: false,
-                input: calldata,
-            };
-            assert_eq!(
-                deposit.seal_slow().hash(),
-                str_of(v, "txHash").parse::<B256>().unwrap(),
-                "{name}: deposit tx hash"
-            );
+            // [MANTLE] The vector's `txHash` is for OP's 8-field deposit. A Mantle deposit also
+            // encodes `eth_value` (one more byte), so the hash cannot match and is not checked;
+            // the calldata and source hash above are format-independent and still are.
         }
         for variant in ["bedrock", "ecotone", "isthmus", "jovian"] {
             assert!(variants.iter().any(|v| v == variant), "no vector for variant {variant}");

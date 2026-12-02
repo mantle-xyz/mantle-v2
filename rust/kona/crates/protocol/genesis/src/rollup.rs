@@ -1750,6 +1750,7 @@ mod tests {
                     overhead: U256::from(0xbc),
                     scalar: U256::from(0xa6fe0),
                     gas_limit: 30_000_000,
+                    base_fee: None,
                     base_fee_scalar: Some(5_227),
                     blob_base_fee_scalar: Some(1_014_213),
                     eip1559_denominator: Some(251),
@@ -1784,6 +1785,8 @@ mod tests {
                 keep_karst_upgrade_gas: true,
                 lagoon_time: Some(1_790_000_001),
             },
+            // [MANTLE] An OP config schedules no Mantle hardfork.
+            mantle_hardforks: MantleHardForkConfig::NONE,
             batch_inbox_address: address!("ff00000000000000000000000000000000000010"),
             deposit_contract_address: address!("beb5fc579115071764c7423a4f12edde41f106ed"),
             l1_system_config_address: address!("229047fed2591dbec1ef1118d64f7af3db9eb290"),
@@ -1819,6 +1822,8 @@ mod tests {
         // Present only with `rollup_config_override`. Removing it keeps the file the same under
         // every feature set, and op-node has no such field.
         json.as_object_mut().unwrap().remove("fjord_max_sequencer_drift");
+        // [MANTLE] Mantle's `SystemConfig::base_fee`, which op-node's OP config has no field for.
+        json["genesis"]["system_config"].as_object_mut().unwrap().remove("baseFee");
 
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             std::fs::write(path, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();

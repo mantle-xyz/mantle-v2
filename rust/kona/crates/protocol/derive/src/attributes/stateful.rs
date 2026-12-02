@@ -1046,7 +1046,8 @@ mod tests {
         let mut fetcher = TestSystemConfigL2Fetcher::default();
         fetcher.insert(B256::ZERO, sys_config);
         let mut provider = TestChainProvider::default();
-        let header = Header { timestamp: parent_timestamp, ..Default::default() };
+        let header =
+            Header { timestamp: parent_timestamp, base_fee_per_gas: Some(7), ..Default::default() };
         let hash = header.hash_slow();
         provider.insert_header(hash, header);
         let mut builder = StatefulAttributesBuilder::new(cfg, l1_cfg, fetcher, provider, None);
@@ -1139,6 +1140,7 @@ mod tests {
         let beacon_root = B256::repeat_byte(0x5a);
         let header = Header {
             timestamp: 100,
+            base_fee_per_gas: Some(7),
             parent_beacon_block_root: Some(beacon_root),
             ..Default::default()
         };
@@ -1188,6 +1190,7 @@ mod tests {
         let mut provider = TestChainProvider::default();
         let header = Header {
             timestamp: 100,
+            base_fee_per_gas: Some(7),
             parent_beacon_block_root: Some(B256::repeat_byte(0x5a)),
             ..Default::default()
         };

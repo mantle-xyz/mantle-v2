@@ -190,6 +190,10 @@ fn canonicalized_result_gas_applies_refund_exactly_once() {
 /// refund in both its gas and its state: the sender keeps the refunded gas at the transaction's
 /// price plus the operator fee the lower canonical gas saves, compared with the same transaction
 /// run without post-exec accounting, and the uncommitted state equals what a commit writes.
+// [MANTLE] Asserts the operator fee saved at the fixture's JOVIAN spec. Mantle charges the
+// operator fee from Arsia, so that delta is zero here; SDM/PostExec is Karst+ and unreachable on
+// Mantle. Same reason as `test_post_exec_settlement_deltas_conserve_value` below.
+#[ignore = "upstream asserts Isthmus operator-fee start; Mantle starts at Arsia"]
 #[test]
 fn verify_mode_result_is_settled_before_commit_with_inspector() {
     let receipt_builder = OpAlloyReceiptBuilder::default();

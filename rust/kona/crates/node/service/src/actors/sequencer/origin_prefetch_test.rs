@@ -316,6 +316,9 @@ async fn prefetched_attributes_match_rpc_with_deposit_and_system_config_update()
         gas_limit: 100_000,
         input: vec![0xaa, 0xbb, 0xcc].into(),
         is_system_transaction: false,
+        // [MANTLE] BVM_ETH fields; a version-0 deposit carries neither.
+        eth_value: U256::ZERO,
+        eth_tx_value: None,
     };
     assert_eq!(transactions[1].as_ref(), expected_deposit.encoded_2718());
 }
