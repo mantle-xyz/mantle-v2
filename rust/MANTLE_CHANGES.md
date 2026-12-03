@@ -359,6 +359,7 @@ grep -rn "\[MANTLE\]" rust/ --include="*.rs" --include="*.toml"
 |---|---|
 | `Cargo.toml` | `[patch.crates-io]` redirects **12** revm-family crates to `mantle-xyz/revm`, branch `dev/mantle-v1.6.3`. `op-revm` is *not* patched — it is the local path crate. See §2.1. |
 | `Cargo.toml` | Workspace `members`: **`op-version/` added** — required, `kona/bin/node` declares `op-version.workspace = true`. `lokahi/` added (standalone CLI, only needs op-version + clap). |
+| `Cargo.toml` | Workspace `members`: **`batcher/crates/*` and `batcher/bin/*` added** (Mantle-only, not in upstream; §3.15), with 14 `batcher-*` path deps and the KMS signer deps (`alloy-signer-aws`, `aws-config`, `aws-credential-types`, `aws-sdk-kms`, `gcloud-sdk`) plus `ctor` and `ordered-float` in `[workspace.dependencies]`. A subtree pull never touches `rust/batcher/`; these `Cargo.toml` lines are the only place it can conflict. |
 | `Cargo.toml` | Workspace `members`: **`op-reth-test-engine/` deliberately excluded** — it depends on the `reth-optimism-*` crates, which stay out of the workspace along with `op-reth/`. Upstream lists it; we do not. |
 | `Cargo.toml` | Workspace `members`: **`kona/sp1/crates/proposer` deliberately excluded** — it `include_str!`s OP's `packages/contracts-bedrock/snapshots/abi/ZKDisputeGame.json`, which Mantle does not ship. Standalone binary, no in-tree dependents; the directory stays on disk. The other five `kona/sp1/crates/*` **are** members and their `kona-sp1-*` path deps are required. |
 | `Cargo.toml` | The `# ==================== OP-RETH INTERNAL CRATES ====================` block upstream declares (`op-reth` + 16 `reth-optimism-*` path deps) is omitted. |
@@ -1398,6 +1399,64 @@ affected by this tree no longer carrying a stale unbuilt copy.
 | `deny.toml` | Upstream's `[advisories]` (`unmaintained = "none"`, `RUSTSEC-2026-0387`) | Mantle's three ignores were all unmaintained-crate advisories, which upstream no longer checks |
 | `justfile` | Kept ours; `test` gains upstream's `test-custom-embeds`; `KONA_DIR` defined | Upstream defines `KONA_DIR` next to the cannon prestate recipes, which this justfile omits |
 | `Cargo.toml` | `alloy-eip7928` back to upstream's line | revm 43.0.3 itself requires `>= 0.4.11` |
+
+### 3.15 Rust batcher (`rust/batcher/`) — Mantle-only, outside the subtree
+
+A batch submitter that replaces the Go op-batcher alongside kona-node. It is **not** an upstream
+crate and is never touched by `git subtree pull`; only its `Cargo.toml` entries (§3.1) can
+conflict. Design: `docs/mantle-rust-batcher-design.md`; plan with per-task execution records:
+`docs/plans/2026-12-03-mantle-rust-batcher-plan.md` (both outside this repo).
+
+**Provenance.** Ported from Base's batcher, `base/base` @ `6b0d9daef` (MIT): `crates/batcher/*`,
+`crates/utilities/{runtime,metrics,retry,balance-monitor,tx-manager}` and `crates/common/blobs`.
+The port started at `8e4fc3578`; the encoder took Base's `8e4fc3578..6b0d9daef`
+diff (#6535) as a patch, every other ported crate is identical at both commits. The signer is
+`mantle-xyz/op-succinct` @ `e6162b28` `utils/signer/src/lib.rs` lines 1-2343, vendored as
+`batcher-kms-signer` and formatted with this workspace's rustfmt (formatting the upstream file
+with `rust/rustfmt.toml` reproduces it byte for byte).
+
+**Renames** (`batcher/rename.sh`): `base-batcher-*` / `base_batcher_*` → `batcher-*` /
+`batcher_*`; `base-common-blobs` → `batcher-blobs`; `base-comp`, `base-tx-manager`,
+`base-runtime`, `base-metrics`, `base-retry`, `base-balance-monitor` → `batcher-*`; versions
+pinned to `0.1.0`, licenses to `MIT`. Environment variables use the `BATCHER_` prefix, except
+the signer's, which keep the op-succinct proposer's names.
+
+**Base types replaced by Mantle's.** `base_protocol::*` → `kona_protocol::*`;
+`base_common_genesis::RollupConfig` → `kona_genesis::RollupConfig` (Base's `BaseFeature`
+gates → `is_fjord_active`, which is Arsia on Mantle); `BaseBlock` → `batcher_source::L2Block` =
+`alloy_consensus::Block<Bytes>` (transactions stay raw EIP-2718 bytes, so a transaction type the
+batcher's dependencies do not know is batched unchanged); `base_common_flz` →
+`op_alloy_flz`; the L1-info decoder → Mantle kona's `L1BlockInfoTx` (Arsia layout);
+Base's `Frame` extension methods → `batcher_encoder::proto::{FrameExt, SingleBatchExt}`.
+
+**Mantle changes on top of the port** (all marked `[MANTLE]` in the code):
+
+| Area | Change |
+|---|---|
+| L2 blocks | `debug_getRawBlock` instead of a typed `eth_getBlockByNumber(n, true)`; header re-encoding, block number and `transactions_root` checked; reth's -32001 and op-geth's empty answer both mean "not produced yet". Measured against Base's typed reading on Mantle mainnet and sepolia-qa2 (1,159 blocks): byte-identical transactions (`service/tests/fetch_compare.rs`). |
+| Rollup node | One kona-node (`--rollup-rpc`) and one execution client (`--l2-eth-rpc`); Base's sequencer list, leader tracking, shadow mode and L2 parity monitor are removed. |
+| Startup | Refuses a rollup config without `ecotone_time` (kona would skip every blob), a non-Mantle config, or a next L2 block before Arsia. |
+| Signer | `SignerConfig` wraps the vendored op-succinct signer (local key, GCP KMS, AWS KMS) built by `SignerConfig::from_env`; Base's remote op-signer and `define_signer_cli!` are removed; Web3Signer is refused. |
+| DA type | `blobs` (default), `calldata`, or `auto` — Go op-batcher's price-based choice (`core/src/da_choice.rs`, `service/src/da_price.rs`), with the blob transaction priced at the tx-manager's own blob priority fee. Frames are cut at submission time, so switching type needs no re-encoding. |
+| Calldata | `--max-calldata-size-bytes` defaults to 120000 (Go's `--max-l1-tx-size-bytes`), not Base's blob-sized frames. |
+| Defaults | `--poll-interval 2`, `--max-channel-duration 10`, `--sub-safety-margin 2`: the Go batcher's deployment (rde-v4). |
+| Tests | Base's flaky `tx-manager/tests/reorg.rs` reinclusion test pins the replacement block's timestamp (it failed 8 runs in 12 on Anvil 1.9.0). |
+
+**Cross-checks against the Go stack** (run when touching the encoder or the blob codec):
+
+```bash
+# Blob encoding: Rust BlobEncoder == Go eth.Blob.FromData (10 lengths), byte for byte.
+cargo test -p batcher-blobs --test go_parity
+# Derivation in Go op-node: blobs and calldata the encoder emits, through
+# DataSourceFactory → MantleBlobDataSource/BlobDataSource → ParseFrames → BatchReader.
+cargo test -p batcher-encoder --all-features --test encoder go_cross -- --ignored
+# Block fetching against a live execution client (read-only).
+CMP_L2_RPC=<url> CMP_START=<n> CMP_COUNT=500 \
+  cargo test -p batcher-service --test fetch_compare -- --ignored --nocapture
+```
+
+The Go side is `rust/batcher/tools/gen-vectors` (`vectors`, `decode <dir>`), built against this
+repository's `op-node` and `op-service`.
 
 ## 4. Sync workflow
 

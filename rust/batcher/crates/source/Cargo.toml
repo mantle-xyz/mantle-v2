@@ -1,0 +1,34 @@
+[package]
+name = "batcher-source"
+description = "Ordered L2 block polling and L1 head sourcing"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+async-trait.workspace = true
+batcher-runtime.workspace = true
+tracing = { workspace = true, features = ["std"] }
+thiserror = { workspace = true, features = ["std"] }
+kona-protocol = { workspace = true, features = ["std"] }
+derive_more = { workspace = true, features = ["debug"] }
+tokio = { workspace = true, features = ["macros", "sync"] }
+alloy-consensus = { workspace = true, features = ["std"] }
+alloy-primitives = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+mockall.workspace = true
+alloy-consensus.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+alloy-primitives = { workspace = true, features = ["std"] }
+batcher-runtime = { workspace = true, features = ["test-utils"] }
+
+[features]
+test-utils = [ "kona-protocol/test-utils", "batcher-runtime/test-utils" ]

@@ -1,0 +1,65 @@
+[package]
+name = "batcher-service"
+description = "Batcher service: config, CLI arguments, and service startup"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+url.workspace = true
+eyre.workspace = true
+backon.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+tokio-util.workspace = true
+async-trait.workspace = true
+batcher-retry.workspace = true
+batcher-tx-manager.workspace = true
+alloy-sol-types.workspace = true
+alloy-rpc-client.workspace = true
+batcher-core.workspace = true
+batcher-admin.workspace = true
+batcher-balance-monitor.workspace = true
+batcher-source.workspace = true
+batcher-encoder.workspace = true
+tracing = { workspace = true, features = ["std"] }
+derive_more = { workspace = true, features = ["debug"] }
+batcher-runtime = { workspace = true, features = ["tokio"] }
+alloy-rpc-types-eth = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+kona-protocol = { workspace = true, features = ["std", "serde"] }
+kona-genesis = { workspace = true, features = ["std", "serde"] }
+alloy-trie = { workspace = true, features = ["std"] }
+alloy-rlp.workspace = true
+alloy-transport.workspace = true
+alloy-eips = { workspace = true, features = ["std"] }
+alloy-network.workspace = true
+alloy-consensus = { workspace = true, features = ["std"] }
+alloy-provider = { workspace = true, features = ["pubsub", "ws"] }
+alloy-primitives = { workspace = true, features = ["serde", "std"] }
+jsonrpsee = { workspace = true, features = ["http-client", "macros"] }
+
+[dev-dependencies]
+rstest.workspace = true
+mockall.workspace = true
+httpmock.workspace = true
+serde_json.workspace = true
+alloy-node-bindings.workspace = true
+jsonrpsee = { workspace = true, features = ["server"] }
+alloy-signer-local.workspace = true
+op-alloy-rpc-types = { workspace = true, features = ["std", "serde", "k256"] }
+batcher-runtime = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+
+[features]
+metrics = [
+	"batcher-core/metrics",
+	"batcher-encoder/metrics",
+	"batcher-tx-manager/metrics",
+]

@@ -1,0 +1,31 @@
+[package]
+name = "batcher-comp"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+description = "Derivation channel compression for Base"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+brotli = { workspace = true, optional = true }
+derive_more = { workspace = true, features = ["debug"], optional = true }
+
+[dev-dependencies]
+kona-protocol = { workspace = true, features = ["std"] }
+
+[features]
+default = []
+std = [
+	"brotli?/std",
+	"dep:brotli",
+	"dep:derive_more",
+	"derive_more?/std",
+	"thiserror/std",
+]

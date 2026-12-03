@@ -44,6 +44,10 @@ members = [
     # [MANTLE] Shared build/version metadata. Required: kona/bin/node depends on it.
     "op-version/",
 
+    # [MANTLE] Rust batcher, ported from base/base@6b0d9daef (MIT). See batcher/README.md.
+    "batcher/crates/*",
+    "batcher/bin/*",
+
     # [MANTLE] `lokahi/`, `op-reth/` and `op-reth-test-engine/` are no longer in this tree at all:
     # they are filtered out of the bridge split, so subtree pulls do not carry them. See §3.11.
 ]
@@ -703,6 +707,29 @@ snmalloc-rs = { version = "0.3.8", features = ["build_cc"] }
 
 # K/V database
 rocksdb = { version = "0.24.0", default-features = false }
+
+# ==================== [MANTLE] batcher ====================
+batcher-runtime = { path = "batcher/crates/runtime", default-features = false }
+batcher-metrics = { path = "batcher/crates/metrics", default-features = false }
+batcher-retry = { path = "batcher/crates/retry" }
+batcher-balance-monitor = { path = "batcher/crates/balance-monitor" }
+batcher-blobs = { path = "batcher/crates/blobs", default-features = false }
+batcher-comp = { path = "batcher/crates/comp" }
+batcher-kms-signer = { path = "batcher/crates/kms-signer" }
+batcher-tx-manager = { path = "batcher/crates/tx-manager" }
+batcher-source = { path = "batcher/crates/source" }
+batcher-encoder = { path = "batcher/crates/encoder" }
+batcher-core = { path = "batcher/crates/core" }
+batcher-admin = { path = "batcher/crates/admin" }
+batcher-service = { path = "batcher/crates/service" }
+batcher-cli = { path = "batcher/crates/cli" }
+ctor = "0.6"
+ordered-float = "5"
+alloy-signer-aws = { version = "2.5.0", default-features = false }
+aws-config = "1"
+aws-credential-types = "1"
+aws-sdk-kms = "1"
+gcloud-sdk = "0.27"
 
 # ==================== PATCH: redirect every revm-* crate (including those pulled transitively) to mantle-xyz/revm @ tag v120-mantle.1
 # [MANTLE] Pinned by tag `v120-mantle.1` (revm 43.0.3 + Mantle changes), the same tag

@@ -1,0 +1,131 @@
+//! Hybrid L1 head source that races a subscription stream against interval-based polling.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use batcher_runtime::Clock;
+use futures::{StreamExt, stream::BoxStream};
+
+use crate::{L1HeadPolling, L1HeadSource};
+
+/// An L1 head source that races a subscription stream against an interval-based poller.
+///
+/// Reports only heads strictly above the last one it reported, so a head seen by both the
+/// stream and the poller is reported once. When the subscription stream ends, the source
+/// keeps delivering heads from the poller.
+#[derive(derive_more::Debug)]
+pub struct HybridL1HeadSource<P> {
+    /// Live head numbers pushed by the subscription; pending forever once it ends.
+    #[debug(skip)]
+    sub: BoxStream<'static, u64>,
+    /// Polling source for fetching the latest L1 head block number.
+    #[debug(skip)]
+    poller: P,
+    /// Polling interval timer.
+    #[debug(skip)]
+    interval: BoxStream<'static, ()>,
+    /// Last reported head number.
+    last_head: Option<u64>,
+}
+
+impl<P: L1HeadPolling> HybridL1HeadSource<P> {
+    /// Create a new hybrid L1 head source.
+    ///
+    /// `sub` carries the live head numbers and must own whatever keeps them flowing
+    /// (for example a `WebSocket` provider). `poller` is queried for the latest head on every
+    /// `poll_interval` tick.
+    pub fn new(
+        clock: impl Clock,
+        sub: BoxStream<'static, u64>,
+        poller: P,
+        poll_interval: Duration,
+    ) -> Self {
+        Self { sub, poller, interval: clock.interval(poll_interval), last_head: None }
+    }
+}
+
+#[async_trait]
+impl<P: L1HeadPolling> L1HeadSource for HybridL1HeadSource<P> {
+    async fn next(&mut self) -> u64 {
+        loop {
+            // Take the next head from whichever of the stream and the poller answers first.
+            let head = tokio::select! {
+                next = self.sub.next() => match next {
+                    Some(head) => head,
+                    None => {
+                        tracing::warn!("L1 head subscription ended; falling back to polling");
+                        self.sub = futures::stream::pending().boxed();
+                        continue;
+                    }
+                },
+                _ = self.interval.next() => match self.poller.latest_head().await {
+                    Ok(head) => head,
+                    Err(error) => {
+                        tracing::warn!(error = %error, "L1 head polling error, retrying on next tick");
+                        continue;
+                    }
+                },
+            };
+
+            // Report it only if it is newer than the last one.
+            if self.last_head.is_some_and(|last| last >= head) {
+                tracing::debug!(head, "stale or duplicate L1 head, skipping");
+                continue;
+            }
+            self.last_head = Some(head);
+            return head;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use batcher_runtime::{Config, Runner};
+
+    use super::*;
+    use crate::{SourceError, l1_polling::MockL1HeadPolling};
+
+    /// Only heads above the last one reported come out, so a stale or repeated head is skipped.
+    #[test]
+    fn hybrid_l1_skips_stale_and_duplicate_heads() {
+        Runner::start(Config::seeded(0), |ctx| async move {
+            // The poller always fails, so only the stream produces heads.
+            let mut poller = MockL1HeadPolling::new();
+            poller
+                .expect_latest_head()
+                .returning(|| Err(SourceError::Provider("poll down".to_string())));
+            let stream = futures::stream::iter(vec![10u64, 9, 10, 11]);
+            let mut source =
+                HybridL1HeadSource::new(ctx, stream.boxed(), poller, Duration::from_secs(100));
+
+            assert_eq!(source.next().await, 10);
+            // 9 is stale and the second 10 a duplicate, so the next head is 11.
+            assert_eq!(source.next().await, 11);
+        });
+    }
+
+    /// Once the subscription ends, the source keeps delivering heads from the poller.
+    #[test]
+    fn hybrid_l1_polls_after_subscription_ends() {
+        Runner::start(Config::seeded(0), |ctx| async move {
+            // The stream and the poller both start at head 5. The stream then ends and the
+            // poller returns a new head on every call. Whichever arm `select!` polls first,
+            // the other one's 5 is a duplicate and the heads that follow come from the poller.
+            let mut poller = MockL1HeadPolling::new();
+            let mut head = 5;
+            poller.expect_latest_head().returning(move || {
+                head += 1;
+                Ok(head - 1)
+            });
+            let stream = futures::stream::once(async { 5u64 });
+            let mut source =
+                HybridL1HeadSource::new(ctx, stream.boxed(), poller, Duration::from_secs(100));
+
+            let mut heads = Vec::new();
+            for _ in 0..3 {
+                heads.push(source.next().await);
+            }
+            assert_eq!(heads, [5, 6, 7]);
+        });
+    }
+}
