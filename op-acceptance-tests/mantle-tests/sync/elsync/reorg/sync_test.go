@@ -61,20 +61,9 @@ func TestUnsafeGapFillAfterSafeReorg(gt *testing.T) {
 	// Stop verifier CL
 	sys.L2CLB.Stop()
 
-	// Reorg L1 block which safe block L1 Origin points to
-	l1BlockBeforeReorg := sys.L1EL.BlockRefByNumber(l2BlockBeforeReorg.L1Origin.Number)
-	logger.Info("Triggering L1 reorg", "l1", l1BlockBeforeReorg)
-	require.NoError(ts.New(ctx, seqtypes.BuildOpts{Parent: l1BlockBeforeReorg.ParentHash}))
-	require.NoError(ts.Next(ctx))
-
-	// Start advancing L1
+	// Reorg the L1 origin of the agreed safe block, then resume automatic production.
+	l1BlockAfterReorg := ReplaceL1Origin(t, sys.L1EL, sys.TestSequencer, l2BlockBeforeReorg.L1Origin)
 	sys.ControlPlane.FakePoSState(cl.ID(), stack.Start)
-
-	// Make sure L1 reorged
-	sys.L1EL.WaitForBlockNumber(l1BlockBeforeReorg.Number)
-	l1BlockAfterReorg := sys.L1EL.BlockRefByNumber(l1BlockBeforeReorg.Number)
-	logger.Info("Triggered L1 reorg", "l1", l1BlockAfterReorg)
-	require.NotEqual(l1BlockAfterReorg.Hash, l1BlockBeforeReorg.Hash)
 
 	// Need to poll until the L2CL detects L1 Reorg and trigger L2 Reorg
 	// What happens:

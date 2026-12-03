@@ -200,6 +200,10 @@ func (n *OpReth) JWTPath() string {
 }
 
 func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestrator] {
+	return withOpReth(id, "OP_RETH_EXEC_PATH", nil, opts...)
+}
+
+func withOpReth(id stack.L2ELNodeID, pathEnv string, extraArgs []string, opts ...L2ELOption) stack.Option[*Orchestrator] {
 	return stack.AfterDeploy(func(orch *Orchestrator) {
 		p := orch.P().WithCtx(stack.ContextWithID(orch.P().Ctx(), id))
 		require := p.Require()
@@ -240,8 +244,8 @@ func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestra
 
 		tempP2PPath := filepath.Join(tempDir, "p2pkey.txt")
 
-		execPath := os.Getenv("OP_RETH_EXEC_PATH")
-		p.Require().NotEmpty(execPath, "OP_RETH_EXEC_PATH environment variable must be set")
+		execPath := os.Getenv(pathEnv)
+		p.Require().NotEmpty(execPath, "%s environment variable must be set", pathEnv)
 		_, err = os.Stat(execPath)
 		p.Require().NotErrorIs(err, os.ErrNotExist, "executable must exist")
 
@@ -279,6 +283,8 @@ func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestra
 			"--ws.port=0",
 			"-vvvv",
 		}
+
+		args = append(args, extraArgs...)
 
 		if areMetricsEnabled() {
 			// NB: Instead of getAvailableLocalPort, we should pass "0" so the OS picks its
