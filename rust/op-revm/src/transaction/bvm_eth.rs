@@ -321,7 +321,6 @@ mod tests {
     use rstest::rstest;
     use serde::{Deserialize, Serialize};
     use std::{
-        collections::HashSet,
         fs,
         path::{Path, PathBuf},
         str::FromStr,
@@ -1119,54 +1118,22 @@ mod tests {
         verify_logs(logs, &test_case.expected_logs);
     }
 
-    /// Verify that expected logs exist in actual logs
     fn verify_logs(logs: &[revm::primitives::Log], expected: &[ExpectedLog]) {
-        // First verify that the number of logs matches
-        assert_eq!(
-            logs.len(),
-            expected.len(),
-            "Log count mismatch. Expected: {}, Actual: {}",
-            expected.len(),
-            logs.len()
-        );
-
-        // Parse all expected logs first
-        let expected_logs_parsed: Vec<_> = expected
-            .iter()
-            .map(|e| {
-                let address = Address::from_str(&e.address).unwrap();
-                let topics: Vec<B256> =
-                    e.topics.iter().map(|t| B256::from_str(t).unwrap()).collect();
-                let data = hex::decode(e.data.trim_start_matches("0x")).unwrap();
-                (address, topics, data)
-            })
-            .collect();
-
-        // Track which logs have been matched to avoid duplicate matches
-        let mut matched_indices = HashSet::new();
-
-        for (i, (expected_address, expected_topics, expected_data)) in
-            expected_logs_parsed.iter().enumerate()
-        {
-            // Find matching log by address, all topics, and data
-            let matching_log_idx = logs.iter().enumerate().find(|(idx, log)| {
-                !matched_indices.contains(idx) &&
-                    log.address == *expected_address &&
-                    log.topics().len() == expected_topics.len() &&
-                    log.topics() == expected_topics.as_slice() &&
-                    log.data.data.as_ref() == expected_data.as_slice()
-            });
-
-            assert!(
-                matching_log_idx.is_some(),
-                "Expected log {} not found. Address: {:?}, Topics: {:?}, Data: {}",
-                i,
-                expected_address,
-                expected_topics.iter().map(hex::encode).collect::<Vec<_>>(),
-                hex::encode(expected_data)
+        assert_eq!(logs.len(), expected.len(), "log count");
+        for (index, (log, expected)) in logs.iter().zip(expected).enumerate() {
+            let topics: Vec<B256> =
+                expected.topics.iter().map(|topic| B256::from_str(topic).unwrap()).collect();
+            assert_eq!(
+                log.address,
+                Address::from_str(&expected.address).unwrap(),
+                "log {index} address"
             );
-
-            matched_indices.insert(matching_log_idx.unwrap().0);
+            assert_eq!(log.topics(), topics.as_slice(), "log {index} topics");
+            assert_eq!(
+                log.data.data.as_ref(),
+                hex::decode(&expected.data).unwrap(),
+                "log {index} data"
+            );
         }
     }
 
