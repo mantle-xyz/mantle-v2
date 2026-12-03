@@ -186,6 +186,8 @@ just acceptance-test "" mantle-elysium
 
 Run this SysGo gate once per reth candidate with binaries built from the candidate and the
 previously accepted revision. SysGo runs the op-geth version pinned in `go.mod`.
+The gate also checks a failed L2 deposit on all three clients, including the ordered
+BVM_ETH Mint and Transfer logs, token balances, and the receipts root of the safe block.
 
 ```bash
 cd op-acceptance-tests

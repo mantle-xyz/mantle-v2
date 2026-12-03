@@ -291,6 +291,45 @@ fn test_jovian_da_footprint_estimation() {
 }
 
 #[test]
+fn mantle_da_footprint_rounds_before_applying_the_scalar() {
+    // Mantle mainnet block 96,175,283, tx
+    // 0x8149a1310f5dd481987a6d8d98b27a183d98ebddb5756f52008499e7d7ae439a.
+    let raw = alloy_primitives::hex!(
+        "02f9017682138883010352830249f08511765b77f08303c8b0945e16ca75000fb2b9d7b1184fa24f"
+        "f5d938a345ef80b901042f529d73000000000000000000000000000000000000000000000065cc43"
+        "dac6fb880000000000000000000000000000000000000000000000000000000000006a1ffac90000"
+        "0000000000000000000000000000000000000000000000000000000000607c8655c77bc37e216457"
+        "a30692a8cebc7afa9ac403667787dbc291027893ee470000000000000000000000002ff8bc353a4c"
+        "770875cfa325a614676db82a186a0000000000000000000000000000000000000000000000000000"
+        "000000000060000000000000000000000000000000000000000000000000000000000000000dac16"
+        "9195d7fb718ae6daba8dfa00000000000000000000000000000000000000c001a052c950180ac778"
+        "d9956d70bfc5876620510b1d6d5dff5ec7d6829b29c0825c16a02efb6b863b45a56d8940bd8841e3"
+        "2adbb0d550a30d271f1d80d201055817c65e"
+    );
+    let envelope = op_alloy::consensus::decode_2718_canonical::<OpTxEnvelope>(&raw).unwrap();
+    let sender = alloy_primitives::address!("843c7b9c0c71afd59992ca152d201ee9054d7ecf");
+    let tx = Recovered::new_unchecked(envelope, sender);
+    let mut fixture = JovianExecutorFixture::new(400, 1_000_000, JOVIAN_TIMESTAMP);
+    fixture.db.insert_account(
+        sender,
+        AccountInfo {
+            nonce: tx.nonce(),
+            balance: U256::from(1_000_000_000_000_000_000u64),
+            ..Default::default()
+        },
+    );
+    let mut executor = fixture.executor();
+    let cfg = &mut executor.evm.ctx_mut().cfg;
+    cfg.set_spec_and_mainnet_gas_params(OpSpecId::ARSIA);
+    cfg.chain_id = 5000;
+    executor.execute_transaction(&tx).unwrap();
+
+    // op-geth v1.6.4: (164_029_900 / 1_000_000) * 400 = 65_600. Multiplying first yields 65_611.
+    let (_, block) = executor.finish().unwrap();
+    assert_eq!(block.blob_gas_used, 65_600);
+}
+
+#[test]
 fn test_jovian_da_footprint_estimation_out_of_gas() {
     const GAS_LIMIT: u64 = 100;
 

@@ -1450,6 +1450,43 @@ mod test {
         // Non-Mantle chains are never pinned.
         assert!(!RollupConfig::default().is_mantle_arsia_blob_schedule_pinned(u64::MAX));
     }
+    #[test]
+    fn test_mantle_l1_info_deposit_vectors() {
+        use alloy_eips::eip2718::Encodable2718;
+
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/mantle_l1_info_vectors.json"))
+                .unwrap();
+        let config: RollupConfig = serde_json::from_value(fixture["rollupConfig"].clone()).unwrap();
+        let header: Header = serde_json::from_value(fixture["l1Header"].clone()).unwrap();
+        let system: SystemConfig = serde_json::from_value(fixture["systemConfig"].clone()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 3);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let (_, deposit) = L1BlockInfoTx::try_new_with_deposit_tx(
+                &config,
+                &L1Config::sepolia(),
+                &system,
+                case["sequenceNumber"].as_u64().unwrap(),
+                &header,
+                case["l2Time"].as_u64().unwrap(),
+            )
+            .unwrap();
+
+            let source_hash = case["sourceHash"].as_str().unwrap().parse::<B256>().unwrap();
+            let tx_hash = case["txHash"].as_str().unwrap().parse::<B256>().unwrap();
+            let transaction = case["transaction"].as_str().unwrap().parse::<Bytes>().unwrap();
+            assert_eq!(deposit.source_hash, source_hash, "{name}: source hash");
+            assert_eq!(deposit.hash(), tx_hash, "{name}: transaction hash");
+            assert_eq!(
+                deposit.encoded_2718().as_slice(),
+                transaction.as_ref(),
+                "{name}: transaction"
+            );
+        }
+    }
+
     /// Pins, for each L1-info calldata format, the calldata encoding and decoding, the source hash
     /// and the deposit tx hash of the vectors that op-node asserts too, in
     /// `TestL1InfoDepositSharedVectors` (op-node/rollup/derive/l1_block_info_vectors_test.go).
