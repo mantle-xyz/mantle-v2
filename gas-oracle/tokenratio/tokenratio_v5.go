@@ -2,7 +2,7 @@ package tokenratio
 
 import (
 	"fmt"
-	"math/big"
+	"strconv"
 )
 
 var (
@@ -30,6 +30,7 @@ type Item struct {
 
 func (c *Client) queryV5(symbol string) (float64, error) {
 	response, err := c.client.R().
+		SetContext(c.ctx).
 		SetResult(&Response{}).
 		SetQueryParams(map[string]string{
 			"symbol": symbol,
@@ -48,7 +49,9 @@ func (c *Client) queryV5(symbol string) (float64, error) {
 	if len(result.PriceResult.List) == 0 {
 		return 0, fmt.Errorf("empty price in result")
 	}
-	priceBigFloat, _ := big.NewFloat(0).SetString(result.PriceResult.List[0].IndexPrice)
-	priceFloat64, _ := priceBigFloat.Float64()
-	return priceFloat64, nil
+	price, err := strconv.ParseFloat(result.PriceResult.List[0].IndexPrice, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid index price: %w", err)
+	}
+	return price, nil
 }

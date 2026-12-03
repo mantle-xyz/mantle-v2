@@ -29,24 +29,23 @@ func isDifferenceSignificant(a, b uint64, c float64) bool {
 }
 
 // Wait for the receipt by polling the backend
-func waitForReceipt(backend DeployContractBackend, tx *types.Transaction) (*types.Receipt, error) {
+func waitForReceipt(ctx context.Context, backend DeployContractBackend, tx *types.Transaction) (*types.Receipt, error) {
 	t := time.NewTicker(300 * time.Millisecond)
-	receipt := new(types.Receipt)
-	var err error
-	for range t.C {
-		receipt, err = backend.TransactionReceipt(context.Background(), tx.Hash())
-		if errors.Is(err, ethereum.NotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if receipt != nil {
-			t.Stop()
-			break
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-t.C:
+			receipt, err := backend.TransactionReceipt(ctx, tx.Hash())
+			if errors.Is(err, ethereum.NotFound) {
+				continue
+			}
+			if err != nil || receipt != nil {
+				return receipt, err
+			}
 		}
 	}
-	return receipt, nil
 }
 
 func max(a, b uint64) uint64 {

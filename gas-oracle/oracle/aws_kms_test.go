@@ -102,7 +102,7 @@ func TestNewTransactOptsAWSKMS(t *testing.T) {
 
 	// Without an initialized signer the aws-kms selection must fail instead of
 	// falling through to the GCP branch (which would decode empty credentials).
-	_, err = newTransactOpts(cfg, nil)
+	_, err = newTransactOpts(t.Context(), cfg, nil)
 	require.ErrorContains(t, err, "aws kms signer is not initialized")
 
 	signer, err := hsm.NewAWSKMSSignerWithClient(context.Background(), &fakeKMS{key: key}, hsm.AWSKMSConfig{
@@ -110,8 +110,9 @@ func TestNewTransactOptsAWSKMS(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	opts, err := newTransactOpts(cfg, signer)
+	makeOpts, err := newTransactOpts(t.Context(), cfg, signer)
 	require.NoError(t, err)
+	opts := makeOpts(t.Context())
 	require.Equal(t, addr, opts.From)
 	require.True(t, opts.NoSend)
 	require.NotNil(t, opts.Context)

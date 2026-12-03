@@ -1,8 +1,14 @@
 package tokenratio
 
 import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -34,7 +40,7 @@ func rpcURL(t *testing.T) string {
 
 func TestGetTokenPrice(t *testing.T) {
 	rpc := rpcURL(t)
-	tokenPricer := NewClient(cexURL(t), rpc, 3)
+	tokenPricer := newClient(t.Context(), cexURL(t), rpc, 3, DefaultTokenRatio)
 
 	ethPrice, err := tokenPricer.queryV5("ETHUSDT")
 	require.NoError(t, err)
@@ -61,7 +67,7 @@ func TestGetTokenPrice(t *testing.T) {
 
 func TestGetTokenPriceWithRealTokenRatioMode(t *testing.T) {
 	rpc := rpcURL(t)
-	tokenPricer := NewClient(cexURL(t), rpc, 3)
+	tokenPricer := newClient(t.Context(), cexURL(t), rpc, 3, DefaultTokenRatio)
 
 	ratio, err := tokenPricer.tokenRatio()
 	require.NoError(t, err)
@@ -70,7 +76,7 @@ func TestGetTokenPriceWithRealTokenRatioMode(t *testing.T) {
 
 func TestGetTokenPriceWithOneDollarTokenRatioMode(t *testing.T) {
 	rpc := rpcURL(t)
-	tokenPricer := NewClient(cexURL(t), rpc, 3)
+	tokenPricer := newClient(t.Context(), cexURL(t), rpc, 3, DefaultTokenRatio)
 
 	ethPrice, err := tokenPricer.queryV5("ETHUSDT")
 	require.NoError(t, err)
@@ -83,7 +89,7 @@ func TestGetTokenPriceWithOneDollarTokenRatioMode(t *testing.T) {
 
 func TestGetTokenPriceWithOneDollarTokenRatioMode2(t *testing.T) {
 	rpc := rpcURL(t)
-	tokenPricer := NewClient("", rpc, 3)
+	tokenPricer := newClient(t.Context(), "", rpc, 3, DefaultTokenRatio)
 
 	_, ethPrice := tokenPricer.getTokenPricesFromUniswap()
 	t.Logf("ETH price:%v", ethPrice)
@@ -93,43 +99,9 @@ func TestGetTokenPriceWithOneDollarTokenRatioMode2(t *testing.T) {
 	t.Logf("ratio:%v", ratio)
 }
 
-// TestGetTokenPriceWithOneDollarTokenRatioMode3 tests fallback when both CEX and RPC URLs are invalid.
-// When all price sources fail, tokenRatio() falls back to lastEthPrice/lastMntPrice = DefaultTokenRatio.
-// Does not require real endpoints.
-func TestGetTokenPriceWithOneDollarTokenRatioMode3(t *testing.T) {
-	tokenPricer := NewClient("", "https://mainnet.infura.io/v3", 3)
-
-	ratio, err := tokenPricer.tokenRatio()
-	require.NoError(t, err)
-	require.Equal(t, DefaultTokenRatio, ratio)
-	t.Logf("ratio:%v", ratio)
-}
-
-func TestGetTokenPriceWithDefaultTokenRatioMode(t *testing.T) {
-	rpc := rpcURL(t)
-	tokenPricer := NewClient(cexURL(t), rpc, 3)
-
-	ratio, err := tokenPricer.tokenRatio()
-	require.NoError(t, err)
-	require.Equal(t, DefaultTokenRatio, ratio)
-	t.Logf("ratio:%v", ratio)
-}
-
-// TestGetTokenPriceWithNoSource tests fallback when both sources are invalid.
-// Does not require real endpoints.
-func TestGetTokenPriceWithNoSource(t *testing.T) {
-	// source url are both invalid, so can not access correct prices
-	tokenPricer := NewClient("https://api.bybit.co", "https://mainnet.infura.io/v3/4f4692085f1340c2a645ae04d36c232", 3)
-
-	ratio, err := tokenPricer.tokenRatio()
-	require.NoError(t, err)
-	require.Equal(t, DefaultTokenRatio, ratio)
-	t.Logf("ratio:%v", ratio)
-}
-
 func TestGetTokenPriceWithOnlySource1(t *testing.T) {
 	// uniswapURL is invalid, so can not access correct prices from Uniswap
-	tokenPricer := NewClient(cexURL(t), "https://mainnet.infura.io/v3/4f4692085f1340c2a645ae04d36c232", 3)
+	tokenPricer := newClient(t.Context(), cexURL(t), "https://mainnet.infura.io/v3/4f4692085f1340c2a645ae04d36c232", 3, DefaultTokenRatio)
 
 	ratio, err := tokenPricer.tokenRatio()
 	require.NoError(t, err)
@@ -139,7 +111,7 @@ func TestGetTokenPriceWithOnlySource1(t *testing.T) {
 func TestGetTokenPriceWithOnlySource2(t *testing.T) {
 	rpc := rpcURL(t)
 	// only uniswapURL is valid
-	tokenPricer := NewClient("https://api.bybit.co", rpc, 3)
+	tokenPricer := newClient(t.Context(), "https://api.bybit.co", rpc, 3, DefaultTokenRatio)
 
 	ratio, err := tokenPricer.tokenRatio()
 	require.NoError(t, err)
@@ -148,7 +120,7 @@ func TestGetTokenPriceWithOnlySource2(t *testing.T) {
 
 func TestGetTokenPriceWithMNT(t *testing.T) {
 	rpc := rpcURL(t)
-	tokenPricer := NewClient(cexURL(t), rpc, 3)
+	tokenPricer := newClient(t.Context(), cexURL(t), rpc, 3, DefaultTokenRatio)
 
 	ratio, err := tokenPricer.tokenRatio()
 	require.NoError(t, err)
@@ -186,4 +158,112 @@ func Test_getMax(t *testing.T) {
 func Test_getMin(t *testing.T) {
 	result := getMin(1.1, 2.1)
 	require.Equal(t, 1.1, result)
+}
+
+func TestPublishPricesFromChainBaseline(t *testing.T) {
+	tests := []struct {
+		name     string
+		baseline float64
+		prices   []float64
+		want     []float64
+	}{
+		{"high chain value", 8000, []float64{8000, 8000}, []float64{8000, 8000}},
+		{"low chain value", 2000, []float64{2000, 2000}, []float64{2000, 2000}},
+		{"no on-chain baseline", 0, []float64{8000}, []float64{8000}},
+		{"adjacent quotes", 4000, []float64{8000, 8000, 2000}, []float64{4200, 4410, 4189.5}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Client{latestRatio: tc.baseline}
+			for _, invalid := range [][2]float64{{0, 0}, {0, 8000}, {1, 0}} {
+				_, err := c.publishPrices(invalid[0], invalid[1])
+				require.Error(t, err)
+				ratio, ready := c.LatestQuote()
+				require.False(t, ready)
+				require.Equal(t, tc.baseline, ratio)
+			}
+			for i, price := range tc.prices {
+				ratio, err := c.publishPrices(1, price)
+				require.NoError(t, err)
+				require.InDelta(t, tc.want[i], ratio, 0.00001)
+				published, ready := c.LatestQuote()
+				require.True(t, ready)
+				require.Equal(t, ratio, published)
+			}
+		})
+	}
+}
+
+func TestLatestQuoteDuringPublication(t *testing.T) {
+	c := &Client{}
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		close(started)
+		for range 1000 {
+			ratio, ready := c.LatestQuote()
+			if (ready && ratio != 8000) || (!ready && ratio != 0) {
+				t.Errorf("inconsistent quote: ratio=%g ready=%v", ratio, ready)
+				return
+			}
+		}
+	}()
+	<-started
+	for range 1000 {
+		_, err := c.publishPrices(1, 8000)
+		require.NoError(t, err)
+	}
+	<-done
+	ratio, ready := c.LatestQuote()
+	require.True(t, ready)
+	require.Equal(t, 8000.0, ratio)
+}
+
+func TestUnusablePricesRemainUnpublished(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"retCode":0,"result":{"list":[{"indexPrice":"invalid"}]}}`)
+			return
+		}
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	c := newClient(t.Context(), server.URL, server.URL, 3, 8000)
+	for range 2 {
+		_, err := c.tokenRatio()
+		require.Error(t, err)
+		quote, ready := c.LatestQuote()
+		require.False(t, ready)
+		require.Equal(t, float64(8000), quote)
+	}
+}
+
+func TestQuoteRequestDeadlines(t *testing.T) {
+	// A stalled source accepts the request and waits for its cancellation.
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	c := newClient(t.Context(), server.URL, server.URL, 3, 8000)
+	// Exercise the actual deadlines independently; successful cancellation of
+	// one request must not require another source or the service to stop.
+	failures := make(chan error, 2)
+	go func() { _, err := c.queryV5(ETHUSDT); failures <- err }()
+	go func() { _, err := c.getTokenPriceFromUniswap(wETHAddress, usdtAddress, usdtDecimals); failures <- err }()
+	for range 2 {
+		select {
+		case err := <-failures:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-time.After(quoteTimeout + 5*time.Second):
+			t.Fatal("quote request exceeded deadline")
+		}
+	}
 }
