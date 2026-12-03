@@ -99,7 +99,7 @@ acceptance-test devnet="" gate="base":
             "$BINARY_PATH"
             "--testdir" "{{REPO_ROOT}}/op-acceptance-tests/..."
             "--validators" "./acceptance-tests.yaml"
-            "--exclude-gates" "flake-shake"
+            "--exclude-gates" "flake-shake,mantle-mixed-el"
             "--allow-skips"
             "--timeout" "120m"
             "--orchestrator" "$ORCHESTRATOR"

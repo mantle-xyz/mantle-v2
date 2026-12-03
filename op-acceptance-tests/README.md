@@ -173,12 +173,25 @@ selected by name.
 | --- | --- |
 | `mantle-arsia` | Arsia fork behaviour |
 | `mantle-base` | Sanity/smoke for the Mantle network; inherits `mantle-arsia` |
+| `mantle-mixed-el` | Candidate reth, baseline reth and op-geth agree on the safe chain across a short L1 reorg |
 | `mantle-elysium` | An Arsia L2 running against an upgraded (Glamsterdam / Amsterdam) L1 |
 
 ```bash
 cd op-acceptance-tests
 just acceptance-test "" mantle-base
 just acceptance-test "" mantle-elysium
+```
+
+### mantle-mixed-el
+
+Run this SysGo gate once per reth candidate with binaries built from the candidate and the
+previously accepted revision. SysGo runs the op-geth version pinned in `go.mod`.
+
+```bash
+cd op-acceptance-tests
+OP_RETH_EXEC_PATH=/absolute/path/to/candidate/op-reth \
+OP_RETH_BASELINE_EXEC_PATH=/absolute/path/to/baseline/op-reth \
+  just acceptance-test "" mantle-mixed-el
 ```
 
 ### mantle-elysium

@@ -293,8 +293,10 @@ func runOpAcceptor(ctx context.Context, tracer trace.Tracer, config AcceptorConf
 		args = append(args, "--devnet-env-url", devnetEnvURL)
 	}
 
-	// For sysgo, we allow skips
-	if config.Orchestrator == "sysgo" {
+	if config.Gate == "mantle-mixed-el" {
+		// Require all three roles even when OP_ACCEPTOR_ALLOW_SKIPS is set.
+		args = append(args, "--allow-skips=false")
+	} else if config.Orchestrator == "sysgo" {
 		args = append(args, "--allow-skips")
 	}
 

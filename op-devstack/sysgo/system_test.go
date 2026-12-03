@@ -6,11 +6,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/shim"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
+	enginekind "github.com/ethereum-optimism/optimism/op-node/rollup/engine"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 )
 
@@ -28,6 +30,15 @@ func exiters(gt *testing.T) (func(bool), func()) {
 		gt.SkipNow()
 	}
 	return onFail, onSkipNow
+}
+
+func TestL2ELKind(t *testing.T) {
+	t.Setenv("DEVSTACK_L2EL_KIND", "op-reth")
+	require.Equal(t, enginekind.Geth, l2ELKind(&OpGeth{}))
+	require.Equal(t, enginekind.Reth, l2ELKind(&OpGeth{readOnly: true}))
+
+	t.Setenv("DEVSTACK_L2EL_KIND", "op-geth")
+	require.Equal(t, enginekind.Reth, l2ELKind(&OpReth{}))
 }
 
 func TestSystem(gt *testing.T) {
