@@ -1,0 +1,35 @@
+[package]
+name = "batcher-kms-signer"
+description = "L1 transaction signers (local key, Web3Signer, GCP KMS, AWS KMS), vendored from op-succinct"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+alloy-consensus = { workspace = true, features = ["std"] }
+alloy-eips = { workspace = true, features = ["std"] }
+alloy-network = { workspace = true }
+alloy-primitives = { workspace = true, features = ["std"] }
+alloy-provider = { workspace = true, features = ["reqwest"] }
+alloy-rpc-types-eth = { workspace = true, features = ["std"] }
+alloy-signer = { workspace = true }
+alloy-signer-local = { workspace = true }
+alloy-signer-gcp = { workspace = true }
+alloy-signer-aws = { workspace = true }
+alloy-transport-http = { workspace = true }
+anyhow = { workspace = true, features = ["std"] }
+tracing = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["full"] }
+rustls = { workspace = true, features = ["std", "tls12", "aws-lc-rs"] }
+gcloud-sdk = { workspace = true }
+aws-config = { workspace = true }
+aws-credential-types = { workspace = true }
+aws-sdk-kms = { workspace = true }
+
+[dev-dependencies]
+alloy-json-rpc = { workspace = true }
+alloy-node-bindings = { workspace = true }

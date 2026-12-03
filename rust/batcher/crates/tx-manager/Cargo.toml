@@ -1,0 +1,60 @@
+[package]
+name = "batcher-tx-manager"
+description = "Transaction lifecycle management for the batcher, ported from base-tx-manager"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# alloy
+alloy-network.workspace = true
+alloy-provider.workspace = true
+alloy-consensus.workspace = true
+alloy-transport.workspace = true
+alloy-primitives.workspace = true
+alloy-signer-local.workspace = true
+alloy-sol-types = { workspace = true, features = ["std"] }
+alloy-eips = { workspace = true, features = ["std", "kzg"] }
+alloy-rpc-types-eth = { workspace = true, features = ["std"] }
+alloy-transport-http = { workspace = true, features = ["reqwest", "reqwest-rustls-tls"] }
+
+# base
+batcher-metrics.workspace = true
+batcher-kms-signer.workspace = true
+batcher-runtime = { workspace = true, features = ["tokio"] }
+
+# misc
+backon.workspace = true
+futures.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+metrics = { workspace = true, optional = true }
+tracing = { workspace = true, features = ["std"] }
+tokio-util.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+tower.workspace = true
+rayon.workspace = true
+rstest.workspace = true
+proptest.workspace = true
+mockall.workspace = true
+humantime.workspace = true
+async-trait.workspace = true
+alloy-signer.workspace = true
+alloy-json-rpc.workspace = true
+alloy-rpc-client.workspace = true
+alloy-node-bindings.workspace = true
+tracing-subscriber = { workspace = true, features = ["registry"] }
+clap = { workspace = true, features = ["derive", "env"] }
+batcher-runtime = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
+
+[features]
+metrics = [ "batcher-metrics/metrics", "dep:metrics" ]
