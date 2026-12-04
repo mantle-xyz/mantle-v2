@@ -33,9 +33,8 @@ type presetL2Network struct {
 	l1         stack.L1Network
 	cluster    stack.Cluster
 
-	batchers    locks.RWMap[stack.L2BatcherID, stack.L2Batcher]
-	proposers   locks.RWMap[stack.L2ProposerID, stack.L2Proposer]
-	challengers locks.RWMap[stack.L2ChallengerID, stack.L2Challenger]
+	batchers  locks.RWMap[stack.L2BatcherID, stack.L2Batcher]
+	proposers locks.RWMap[stack.L2ProposerID, stack.L2Proposer]
 
 	els locks.RWMap[stack.L2ELNodeID, stack.L2ELNode]
 	cls locks.RWMap[stack.L2CLNodeID, stack.L2CLNode]
@@ -134,18 +133,6 @@ func (p *presetL2Network) AddL2Proposer(v stack.L2Proposer) {
 	p.require().True(p.proposers.SetIfMissing(id, v), "l2 proposer %s must not already exist", id)
 }
 
-func (p *presetL2Network) L2Challenger(m stack.L2ChallengerMatcher) stack.L2Challenger {
-	v, ok := findMatch(m, p.challengers.Get, p.L2Challengers)
-	p.require().True(ok, "must find L2 challenger %s", m)
-	return v
-}
-
-func (p *presetL2Network) AddL2Challenger(v stack.L2Challenger) {
-	id := v.ID()
-
-	p.require().True(p.challengers.SetIfMissing(id, v), "l2 challenger %s must not already exist", id)
-}
-
 func (p *presetL2Network) L2CLNode(m stack.L2CLMatcher) stack.L2CLNode {
 	v, ok := findMatch(m, p.cls.Get, p.L2CLNodes)
 	p.require().True(ok, "must find L2 CL %s", m)
@@ -184,14 +171,6 @@ func (p *presetL2Network) L2ProposerIDs() []stack.L2ProposerID {
 
 func (p *presetL2Network) L2Proposers() []stack.L2Proposer {
 	return stack.SortL2Proposers(p.proposers.Values())
-}
-
-func (p *presetL2Network) L2ChallengerIDs() []stack.L2ChallengerID {
-	return stack.SortL2ChallengerIDs(p.challengers.Keys())
-}
-
-func (p *presetL2Network) L2Challengers() []stack.L2Challenger {
-	return stack.SortL2Challengers(p.challengers.Values())
 }
 
 func (p *presetL2Network) Conductors() []stack.Conductor {

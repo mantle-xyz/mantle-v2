@@ -33,16 +33,8 @@ type Templater struct {
 	buildJobs    map[string]*dockerBuildJob
 
 	contracts contractStateBuildJob
-	prestate  prestateStateBuildJob
 
 	enclaveManager *enclave.KurtosisEnclaveManager
-}
-
-// prestateStateBuildJob helps track the state of the prestate build
-type prestateStateBuildJob struct {
-	info    *PrestateInfo
-	err     error
-	started bool
 }
 
 // contractStateBuildJob helps track the state of the contract build
@@ -128,43 +120,6 @@ func (f *Templater) localContractArtifactsOption(ctx context.Context, buildWg *s
 	})
 }
 
-func (f *Templater) localPrestateOption(ctx context.Context, buildWg *sync.WaitGroup) tmpl.TemplateContextOptions {
-	holder := &localPrestateHolder{
-		baseDir:  f.baseDir,
-		buildDir: f.buildDir,
-		dryRun:   f.dryRun,
-		builder: build.NewPrestateBuilder(
-			build.WithPrestateBaseDir(f.baseDir),
-			build.WithPrestateDryRun(f.dryRun),
-		),
-		urlBuilder: f.urlBuilder,
-	}
-
-	return tmpl.WithFunction("localPrestate", func() (*PrestateInfo, error) {
-		if !f.prestate.started {
-			f.prestate.started = true
-			buildWg.Add(1)
-			go func() {
-				info, err := holder.GetPrestateInfo(ctx)
-				f.prestate.info = info
-				f.prestate.err = err
-				buildWg.Done()
-			}()
-		}
-		if f.prestate.info == nil {
-			prestatePath := []string{"proofs", "op-program", "cannon"}
-			return &PrestateInfo{
-				URL: f.urlBuilder(prestatePath...),
-				Hashes: map[string]string{
-					"prestate_mt64":    "dry_run_placeholder",
-					"prestate_interop": "dry_run_placeholder",
-				},
-			}, nil
-		}
-		return f.prestate.info, f.prestate.err
-	})
-}
-
 func (f *Templater) Render(ctx context.Context) (*bytes.Buffer, error) {
 	// Initialize the build jobs map if it's nil
 	if f.buildJobs == nil {
@@ -197,7 +152,6 @@ func (f *Templater) Render(ctx context.Context) (*bytes.Buffer, error) {
 	opts := []tmpl.TemplateContextOptions{
 		f.localDockerImageOption(ctx),
 		f.localContractArtifactsOption(ctx, buildWg),
-		f.localPrestateOption(ctx, buildWg),
 		tmpl.WithBaseDir(f.baseDir),
 	}
 

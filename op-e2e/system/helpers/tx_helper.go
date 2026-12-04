@@ -199,14 +199,3 @@ func defaultTxOpts() *TxOpts {
 		ExpectedStatus: types.ReceiptStatusSuccessful,
 	}
 }
-
-// CalcGasFees determines the actual cost of the transaction given a specific base fee
-// This does not include the L1 data fee charged from L2 transactions.
-func CalcGasFees(gasUsed uint64, gasTipCap *big.Int, gasFeeCap *big.Int, baseFee *big.Int) *big.Int {
-	x := new(big.Int).Add(gasTipCap, baseFee)
-	// If tip + basefee > gas fee cap, clamp it to the gas fee cap
-	if x.Cmp(gasFeeCap) > 0 {
-		x = gasFeeCap
-	}
-	return x.Mul(x, new(big.Int).SetUint64(gasUsed))
-}

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts/gameargs"
+	"github.com/ethereum-optimism/optimism/op-chain-ops/gameargs"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-e2e/bindings"
@@ -26,12 +26,16 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/lmittmann/w3"
 	w3eth "github.com/lmittmann/w3/module/eth"
 	"github.com/stretchr/testify/require"
 )
+
+// The proposal-only devnet deploys game contracts but never executes a Cannon claim.
+var testProposalPrestate = crypto.Keccak256Hash([]byte("dummy"))
 
 func WithSuperRoots(l1ChainID eth.ChainID, l1ELID stack.L1ELNodeID, l2CLID stack.L2CLNodeID, supervisorID stack.SupervisorID, primaryL2 eth.ChainID) stack.Option[*Orchestrator] {
 	return stack.FnOption[*Orchestrator]{
@@ -66,7 +70,7 @@ func WithSuperRoots(l1ChainID eth.ChainID, l1ELID stack.L1ELNodeID, l2CLID stack
 			superchainProxyAdmin := getProxyAdmin(t, w3Client, superchainConfigAddr)
 			require.NotEmpty(superchainProxyAdmin, "superchain proxy admin address is empty")
 
-			absoluteCannonPrestate := getInteropCannonAbsolutePrestate(t)
+			absoluteCannonPrestate := testProposalPrestate
 			absoluteCannonKonaPrestate := getInteropCannonKonaAbsolutePrestate(t)
 			var opChainConfigs []bindings.OPContractsManagerOpChainConfig
 			var l2ChainIDs []eth.ChainID
@@ -228,20 +232,12 @@ func getSuperRoot(t devtest.CommonT, o *Orchestrator, timestamp uint64, supervis
 	return super.SuperRoot
 }
 
-func getInteropCannonAbsolutePrestate(t devtest.CommonT) common.Hash {
-	return getAbsolutePrestate(t, "op-program/bin/prestate-proof-interop.json")
-}
-
 func getInteropCannonKonaAbsolutePrestate(t devtest.CommonT) common.Hash {
 	return loadKonaVersions(t).InteropPrestateHash
 }
 
-func getCannonKonaAbsolutePrestate(t devtest.CommonT) common.Hash {
-	return loadKonaVersions(t).PrestateHash
-}
-
 func loadKonaVersions(t devtest.CommonT) konaVersions {
-	konaVersionPath := "kona/version.json"
+	konaVersionPath := "rust/kona/version.json"
 	root, err := findMonorepoRoot(konaVersionPath)
 	t.Require().NoError(err)
 	p := path.Join(root, konaVersionPath)
@@ -257,20 +253,6 @@ type konaVersions struct {
 	Version             string      `json:"version"`
 	PrestateHash        common.Hash `json:"prestateHash"`
 	InteropPrestateHash common.Hash `json:"interopPrestateHash"`
-}
-
-func getAbsolutePrestate(t devtest.CommonT, prestatePath string) common.Hash {
-	root, err := findMonorepoRoot(prestatePath)
-	t.Require().NoError(err)
-	p := path.Join(root, prestatePath)
-	file, err := os.Open(p)
-	t.Require().NoError(err)
-	decoder := json.NewDecoder(file)
-	var prestate map[string]interface{}
-	err = decoder.Decode(&prestate)
-	t.Require().NoError(err)
-	t.Require().NotEmpty(prestate, "prestate is empty")
-	return common.HexToHash(prestate["pre"].(string))
 }
 
 const (

@@ -43,8 +43,6 @@ type SuperchainMatcher = Matcher[SuperchainID, Superchain]
 
 type L2BatcherMatcher = Matcher[L2BatcherID, L2Batcher]
 
-type L2ChallengerMatcher = Matcher[L2ChallengerID, L2Challenger]
-
 type L2ProposerMatcher = Matcher[L2ProposerID, L2Proposer]
 
 type L2CLMatcher = Matcher[L2CLNodeID, L2CLNode]

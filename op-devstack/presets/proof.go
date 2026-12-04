@@ -1,40 +1,15 @@
 package presets
 
 import (
-	gameTypes "github.com/ethereum-optimism/optimism/op-challenger/game/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl/contract"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-devstack/sysgo"
 	ps "github.com/ethereum-optimism/optimism/op-proposer/proposer"
+	gameTypes "github.com/ethereum-optimism/optimism/op-service/gametypes"
 	"github.com/ethereum-optimism/optimism/op-service/txintent/bindings"
 	"github.com/ethereum-optimism/optimism/op-service/txintent/contractio"
 )
-
-func WithRespectedGameType(gameType gameTypes.GameType) stack.CommonOption {
-	opts := WithProposerGameType(gameType)
-	opts = stack.Combine(opts,
-		stack.MakeCommon(sysgo.WithRespectedGameType(gameType)), // Set if sysgo is in use
-		RequireRespectedGameType(gameType),
-	)
-	return opts
-}
-
-func WithAddedGameType(gameType gameTypes.GameType) stack.CommonOption {
-	opts := stack.Combine(
-		stack.MakeCommon(sysgo.WithGameTypeAdded(gameType)), // Add if sysgo is in use
-		RequireGameTypePresent(gameType),                    // Verify present for other chains
-	)
-
-	if gameType == gameTypes.CannonKonaGameType {
-		opts = stack.Combine(
-			opts,
-			WithCannonKonaFeatureEnabled(),
-			stack.MakeCommon(sysgo.WithChallengerCannonKonaEnabled()),
-		)
-	}
-	return opts
-}
 
 func RequireGameTypePresent(gameType gameTypes.GameType) stack.CommonOption {
 	return stack.FnOption[stack.Orchestrator]{
@@ -118,9 +93,4 @@ func WithDisputeGameFinalityDelaySeconds(seconds uint64) stack.CommonOption {
 	return stack.MakeCommon(sysgo.WithDeployerOptions(
 		sysgo.WithDisputeGameFinalityDelaySeconds(seconds),
 	))
-}
-
-// WithProofs enables a minimal system with permissionless proofs enabled
-func WithProofs() stack.CommonOption {
-	return stack.MakeCommon(sysgo.ProofSystem(&sysgo.DefaultMinimalSystemIDs{}))
 }
