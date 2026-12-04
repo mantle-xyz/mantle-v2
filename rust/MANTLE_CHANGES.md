@@ -352,16 +352,6 @@ There are two ways to keep op-reth out:
 Keeping `op-reth/` on disk but `exclude`-d like `op-revm/` was rejected: unlike `op-revm`
 (referenced via `[patch.crates-io]`), nothing in-tree consumes `op-reth` at all.
 
-### 3.12 Kona native host exit status
-
-| Files | Mantle change |
-|---|---|
-| `kona/bin/host/src/single/cfg.rs`, `kona/bin/host/src/interop/cfg.rs`, `kona/bin/host/README.md` | Both native host modes return 0 on success, exit with 3 for the client's `InvalidClaim`, and exit with 1 for other client errors. The README documents the CLI contract. |
-
-During a subtree sync, preserve the distinct status for a checked invalid claim.
-The Go action test runner maps only status 3 to `ErrClaimNotValid`.
-Run `TestMantleKonaClaims` against the rebuilt host to check the valid and invalid claim paths.
-
 ## 4. Sync workflow
 
 ### 4.1 Pre-sync dry-run (optional but recommended)

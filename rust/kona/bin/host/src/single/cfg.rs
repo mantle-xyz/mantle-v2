@@ -216,18 +216,8 @@ impl SingleChainHost {
 
         let (_, client_result) = tokio::try_join!(server_task, client_task)?;
 
-        // [MANTLE] Reserve status 3 for a checked invalid claim in the Go action tests.
-        match client_result {
-            Ok(()) => Ok(()),
-            Err(kona_client::single::FaultProofProgramError::InvalidClaim(expected, actual)) => {
-                tracing::error!(%expected, %actual, "Invalid claim");
-                std::process::exit(3)
-            }
-            Err(err) => {
-                tracing::error!(%err, "Native client failed");
-                std::process::exit(1)
-            }
-        }
+        // Bubble up the exit status of the client program if execution completes.
+        std::process::exit(client_result.is_err() as i32)
     }
 
     /// Returns `true` if the host is running in offline mode.
