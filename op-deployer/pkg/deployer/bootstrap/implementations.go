@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	mipsVersion "github.com/ethereum-optimism/optimism/cannon/mipsevm/versions"
+	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
@@ -77,7 +77,7 @@ func (c *ImplementationsConfig) Check() error {
 	if c.ArtifactsLocator == nil {
 		return errors.New("artifacts locator must be specified")
 	}
-	if !mipsVersion.IsSupported(c.MIPSVersion) {
+	if c.MIPSVersion != genesis.MIPSVersion {
 		return errors.New("MIPS version is not supported")
 	}
 	if c.WithdrawalDelaySeconds == 0 {

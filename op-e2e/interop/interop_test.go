@@ -8,13 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts"
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts/metrics"
+	"github.com/ethereum-optimism/optimism/op-node/bindings"
 	"github.com/ethereum-optimism/optimism/op-service/dial"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum-optimism/optimism/op-service/sources/batching"
-	"github.com/ethereum-optimism/optimism/op-service/sources/batching/rpcblock"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 
@@ -428,22 +426,21 @@ func TestProposals(t *testing.T) {
 
 		rpcClient, err := dial.DialRPCClientWithTimeout(context.Background(), logger, s2.L1().UserRPC().RPC())
 		require.NoError(t, err)
-		caller := batching.NewMultiCaller(rpcClient, batching.DefaultBatchSize)
-		factory, err := contracts.NewDisputeGameFactoryContract(context.Background(), metrics.NoopContractMetrics, gameFactoryAddr, caller)
-		require.NoError(t, err)
 		ethClient := ethclient.NewClient(rpcClient)
+		factory, err := bindings.NewDisputeGameFactoryCaller(gameFactoryAddr, ethClient)
+		require.NoError(t, err)
 		require.Eventually(t, func() bool {
 			head, err := ethClient.BlockByNumber(context.Background(), nil)
 			require.NoError(t, err)
-			count, err := factory.GetGameCount(context.Background(), head.Hash())
+			count, err := factory.GameCount(&bind.CallOpts{Context: context.Background(), BlockHash: head.Hash()})
 			require.NoError(t, err)
 			t.Logf("Current game count: %v", count)
-			return count > 0
+			return count.Sign() > 0
 		}, 5*time.Minute, time.Second)
 
 		head, err := ethClient.BlockByNumber(context.Background(), nil)
 		require.NoError(t, err)
-		game, err := factory.GetGame(context.Background(), 0, rpcblock.ByHash(head.Hash()))
+		game, err := factory.GameAtIndex(&bind.CallOpts{Context: context.Background(), BlockHash: head.Hash()}, common.Big0)
 		require.NoError(t, err)
 		require.Equal(t, uint32(4) /* super permissionless */, game.GameType)
 	}

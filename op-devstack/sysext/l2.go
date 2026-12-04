@@ -70,7 +70,6 @@ func (o *Orchestrator) hydrateL2(net *descriptors.L2Chain, system stack.Extensib
 	}
 	o.hydrateBatcherMaybe(net, l2)
 	o.hydrateProposerMaybe(net, l2)
-	o.hydrateChallengerMaybe(net, l2)
 	o.hydrateL2ProxydMaybe(net, l2)
 
 	if faucet, ok := net.Services["faucet"]; ok {
@@ -347,25 +346,6 @@ func (o *Orchestrator) hydrateProposerMaybe(net *descriptors.L2Chain, l2Net stac
 			CommonConfig: shim.NewCommonConfig(l2Net.T()),
 			ID:           stack.NewL2ProposerID(instance.Name, l2ID.ChainID()),
 			Client:       o.rpcClient(l2Net.T(), instance, HTTPProtocol, "/"),
-		}))
-	}
-}
-
-func (o *Orchestrator) hydrateChallengerMaybe(net *descriptors.L2Chain, l2Net stack.ExtensibleL2Network) {
-	require := l2Net.T().Require()
-	l2ID := getL2ID(net)
-	require.Equal(l2ID, l2Net.ID(), "must match L2 chain descriptor and target L2 net")
-
-	challengerService, ok := net.Services["challenger"]
-	if !ok {
-		l2Net.Logger().Warn("L2 net is missing a challenger service")
-		return
-	}
-
-	for _, instance := range challengerService {
-		l2Net.AddL2Challenger(shim.NewL2Challenger(shim.L2ChallengerConfig{
-			CommonConfig: shim.NewCommonConfig(l2Net.T()),
-			ID:           stack.NewL2ChallengerID(instance.Name, l2ID.ChainID()),
 		}))
 	}
 }

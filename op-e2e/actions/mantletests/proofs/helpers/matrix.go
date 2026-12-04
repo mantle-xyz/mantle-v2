@@ -97,16 +97,6 @@ func (ts *TestMatrix[cfg]) AddDefaultTestCasesWithName(
 		runTest,
 		ExpectNoError(),
 	)
-	/*
-		.AddTestCase(
-			"JunkClaim-"+name,
-			testCfg,
-			forkMatrix,
-			runTest,
-			ExpectError(claim.ErrClaimNotValid),
-			WithL2Claim(common.HexToHash("0xdeadbeef")),
-		)
-	*/
 }
 
 type Hardfork struct {

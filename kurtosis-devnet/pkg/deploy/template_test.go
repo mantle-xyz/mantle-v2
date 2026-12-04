@@ -69,8 +69,7 @@ name: {{.name}}
 imageA1: {{ localDockerImage "project-a" }}
 imageB: {{ localDockerImage "project-b" }}
 imageA2: {{ localDockerImage "project-a" }}
-contracts: {{ localContractArtifacts "l1" }}
-prestateHash: {{ (localPrestate).Hashes.prestate_mt64 }}`
+contracts: {{ localContractArtifacts "l1" }}`
 
 	templatePath := filepath.Join(tmpDir, "template.yaml")
 	err = os.WriteFile(templatePath, []byte(templateContent), 0644)
@@ -82,10 +81,8 @@ prestateHash: {{ (localPrestate).Hashes.prestate_mt64 }}`
 	err = os.WriteFile(dataPath, []byte(dataContent), 0644)
 	require.NoError(t, err)
 
-	// Create dummy prestate and contract files for dry run build simulation
-	prestateDir := filepath.Join(tmpDir, "prestate_build")
+	// Create dummy contract files for dry run build simulation
 	contractsDir := filepath.Join(tmpDir, "contracts_build")
-	require.NoError(t, os.MkdirAll(prestateDir, 0755))
 	require.NoError(t, os.MkdirAll(contractsDir, 0755))
 	// Note: The actual content doesn't matter for dry run, just existence might
 	// depending on how the builders are implemented, but our current focus is docker build flow.
@@ -98,7 +95,7 @@ prestateHash: {{ (localPrestate).Hashes.prestate_mt64 }}`
 		baseDir:      tmpDir, // Needs a valid base directory
 		templateFile: templatePath,
 		dataFile:     dataPath,
-		buildDir:     tmpDir, // Used by contract/prestate builders
+		buildDir:     tmpDir, // Used by contract builder
 		urlBuilder: func(path ...string) string {
 			return "http://fileserver.test/" + strings.Join(path, "/")
 		},
@@ -126,70 +123,12 @@ prestateHash: {{ (localPrestate).Hashes.prestate_mt64 }}`
 	// 3. Verify contract artifacts URL is present (uses dry run logic of that builder)
 	assert.Contains(t, output, "contracts: artifact://contracts")
 
-	// 4. Verify prestate hash placeholder is present (dry run for prestate needs specific setup)
-	//    In dry run, the prestate builder might return zero values or specific placeholders.
-	//    Based on `localPrestateHolder` implementation, it might error if files don't exist,
-	//    or return default values. Let's assume it returns empty/default for dry run.
-	//    Adjust this assertion based on the actual dry-run behavior of PrestateBuilder.
-	//    For now, let's check if the key exists, assuming the dry run might produce an empty hash.
-	assert.Contains(t, output, "prestateHash:") // Check if the key is rendered
-
-	// 5. Check that buildJobs map was populated (indirectly verifying first pass)
+	// 4. Check that buildJobs map was populated (indirectly verifying first pass)
 	templater.buildJobsMux.Lock()
 	assert.Contains(t, templater.buildJobs, "project-a")
 	assert.Contains(t, templater.buildJobs, "project-b")
 	assert.Len(t, templater.buildJobs, 2, "Should only have jobs for unique project names")
 	templater.buildJobsMux.Unlock()
-}
-
-func TestLocalPrestateOption(t *testing.T) {
-	// Create a temporary directory for test files
-	tmpDir, err := os.MkdirTemp("", "prestate-test")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpDir)
-
-	// Create a test build directory
-	buildDir := filepath.Join(tmpDir, "build")
-	require.NoError(t, os.MkdirAll(buildDir, 0755))
-
-	// Create a Templater instance
-	templater := &Templater{
-		enclave:  "test-enclave",
-		dryRun:   true,
-		baseDir:  tmpDir,
-		buildDir: buildDir,
-		urlBuilder: func(path ...string) string {
-			return "http://localhost:8080/" + strings.Join(path, "/")
-		},
-	}
-	buildWg := &sync.WaitGroup{}
-
-	// Get the localPrestate option
-	option := templater.localPrestateOption(context.Background(), buildWg)
-
-	// Create a template context with the option
-	ctx := tmpl.NewTemplateContext(option)
-
-	// Test the localPrestate function
-	localPrestateFn, ok := ctx.Functions["localPrestate"].(func() (*PrestateInfo, error))
-	require.True(t, ok)
-
-	prestate, err := localPrestateFn()
-	require.NoError(t, err)
-
-	// Wait for the async goroutine to complete
-	buildWg.Wait()
-
-	// In dry run mode, we should get a placeholder prestate with the correct URL
-	expectedURL := "http://localhost:8080/proofs/op-program/cannon"
-	assert.Equal(t, expectedURL, prestate.URL)
-	assert.Equal(t, "dry_run_placeholder", prestate.Hashes["prestate_mt64"])
-	assert.Equal(t, "dry_run_placeholder", prestate.Hashes["prestate_interop"])
-
-	// Call it again to test caching
-	prestate2, err := localPrestateFn()
-	require.NoError(t, err)
-	assert.Equal(t, prestate, prestate2)
 }
 
 func TestLocalContractArtifactsOption(t *testing.T) {

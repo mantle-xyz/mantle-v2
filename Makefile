@@ -13,7 +13,7 @@ help: ## Prints this help message
 build: build-go build-contracts ## Builds Go components and contracts-bedrock
 .PHONY: build
 
-build-go: submodules op-node op-proposer op-batcher op-challenger op-dispute-mon op-program cannon ## Builds main Go components
+build-go: submodules op-node op-proposer op-batcher ## Builds main Go components
 .PHONY: build-go
 
 build-contracts:
@@ -61,7 +61,7 @@ golang-docker: ## Builds Docker images for Go components using buildx
 			--progress plain \
 			--load \
 			-f docker-bake.hcl \
-			op-node op-batcher op-proposer op-challenger op-dispute-mon op-supervisor
+			op-node op-batcher op-proposer op-supervisor
 .PHONY: golang-docker
 
 docker-builder-clean: ## Removes the Docker buildx builder
@@ -142,33 +142,9 @@ gas-oracle: ## Builds the gas-oracle binary
 	make -C ./gas-oracle gas-oracle
 .PHONY: gas-oracle
 
-op-challenger: ## Builds op-challenger binary
-	make -C ./op-challenger op-challenger
-.PHONY: op-challenger
-
-op-dispute-mon: ## Builds op-dispute-mon binary
-	make -C ./op-dispute-mon op-dispute-mon
-.PHONY: op-dispute-mon
-
 op-supernode: ## Builds op-supernode binary
 	just $(JUSTFLAGS) ./op-supernode/op-supernode
 .PHONY: op-supernode
-
-op-program: ## Builds op-program binary
-	make -C ./op-program op-program
-.PHONY: op-program
-
-cannon:  ## Builds cannon binary
-	make -C ./cannon cannon
-.PHONY: cannon
-
-reproducible-prestate:   ## Builds reproducible-prestate binary
-	make -C ./op-program reproducible-prestate
-.PHONY: reproducible-prestate
-
-cannon-prestates: cannon op-program
-	go run ./op-program/builder/main.go build-all-prestates
-.PHONY: cannon-prestates
 
 mod-tidy: ## Cleans up unused dependencies in Go modules
 	# Below GOPRIVATE line allows mod-tidy to be run immediately after
@@ -202,20 +178,8 @@ semgrep: ## Runs Semgrep checks
 	SEMGREP_REPO_NAME=ethereum-optimism/optimism semgrep ci --baseline-commit=$(DEV_REF)
 .PHONY: semgrep
 
-op-program-client: ## Builds op-program-client binary
-	make -C ./op-program op-program-client
-.PHONY: op-program-client
-
-op-program-host: ## Builds op-program-host binary
-	make -C ./op-program op-program-host
-.PHONY: op-program-host
-
-make-pre-test: ## Makes pre-test setup
-	make -C ./op-e2e pre-test
-.PHONY: make-pre-test
-
 # Common prerequisites and package list for Go tests
-TEST_DEPS := op-program-client op-program-host cannon build-contracts cannon-prestates make-pre-test
+TEST_DEPS := build-contracts
 
 # Excludes: op-validator, op-deployer/pkg/{validation,deployer/{bootstrap,manage,opcm,pipeline,upgrade}} (need RPC)
 TEST_PKGS := \
@@ -224,11 +188,8 @@ TEST_PKGS := \
 	./op-chain-ops/... \
 	./op-node/... \
 	./op-proposer/... \
-	./op-challenger/... \
 	./op-faucet/... \
-	./op-dispute-mon/... \
 	./op-conductor/... \
-	./op-program/... \
 	./op-service/... \
 	./op-supervisor/... \
 	./op-test-sequencer/... \
@@ -242,7 +203,6 @@ TEST_PKGS := \
 	./op-e2e/actions/derivation \
 	./op-e2e/actions/helpers \
 	./op-e2e/actions/interop \
-	./op-e2e/actions/proofs \
 	./op-e2e/actions/proposer \
 	./op-e2e/actions/safedb \
 	./op-e2e/actions/sequencer \
@@ -264,9 +224,6 @@ TEST_PKGS := \
 	./op-sync-tester/... \
 	./op-supernode/...
 
-FRAUD_PROOF_TEST_PKGS := \
-	./op-e2e/faultproofs/...
-
 # Includes: op-validator, op-deployer/pkg/{bootstrap,manage,opcm,pipeline,upgrade} (need RPC)
 RPC_TEST_PKGS := \
 	./op-validator/pkg/validations/... \
@@ -277,7 +234,7 @@ RPC_TEST_PKGS := \
 	./op-deployer/pkg/deployer/upgrade/...
 
 # All test packages used by CI (combination of all package groups)
-ALL_TEST_PACKAGES := $(TEST_PKGS) $(RPC_TEST_PKGS) $(FRAUD_PROOF_TEST_PKGS)
+ALL_TEST_PACKAGES := $(TEST_PKGS) $(RPC_TEST_PKGS)
 
 # Mantle test packages
 MANTLE_TEST_PKGS := \
@@ -300,7 +257,6 @@ MANTLE_TEST_PKGS := \
 # For setting PARALLEL, nproc is for linux, sysctl for Mac and then fallback to 4 if neither is available
 define DEFAULT_TEST_ENV_VARS
 export ENABLE_KURTOSIS=true && \
-export OP_E2E_CANNON_ENABLED="false" && \
 export OP_E2E_USE_HTTP=true && \
 export ENABLE_ANVIL=true && \
 export PARALLEL=$$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
@@ -327,6 +283,16 @@ go-tests-short: $(TEST_DEPS) ## Runs comprehensive Go tests with -short flag
 	$(DEFAULT_TEST_ENV_VARS) && \
 	go test -short -parallel=$$PARALLEL -timeout=$(TEST_TIMEOUT) $(TEST_PKGS)
 .PHONY: go-tests-short
+
+# Native proof tests use the Mantle host from this checkout.
+KONA_HOST_PATH ?= $(CURDIR)/rust/target/debug/kona-host
+mantle-tests mantle-tests-ci: export KONA_HOST_PATH := $(KONA_HOST_PATH)
+mantle-tests mantle-tests-ci: mantle-kona-host
+.PHONY: mantle-kona-host
+mantle-kona-host:
+	@if [ "$(KONA_HOST_PATH)" = "$(CURDIR)/rust/target/debug/kona-host" ]; then \
+		cd rust && cargo build --locked -p kona-host; \
+	else test -x "$(KONA_HOST_PATH)"; fi
 
 mantle-tests: $(TEST_DEPS)
 	$(DEFAULT_TEST_ENV_VARS) && \
@@ -381,22 +347,6 @@ go-tests-short-ci: ## Runs short Go tests with gotestsum for CI (assumes deps bu
 go-tests-ci: ## Runs comprehensive Go tests with gotestsum for CI (assumes deps built by CI)
 	$(MAKE) _go-tests-ci-internal GO_TEST_FLAGS=""
 .PHONY: go-tests-ci
-
-go-tests-fraud-proofs-ci: ## Runs fraud proofs Go tests with gotestsum for CI (assumes deps built by CI)
-	@echo "Setting up test directories..."
-	mkdir -p ./tmp/test-results ./tmp/testlogs
-	@echo "Running Go tests with gotestsum..."
-	$(DEFAULT_TEST_ENV_VARS) && \
-	$(CI_ENV_VARS) && \
-	export OP_E2E_CANNON_ENABLED="true" && \
-	gotestsum --format=testname \
-		--junitfile=./tmp/test-results/results.xml \
-		--jsonfile=./tmp/testlogs/log.json \
-		--rerun-fails=3 \
-		--rerun-fails-max-failures=50 \
-		--packages="$(FRAUD_PROOF_TEST_PKGS)" \
-		-- -parallel=$$PARALLEL -coverprofile=coverage.out -timeout=$(TEST_TIMEOUT)
-.PHONY: go-tests-fraud-proofs-ci
 
 test: go-tests ## Runs comprehensive Go tests (alias for go-tests)
 .PHONY: test

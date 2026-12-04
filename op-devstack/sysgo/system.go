@@ -25,9 +25,8 @@ type DefaultMinimalSystemIDs struct {
 	L2CL stack.L2CLNodeID
 	L2EL stack.L2ELNodeID
 
-	L2Batcher    stack.L2BatcherID
-	L2Proposer   stack.L2ProposerID
-	L2Challenger stack.L2ChallengerID
+	L2Batcher  stack.L2BatcherID
+	L2Proposer stack.L2ProposerID
 
 	TestSequencer stack.TestSequencerID
 }
@@ -42,7 +41,6 @@ func NewDefaultMinimalSystemIDs(l1ID, l2ID eth.ChainID) DefaultMinimalSystemIDs 
 		L2EL:          stack.NewL2ELNodeID("sequencer", l2ID),
 		L2Batcher:     stack.NewL2BatcherID("main", l2ID),
 		L2Proposer:    stack.NewL2ProposerID("main", l2ID),
-		L2Challenger:  stack.NewL2ChallengerID("main", l2ID),
 		TestSequencer: "test-sequencer",
 	}
 	return ids
@@ -80,10 +78,6 @@ func defaultMinimalSystemOpts(ids *DefaultMinimalSystemIDs, dest *DefaultMinimal
 	opt.Add(WithFaucets([]stack.L1ELNodeID{ids.L1EL}, []stack.L2ELNodeID{ids.L2EL}))
 
 	opt.Add(WithTestSequencer(ids.TestSequencer, ids.L1CL, ids.L2CL, ids.L1EL, ids.L2EL))
-
-	opt.Add(WithL2Challenger(ids.L2Challenger, ids.L1EL, ids.L1CL, nil, nil, &ids.L2CL, []stack.L2ELNodeID{
-		ids.L2EL,
-	}))
 
 	opt.Add(WithL2MetricsDashboard())
 
@@ -266,10 +260,6 @@ func DefaultMinimalSystemWithSyncTester(dest *DefaultMinimalSystemWithSyncTester
 
 	opt.Add(WithTestSequencer(ids.TestSequencer, ids.L1CL, ids.L2CL, ids.L1EL, ids.L2EL))
 
-	opt.Add(WithL2Challenger(ids.L2Challenger, ids.L1EL, ids.L1CL, nil, nil, &ids.L2CL, []stack.L2ELNodeID{
-		ids.L2EL,
-	}))
-
 	opt.Add(WithSyncTester(ids.SyncTester, []stack.L2ELNodeID{ids.L2EL}))
 
 	opt.Add(WithL2MetricsDashboard())
@@ -296,9 +286,8 @@ type DefaultSingleChainInteropSystemIDs struct {
 	L2ACL stack.L2CLNodeID
 	L2AEL stack.L2ELNodeID
 
-	L2ABatcher    stack.L2BatcherID
-	L2AProposer   stack.L2ProposerID
-	L2ChallengerA stack.L2ChallengerID
+	L2ABatcher  stack.L2BatcherID
+	L2AProposer stack.L2ProposerID
 }
 
 func NewDefaultSingleChainInteropSystemIDs(l1ID, l2AID eth.ChainID) DefaultSingleChainInteropSystemIDs {
@@ -315,7 +304,6 @@ func NewDefaultSingleChainInteropSystemIDs(l1ID, l2AID eth.ChainID) DefaultSingl
 		L2AEL:         stack.NewL2ELNodeID("sequencer", l2AID),
 		L2ABatcher:    stack.NewL2BatcherID("main", l2AID),
 		L2AProposer:   stack.NewL2ProposerID("main", l2AID),
-		L2ChallengerA: stack.NewL2ChallengerID("main", l2AID),
 	}
 	return ids
 }
@@ -324,10 +312,6 @@ func DefaultSingleChainInteropSystem(dest *DefaultSingleChainInteropSystemIDs) s
 	ids := NewDefaultSingleChainInteropSystemIDs(DefaultL1ID, DefaultL2AID)
 	opt := stack.Combine[*Orchestrator]()
 	opt.Add(baseInteropSystem(&ids))
-
-	opt.Add(WithL2Challenger(ids.L2ChallengerA, ids.L1EL, ids.L1CL, &ids.Supervisor, &ids.Cluster, &ids.L2ACL, []stack.L2ELNodeID{
-		ids.L2AEL,
-	}))
 
 	opt.Add(WithFaucets([]stack.L1ELNodeID{ids.L1EL}, []stack.L2ELNodeID{ids.L2AEL}))
 
@@ -388,9 +372,8 @@ type DefaultInteropSystemIDs struct {
 	L2BCL stack.L2CLNodeID
 	L2BEL stack.L2ELNodeID
 
-	L2BBatcher    stack.L2BatcherID
-	L2BProposer   stack.L2ProposerID
-	L2ChallengerB stack.L2ChallengerID
+	L2BBatcher  stack.L2BatcherID
+	L2BProposer stack.L2ProposerID
 }
 
 func NewDefaultInteropSystemIDs(l1ID, l2AID, l2BID eth.ChainID) DefaultInteropSystemIDs {
@@ -401,7 +384,6 @@ func NewDefaultInteropSystemIDs(l1ID, l2AID, l2BID eth.ChainID) DefaultInteropSy
 		L2BEL:                              stack.NewL2ELNodeID("sequencer", l2BID),
 		L2BBatcher:                         stack.NewL2BatcherID("main", l2BID),
 		L2BProposer:                        stack.NewL2ProposerID("main", l2BID),
-		L2ChallengerB:                      stack.NewL2ChallengerID("main", l2BID),
 	}
 	return ids
 }
@@ -426,15 +408,6 @@ func DefaultInteropSystem(dest *DefaultInteropSystemIDs) stack.Option[*Orchestra
 	// Note: we provide L2 CL nodes still, even though they are not used post-interop.
 	// Since we may create an interop infra-setup, before interop is even scheduled to run.
 	opt.Add(WithProposer(ids.L2BProposer, ids.L1EL, &ids.L2BCL, &ids.Supervisor))
-
-	// Deploy separate challengers for each chain.  Can be reduced to a single challenger when the DisputeGameFactory
-	// is actually shared.
-	opt.Add(WithL2Challenger(ids.L2ChallengerA, ids.L1EL, ids.L1CL, &ids.Supervisor, &ids.Cluster, &ids.L2ACL, []stack.L2ELNodeID{
-		ids.L2AEL, ids.L2BEL,
-	}))
-	opt.Add(WithL2Challenger(ids.L2ChallengerB, ids.L1EL, ids.L1CL, &ids.Supervisor, &ids.Cluster, &ids.L2BCL, []stack.L2ELNodeID{
-		ids.L2BEL, ids.L2AEL,
-	}))
 
 	opt.Add(WithFaucets([]stack.L1ELNodeID{ids.L1EL}, []stack.L2ELNodeID{ids.L2AEL, ids.L2BEL}))
 
@@ -499,10 +472,6 @@ func defaultSuperProofsSystem(dest *DefaultInteropSystemIDs, deployerOpts ...Dep
 	opt.Add(WithSuperRoots(ids.L1.ChainID(), ids.L1EL, ids.L2ACL, ids.Supervisor, ids.L2A.ChainID()))
 
 	opt.Add(WithSuperProposer(ids.L2AProposer, ids.L1EL, &ids.Supervisor))
-
-	opt.Add(WithSuperL2Challenger(ids.L2ChallengerA, ids.L1EL, ids.L1CL, &ids.Supervisor, &ids.Cluster, []stack.L2ELNodeID{
-		ids.L2BEL, ids.L2AEL,
-	}))
 
 	opt.Add(WithL2MetricsDashboard())
 
@@ -571,13 +540,6 @@ func MultiSupervisorInteropSystem(dest *MultiSupervisorInteropSystemIDs) stack.O
 	return opt
 }
 
-func ProofSystem(dest *DefaultMinimalSystemIDs) stack.Option[*Orchestrator] {
-	ids := NewDefaultMinimalSystemIDs(DefaultL1ID, DefaultL2AID)
-	opt := defaultMinimalSystemOpts(&ids, dest)
-	opt.Add(WithCannonGameTypeAdded(ids.L1EL, ids.L2.ChainID()))
-	return opt
-}
-
 type SingleChainSystemWithFlashblocksIDs struct {
 	L1   stack.L1NetworkID
 	L1EL stack.L1ELNodeID
@@ -589,9 +551,8 @@ type SingleChainSystemWithFlashblocksIDs struct {
 	L2Builder     stack.OPRBuilderNodeID
 	L2RollupBoost stack.RollupBoostNodeID
 
-	L2Batcher    stack.L2BatcherID
-	L2Proposer   stack.L2ProposerID
-	L2Challenger stack.L2ChallengerID
+	L2Batcher  stack.L2BatcherID
+	L2Proposer stack.L2ProposerID
 
 	TestSequencer stack.TestSequencerID
 }
@@ -608,7 +569,6 @@ func NewDefaultSingleChainSystemWithFlashblocksIDs(l1ID, l2ID eth.ChainID) Singl
 		L2RollupBoost: stack.NewRollupBoostNodeID("rollup-boost", l2ID),
 		L2Batcher:     stack.NewL2BatcherID("main", l2ID),
 		L2Proposer:    stack.NewL2ProposerID("main", l2ID),
-		L2Challenger:  stack.NewL2ChallengerID("main", l2ID),
 		TestSequencer: "test-sequencer",
 	}
 	return ids
@@ -669,10 +629,6 @@ func singleChainSystemWithFlashblocksOpts(ids *SingleChainSystemWithFlashblocksI
 	opt.Add(WithFaucets([]stack.L1ELNodeID{ids.L1EL}, []stack.L2ELNodeID{ids.L2EL}))
 
 	opt.Add(WithTestSequencer(ids.TestSequencer, ids.L1CL, ids.L2CL, ids.L1EL, ids.L2EL))
-
-	opt.Add(WithL2Challenger(ids.L2Challenger, ids.L1EL, ids.L1CL, nil, nil, &ids.L2CL, []stack.L2ELNodeID{
-		ids.L2EL,
-	}))
 
 	opt.Add(WithL2MetricsDashboard())
 

@@ -9,10 +9,7 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts"
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts/metrics"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
-	"github.com/ethereum-optimism/optimism/op-service/sources/batching"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
@@ -561,17 +558,16 @@ func (s *CrossLayerUser) ResolveClaim(t Testing, l2TxHash common.Hash) common.Ha
 		return common.Hash{}
 	}
 
-	game, gameAddr, err := s.getDisputeGame(t, *params)
+	game, _, err := s.getDisputeGame(t, *params)
 	require.NoError(t, err)
 
-	caller := batching.NewMultiCaller(s.L1.env.EthCl.Client(), batching.DefaultBatchSize)
-	gameContract, err := contracts.NewFaultDisputeGameContract(context.Background(), metrics.NoopContractMetrics, gameAddr, caller)
-	require.Nil(t, err)
+	raw := legacybindings.FaultDisputeGameRaw{Contract: game}
 
 	timedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	require.NoError(t, wait.For(timedCtx, time.Second, func() (bool, error) {
-		err := gameContract.CallResolveClaim(context.Background(), 0)
+		var result []interface{}
+		err := raw.Call(&bind.CallOpts{Context: timedCtx}, &result, "resolveClaim", common.Big0, big.NewInt(512))
 		t.Logf("Could not resolve dispute game claim: %v", err)
 		return err == nil, nil
 	}))

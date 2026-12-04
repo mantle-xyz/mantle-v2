@@ -6,7 +6,6 @@ var FirstL2EL = First[stack.L2ELNodeID, stack.L2ELNode]()
 var FirstL2CL = First[stack.L2CLNodeID, stack.L2CLNode]()
 var FirstL2Batcher = First[stack.L2BatcherID, stack.L2Batcher]()
 var FirstL2Proposer = First[stack.L2ProposerID, stack.L2Proposer]()
-var FirstL2Challenger = First[stack.L2ChallengerID, stack.L2Challenger]()
 
 var FirstTestSequencer = First[stack.TestSequencerID, stack.TestSequencer]()
 var FirstSupervisor = First[stack.SupervisorID, stack.Supervisor]()

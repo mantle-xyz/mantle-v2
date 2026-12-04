@@ -89,7 +89,6 @@ type L2Network interface {
 
 	L2Batcher(m L2BatcherMatcher) L2Batcher
 	L2Proposer(m L2ProposerMatcher) L2Proposer
-	L2Challenger(m L2ChallengerMatcher) L2Challenger
 	L2CLNode(m L2CLMatcher) L2CLNode
 	L2ELNode(m L2ELMatcher) L2ELNode
 	Conductor(m ConductorMatcher) Conductor
@@ -98,13 +97,11 @@ type L2Network interface {
 
 	L2BatcherIDs() []L2BatcherID
 	L2ProposerIDs() []L2ProposerID
-	L2ChallengerIDs() []L2ChallengerID
 	L2CLNodeIDs() []L2CLNodeID
 	L2ELNodeIDs() []L2ELNodeID
 
 	L2Batchers() []L2Batcher
 	L2Proposers() []L2Proposer
-	L2Challengers() []L2Challenger
 	L2CLNodes() []L2CLNode
 	L2ELNodes() []L2ELNode
 	Conductors() []Conductor
@@ -119,7 +116,6 @@ type ExtensibleL2Network interface {
 	L2Network
 	AddL2Batcher(v L2Batcher)
 	AddL2Proposer(v L2Proposer)
-	AddL2Challenger(v L2Challenger)
 	AddL2CLNode(v L2CLNode)
 	AddL2ELNode(v L2ELNode)
 	AddConductor(v Conductor)

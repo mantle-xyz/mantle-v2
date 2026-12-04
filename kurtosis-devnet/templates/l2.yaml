@@ -22,11 +22,7 @@ batcher_params:
   extra_params:
   - {{ dig "overrides" "flags" "log_level" "!!str" $context }}
 challenger_params:
-  image: {{ dig "overrides" "images" "op_challenger" (localDockerImage "op-challenger") $context }}
-  cannon_prestate_path: ""
-  cannon_prestates_url: {{ dig "overrides" "urls" "prestate" (localPrestate.URL) $context }}
-  extra_params:
-  - {{ dig "overrides" "flags" "log_level" "!!str" $context }}
+  enabled: false
 proposer_params:
   image: {{ dig "overrides" "images" "op_proposer" (localDockerImage "op-proposer") $context }}
   extra_params:

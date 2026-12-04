@@ -12,51 +12,27 @@ else
 	go_test_flags = -v
 endif
 
-test: pre-test test-ws
+test: test-ws
 .PHONY: test
 
-test-external-%: pre-test
+test-external-%:
 	make -C ./external_$*/
 	$(go_test) $(go_test_flags) --externalL2 ./external_$*/
 
-test-ws: pre-test
+test-ws:
 	$(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/... ./interop/...
 .PHONY: test-ws
 
-test-actions: pre-test
+test-actions:
 	$(go_test) $(go_test_flags) ./actions/...
 .PHONY: test-actions
 
-test-http: pre-test
+test-http:
 	OP_E2E_USE_HTTP=true $(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/... ./interop/...
 .PHONY: test-http
 
-test-cannon: pre-test
-	OP_E2E_CANNON_ENABLED=true $(go_test) $(go_test_flags) ./faultproofs
-.PHONY: test-cannon
-
-test-fault-proofs: pre-test
-	$(go_test) $(go_test_flags) ./faultproofs
-.PHONY: test-faultproofs
-
-cannon-prestates:
-	make -C .. cannon-prestates
-.PHONY: cannon-prestates
-
-
-pre-test: pre-test-cannon
-.PHONY: pre-test
-
-pre-test-cannon:
-	@if [ ! -e ../op-program/bin ]; then \
-		make cannon-prestates; \
-	fi
-.PHONY: pre-test-cannon
-
-
 clean:
 	rm -r ../.devnet
-	rm -r ../op-program/bin
 .PHONY: clean
 
 fuzz:
