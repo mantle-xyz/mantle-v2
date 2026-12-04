@@ -1249,6 +1249,16 @@ affected by this tree no longer carrying a stale unbuilt copy.
 | `rust/UPDATING-RETH.md` | `[MANTLE]` header note (v1.8.0 review) | Upstream guide kept verbatim, but in mantle-v2 the mirror check is not in `lint` and its `docs/ai/*` references do not exist |
 | `op-alloy/crates/rpc-types/src/transaction.rs` | Stale `[MANTLE]` comment said `TxDeposit::eth_value` is `u128`; now `U256` (v1.8.0 review) | Missed by the earlier u128-wording cleanup (`87a0af21a`) |
 
+### 3.12 Kona native host exit status
+
+| Files | Mantle change |
+|---|---|
+| `kona/bin/host/src/single/cfg.rs`, `kona/bin/host/src/interop/cfg.rs`, `kona/bin/host/README.md` | Both native host modes return 0 on success, exit with 3 for the client's `InvalidClaim`, and exit with 1 for other client errors. The README documents the CLI contract. |
+
+During a subtree sync, preserve the distinct status for a checked invalid claim.
+The Go action test runner maps only status 3 to `ErrClaimNotValid`.
+Run `TestMantleKonaClaims` against the rebuilt host to check the valid and invalid claim paths.
+
 ## 4. Sync workflow
 
 ### 4.1 Pre-sync dry-run (optional but recommended)

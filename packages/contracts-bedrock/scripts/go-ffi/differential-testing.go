@@ -20,8 +20,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/crossdomain"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum-optimism/optimism/packages/contracts-bedrock/scripts/go-ffi/mips/arch"
-	"github.com/ethereum-optimism/optimism/packages/contracts-bedrock/scripts/go-ffi/mips/memory"
 )
 
 // ABI types
@@ -84,15 +82,6 @@ var (
 	})
 	proveWithdrawalInputsArgs = abi.Arguments{
 		{Name: "inputs", Type: proveWithdrawalInputs},
-	}
-
-	// cannonMemoryProof inputs tuple (bytes32, bytes)
-	cannonMemoryProof, _ = abi.NewType("tuple", "CannonMemoryProof", []abi.ArgumentMarshaling{
-		{Name: "memRoot", Type: "bytes32"},
-		{Name: "proof", Type: "bytes"},
-	})
-	cannonMemoryProofArgs = abi.Arguments{
-		{Name: "encodedCannonMemoryProof", Type: cannonMemoryProof},
 	}
 
 	// Gas paying token tuple (address, uint8, bytes32, bytes32)
@@ -388,118 +377,6 @@ func DiffTestUtils() {
 		checkErr(err, "Error encoding output")
 
 		// Print the output
-		fmt.Print(hexutil.Encode(packed[32:]))
-	case "cannonMemoryProof":
-		// <memAddr0, memValue0, [memAddr1, memValue1], [memAddr2, memValue2]>
-		// Generates memory proofs of `memAddr0` for a trie containing memValue0 and `memAddr1` for a trie containing memValue1 and memValue2
-		// For the cannon stf, this is equivalent to the prestate proofs of the program counter and memory access for instruction execution
-		mem := memory.NewMemory()
-		if len(args) != 3 && len(args) != 5 && len(args) != 7 {
-			panic("Error: cannonMemoryProofWithProof requires 2, 4, or 6 arguments")
-		}
-		memAddr0, err := strconv.ParseUint(args[1], 10, arch.WordSize)
-		checkErr(err, "Error decoding addr")
-		memValue0, err := strconv.ParseUint(args[2], 10, arch.WordSize)
-		checkErr(err, "Error decoding memValue0")
-		mem.SetWord(arch.Word(memAddr0), arch.Word(memValue0))
-
-		var proof1 []byte
-		if len(args) >= 5 {
-			memAddr, err := strconv.ParseUint(args[3], 10, arch.WordSize)
-			checkErr(err, "Error decoding memAddr")
-			memValue, err := strconv.ParseUint(args[4], 10, arch.WordSize)
-			checkErr(err, "Error decoding memValue")
-			mem.SetWord(arch.Word(memAddr), arch.Word(memValue))
-			proof := mem.MerkleProof(arch.Word(memAddr))
-			proof1 = proof[:]
-		}
-		if len(args) == 7 {
-			memAddr, err := strconv.ParseUint(args[5], 10, arch.WordSize)
-			checkErr(err, "Error decoding memAddr")
-			memValue, err := strconv.ParseUint(args[6], 10, arch.WordSize)
-			checkErr(err, "Error decoding memValue")
-			mem.SetWord(arch.Word(memAddr), arch.Word(memValue))
-			proof := mem.MerkleProof(arch.Word(memAddr))
-			proof1 = proof[:]
-		}
-		proof0 := mem.MerkleProof(arch.Word(memAddr0))
-
-		output := struct {
-			MemRoot common.Hash
-			Proof   []byte
-		}{
-			MemRoot: mem.MerkleRoot(),
-			Proof:   append(proof0[:], proof1...),
-		}
-		packed, err := cannonMemoryProofArgs.Pack(&output)
-		checkErr(err, "Error encoding output")
-		fmt.Print(hexutil.Encode(packed[32:]))
-	case "cannonMemoryProof2":
-		// <memAddr0, memValue0, [memAddr1, memValue1], memAddr2>
-		// Generates memory proof of `memAddr2` for a trie containing `memValue0` and `memValue1`
-		mem := memory.NewMemory()
-		if len(args) != 6 {
-			panic("Error: cannonMemoryProofWithProof2 requires 5 arguments")
-		}
-		memAddr0, err := strconv.ParseUint(args[1], 10, arch.WordSize)
-		checkErr(err, "Error decoding addr")
-		memValue0, err := strconv.ParseUint(args[2], 10, arch.WordSize)
-		checkErr(err, "Error decoding memValue0")
-		mem.SetWord(arch.Word(memAddr0), arch.Word(memValue0))
-
-		var memProof [memory.MemProofSize]byte
-		memAddr, err := strconv.ParseUint(args[3], 10, arch.WordSize)
-		checkErr(err, "Error decoding memAddr")
-		memValue1, err := strconv.ParseUint(args[4], 10, arch.WordSize)
-		checkErr(err, "Error decoding memValue1")
-		mem.SetWord(arch.Word(memAddr), arch.Word(memValue1))
-
-		memAddr2, err := strconv.ParseUint(args[5], 10, arch.WordSize)
-		checkErr(err, "Error decoding memAddr")
-		memProof = mem.MerkleProof(arch.Word(memAddr2))
-
-		output := struct {
-			MemRoot common.Hash
-			Proof   []byte
-		}{
-			MemRoot: mem.MerkleRoot(),
-			Proof:   memProof[:],
-		}
-		packed, err := cannonMemoryProofArgs.Pack(&output)
-		checkErr(err, "Error encoding output")
-		fmt.Print(hexutil.Encode(packed[32:]))
-	case "cannonMemoryProofWrongLeaf":
-		// <memAddr0, memValue0, memAddr1, memValue1>
-		mem := memory.NewMemory()
-		if len(args) != 5 {
-			panic("Error: cannonMemoryProofWrongLeaf requires 4 arguments")
-		}
-		memAddr0, err := strconv.ParseUint(args[1], 10, arch.WordSize)
-		checkErr(err, "Error decoding memAddr0")
-		memValue0, err := strconv.ParseUint(args[2], 10, arch.WordSize)
-		checkErr(err, "Error decoding memValue0")
-		mem.SetWord(arch.Word(memAddr0), arch.Word(memValue0))
-
-		var insnProof, memProof [memory.MemProofSize]byte
-		memAddr1, err := strconv.ParseUint(args[3], 10, arch.WordSize)
-		checkErr(err, "Error decoding memAddr1")
-		memValue1, err := strconv.ParseUint(args[4], 10, arch.WordSize)
-		checkErr(err, "Error decoding memValue1")
-		mem.SetWord(arch.Word(memAddr1), arch.Word(memValue1))
-
-		// Compute a valid proof for the root, but for the wrong leaves.
-		memProof = mem.MerkleProof(arch.Word(memAddr1 + arch.WordSize))
-		insnProof = mem.MerkleProof(arch.Word(memAddr0 + arch.WordSize))
-
-		output := struct {
-			MemRoot common.Hash
-			Proof   []byte
-		}{
-			MemRoot: mem.MerkleRoot(),
-			Proof:   append(insnProof[:], memProof[:]...),
-		}
-		packed, err := cannonMemoryProofArgs.Pack(&output)
-		checkErr(err, "Error encoding output")
 		fmt.Print(hexutil.Encode(packed[32:]))
 	case "encodeScalarEcotone":
 		basefeeScalar, err := strconv.ParseUint(args[1], 10, 32)
