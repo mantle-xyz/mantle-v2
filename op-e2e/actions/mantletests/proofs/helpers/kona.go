@@ -2,44 +2,29 @@ package helpers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/fs"
-	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/trace/utils"
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/trace/vm"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
-	"github.com/ethereum-optimism/optimism/op-program/client/claim"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
 
-var konaHostPath string
+// ErrClaimNotValid identifies a root rejected by the native Kona client.
+var ErrClaimNotValid = errors.New("invalid claim")
 
-func init() {
-	konaHostPath = os.Getenv("KONA_HOST_PATH")
-}
-
-func IsKonaConfigured() bool {
-	return konaHostPath != ""
-}
-
-func writeConfigs[T any](t helpers.Testing, workDir string, name string, cfg []*T, cfgPaths []string) {
-	for i, cfg := range cfg {
-		cfgPath := filepath.Join(workDir, fmt.Sprintf("%s_%d.json", name, i))
-		writeConfig(t, workDir, name, cfg, cfgPath)
-		cfgPaths[i] = cfgPath
-	}
-}
-
-func writeConfig[T any](t helpers.Testing, workDir string, name string, cfg *T, cfgPath string) {
-	ser, err := json.Marshal(cfg)
+func writeConfig(t helpers.Testing, path string, cfg any) {
+	t.Helper()
+	data, err := json.Marshal(cfg)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(cfgPath, ser, fs.ModePerm))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
 
 func RunKonaNative(
@@ -52,42 +37,41 @@ func RunKonaNative(
 	l2Rpcs []string,
 	fixtureInputs FixtureInputs,
 ) error {
-	// Write rollup config to tempdir.
-	rollupCfgPaths := make([]string, len(rollupCfgs))
-	writeConfigs(t, workDir, "rollup", rollupCfgs, rollupCfgPaths)
-
-	// Write l1 chain config to tempdir.
-	l1chainConfigPath := filepath.Join(workDir, "l1chain.json")
-	writeConfig(t, workDir, "l1chain", l1chainConfig, l1chainConfigPath)
-
-	// Run the fault proof program from the state transition from L2 block L2Blocknumber - 1 -> L2BlockNumber.
-	vmCfg := vm.Config{
-		L1:                l1Rpc,
-		L1Beacon:          l1BeaconRpc,
-		L2s:               l2Rpcs,
-		RollupConfigPaths: rollupCfgPaths,
-		L1GenesisPath:     l1chainConfigPath,
-		Server:            konaHostPath,
-	}
-	inputs := utils.LocalGameInputs{
-		L1Head:           fixtureInputs.L1Head,
-		L2Head:           fixtureInputs.L2Head,
-		L2Claim:          fixtureInputs.L2Claim,
-		L2SequenceNumber: big.NewInt(int64(fixtureInputs.L2BlockNumber)),
-	}
-
-	var hostCmd []string
-	var err error
-	if fixtureInputs.InteropEnabled {
-		inputs.AgreedPreState = fixtureInputs.AgreedPrestate
-		hostCmd, err = vm.NewNativeKonaSuperExecutor().OracleCommand(vmCfg, workDir, inputs)
-	} else {
-		inputs.L2OutputRoot = fixtureInputs.L2OutputRoot
-		hostCmd, err = vm.NewNativeKonaExecutor().OracleCommand(vmCfg, workDir, inputs)
-	}
+	t.Helper()
+	host := os.Getenv("KONA_HOST_PATH")
+	require.NotEmpty(t, host, "set KONA_HOST_PATH to the Mantle kona-host binary")
+	host, err := exec.LookPath(host)
 	require.NoError(t, err)
+	host, err = filepath.Abs(host)
+	require.NoError(t, err)
+	require.NotEmpty(t, l2Rpcs)
+	require.Len(t, rollupCfgs, len(l2Rpcs))
 
-	cmd := exec.Command(hostCmd[0], hostCmd[1:]...)
+	paths := make([]string, len(rollupCfgs))
+	for i, cfg := range rollupCfgs {
+		paths[i] = filepath.Join(workDir, fmt.Sprintf("rollup_%d.json", i))
+		writeConfig(t, paths[i], cfg)
+	}
+	l1Path := filepath.Join(workDir, "l1chain.json")
+	writeConfig(t, l1Path, l1chainConfig)
+	height := strconv.FormatUint(fixtureInputs.L2BlockNumber, 10)
+	var args []string
+	if fixtureInputs.InteropEnabled {
+		require.NotEmpty(t, fixtureInputs.AgreedPrestate)
+		args = []string{"super", "--l2-node-addresses", strings.Join(l2Rpcs, ","),
+			"--agreed-l2-pre-state", common.Bytes2Hex(fixtureInputs.AgreedPrestate),
+			"--claimed-l2-post-state", fixtureInputs.L2Claim.Hex(), "--claimed-l2-timestamp", height,
+			"--rollup-config-paths", strings.Join(paths, ",")}
+	} else {
+		require.Len(t, l2Rpcs, 1)
+		args = []string{"single", "--l2-node-address", l2Rpcs[0],
+			"--agreed-l2-head-hash", fixtureInputs.L2Head.Hex(), "--agreed-l2-output-root", fixtureInputs.L2OutputRoot.Hex(),
+			"--claimed-l2-output-root", fixtureInputs.L2Claim.Hex(), "--claimed-l2-block-number", height,
+			"--rollup-config-path", paths[0]}
+	}
+	args = append(args, "--native", "--l1-node-address", l1Rpc, "--l1-beacon-address", l1BeaconRpc,
+		"--l1-head", fixtureInputs.L1Head.Hex(), "--l1-config-path", l1Path)
+	cmd := exec.CommandContext(t.Ctx(), host, args...)
 	cmd.Dir = workDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stdout
@@ -95,10 +79,10 @@ func RunKonaNative(
 	status := cmd.Run()
 	switch status := status.(type) {
 	case *exec.ExitError:
-		if status.ExitCode() == 1 {
-			return claim.ErrClaimNotValid
+		if status.ExitCode() == 3 {
+			return ErrClaimNotValid
 		}
-		return fmt.Errorf("kona exited with status %d", status.ExitCode())
+		return fmt.Errorf("kona host failed: %w", status)
 	default:
 		return status
 	}

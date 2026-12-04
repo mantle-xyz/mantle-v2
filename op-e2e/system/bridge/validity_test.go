@@ -21,8 +21,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	legacybindings "github.com/ethereum-optimism/optimism/op-e2e/bindings"
 	"github.com/ethereum-optimism/optimism/op-e2e/config/secrets"
-	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/challenger"
-	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/disputegame"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
 	"github.com/ethereum-optimism/optimism/op-node/bindings"
 	bindingspreview "github.com/ethereum-optimism/optimism/op-node/bindings/preview"
@@ -522,11 +520,6 @@ func testMixedWithdrawalValidity(t *testing.T, allocType config.AllocType) {
 			} else {
 				require.NoError(t, err)
 
-				// Start a challenger to resolve claims and games once the clock expires
-				factoryHelper := disputegame.NewFactoryHelper(t, ctx, sys)
-				factoryHelper.StartChallenger(ctx, "Challenger",
-					challenger.WithFastGames(),
-					challenger.WithPrivKey(sys.Cfg.Secrets.Mallory))
 				receipt, err = wait.ForReceiptOK(ctx, l1Client, tx.Hash())
 				require.NoError(t, err, "finalize withdrawal")
 
@@ -548,6 +541,25 @@ func testMixedWithdrawalValidity(t *testing.T, allocType config.AllocType) {
 				// Wait for finalization and then create the Finalized Withdrawal Transaction
 				ctx, withdrawalCancel := context.WithTimeout(context.Background(), 75*time.Duration(cfg.DeployConfig.L1BlockTime)*time.Second)
 				defer withdrawalCancel()
+				withdrawalHash, err := withdrawal.Hash()
+				require.NoError(t, err)
+				proven, err := optimismPortal2.ProvenWithdrawals(&bind.CallOpts{Context: ctx}, withdrawalHash, transactor.Account.L1Opts.From)
+				require.NoError(t, err)
+				game, err := legacybindings.NewFaultDisputeGame(proven.DisputeGameProxy, l1Client)
+				require.NoError(t, err)
+				raw := legacybindings.FaultDisputeGameRaw{Contract: game}
+				require.NoError(t, wait.For(ctx, time.Second, func() (bool, error) {
+					var result []interface{}
+					return raw.Call(&bind.CallOpts{Context: ctx}, &result, "resolveClaim", common.Big0, big.NewInt(512)) == nil, nil
+				}))
+				resolveClaim, err := game.ResolveClaim(transactor.Account.L1Opts, common.Big0, big.NewInt(512))
+				require.NoError(t, err)
+				_, err = wait.ForReceiptOK(ctx, l1Client, resolveClaim.Hash())
+				require.NoError(t, err)
+				resolve, err := game.Resolve(transactor.Account.L1Opts)
+				require.NoError(t, err)
+				_, err = wait.ForReceiptOK(ctx, l1Client, resolve.Hash())
+				require.NoError(t, err)
 				err = wait.ForWithdrawalCheck(ctx, l1Client, withdrawal, cfg.L1Deployments.OptimismPortalProxy, transactor.Account.L1Opts.From)
 				require.NoError(t, err)
 

@@ -11,9 +11,9 @@ import (
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/crossdomain"
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts"
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/contracts/metrics"
-	gameTypes "github.com/ethereum-optimism/optimism/op-challenger/game/types"
+	gamebindings "github.com/ethereum-optimism/optimism/op-e2e/bindings"
+	gameTypes "github.com/ethereum-optimism/optimism/op-service/gametypes"
+	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-e2e/config"
@@ -23,7 +23,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/bindings"
 	bindingspreview "github.com/ethereum-optimism/optimism/op-node/bindings/preview"
 	"github.com/ethereum-optimism/optimism/op-node/withdrawals"
-	"github.com/ethereum-optimism/optimism/op-service/sources/batching"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -206,14 +205,17 @@ func FinalizeWithdrawal(t *testing.T, cfg e2esys.SystemConfig, l1Client *ethclie
 	require.NoError(t, err)
 	require.NotNil(t, game, "withdrawal should be proven")
 
-	caller := batching.NewMultiCaller(l1Client.Client(), batching.DefaultBatchSize)
-	gameContract, err := contracts.NewFaultDisputeGameContract(context.Background(), metrics.NoopContractMetrics, game.DisputeGameProxy, caller)
+	gameContract, err := gamebindings.NewFaultDisputeGame(game.DisputeGameProxy, l1Client)
+	require.NoError(t, err)
+	raw := gamebindings.FaultDisputeGameRaw{Contract: gameContract}
+	gameABI, err := gamebindings.FaultDisputeGameMetaData.GetAbi()
 	require.NoError(t, err)
 
 	timedCtx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	require.NoError(t, wait.For(timedCtx, time.Second, func() (bool, error) {
-		err := gameContract.CallResolveClaim(context.Background(), 0)
+		var result []interface{}
+		err := raw.Call(&bind.CallOpts{Context: timedCtx}, &result, "resolveClaim", common.Big0, big.NewInt(512))
 		if err != nil {
 			t.Logf("Could not resolve dispute game claim: %v", err)
 		}
@@ -221,8 +223,9 @@ func FinalizeWithdrawal(t *testing.T, cfg e2esys.SystemConfig, l1Client *ethclie
 	}))
 
 	t.Log("FinalizeWithdrawal: resolveClaim...")
-	txCandidate, err := gameContract.ResolveClaimTx(0)
+	data, err := gameABI.Pack("resolveClaim", common.Big0, big.NewInt(512))
 	require.NoError(t, err, "create resolveClaim tx")
+	txCandidate := txmgr.TxCandidate{To: &game.DisputeGameProxy, TxData: data}
 	_, resolveClaimReceipt, err = transactions.SendTx(ctx, l1Client, txCandidate, privKey)
 	var rsErr *wait.ReceiptStatusError
 	if errors.As(err, &rsErr) && rsErr.TxTrace.Output.String() == SolErrClaimAlreadyResolved {
@@ -232,15 +235,15 @@ func FinalizeWithdrawal(t *testing.T, cfg e2esys.SystemConfig, l1Client *ethclie
 	}
 
 	t.Log("FinalizeWithdrawal: resolve...")
-	txCandidate, err = gameContract.ResolveTx()
+	txCandidate.TxData, err = gameABI.Pack("resolve")
 	require.NoError(t, err, "create resolve tx")
 	_, resolveReceipt = transactions.RequireSendTx(t, ctx, l1Client, txCandidate, privKey, transactions.WithReceiptStatusIgnore())
 	if resolveReceipt.Status == types.ReceiptStatusFailed {
 		t.Logf("resolve failed (tx: %s)! But game may have resolved already. Checking now...", resolveReceipt.TxHash)
 		// it may have failed because someone else front-ran this by calling `resolve()` first.
-		status, err := gameContract.GetStatus(ctx)
+		status, err := gameContract.Status(&bind.CallOpts{Context: ctx})
 		require.NoError(t, err)
-		require.Equal(t, gameTypes.GameStatusDefenderWon, status, "game must have resolved with defender won")
+		require.Equal(t, uint8(gameTypes.GameStatusDefenderWon), status, "game must have resolved with defender won")
 		t.Logf("resolve was not needed, the game was already resolved")
 	}
 

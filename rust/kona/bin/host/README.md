@@ -42,3 +42,5 @@ Options:
 
 [p-server]: https://specs.optimism.io/fault-proof/index.html#pre-image-oracle
 [client-program]: https://specs.optimism.io/fault-proof/index.html#fault-proof-program
+
+In native mode, exit status 0 indicates success. Status 3 indicates that the client checked the claim and found an invalid output. Other nonzero statuses indicate a host, configuration, or execution error.

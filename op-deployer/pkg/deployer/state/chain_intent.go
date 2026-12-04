@@ -7,7 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
-	"github.com/ethereum-optimism/optimism/cannon/mipsevm/versions"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 )
@@ -22,10 +21,8 @@ const (
 
 func (v VMType) MipsVersion() uint64 {
 	switch v {
-	case VMTypeCannon:
-		return uint64(versions.GetCurrentVersion())
-	case VMTypeCannonNext:
-		return uint64(versions.GetExperimentalVersion())
+	case VMTypeCannon, VMTypeCannonNext:
+		return genesis.MIPSVersion
 	default:
 		// Not a mips VM - return empty value
 		return 0

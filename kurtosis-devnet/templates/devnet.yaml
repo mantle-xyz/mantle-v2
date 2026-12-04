@@ -25,9 +25,9 @@ optimism_package:
     image: {{ dig "overrides" "images" "op_deployer" (localDockerImage "op-deployer") $context }}
     l1_artifacts_locator: {{ dig "overrides" "urls" "l1_artifacts" (localContractArtifacts "l1") $context }}
     l2_artifacts_locator: {{ dig "overrides" "urls" "l2_artifacts" (localContractArtifacts "l2") $context }}
-{{ if $interop }}
+{{ with dig "overrides" "deployer" "prestate" "" $context }}
     global_deploy_overrides:
-      faultGameAbsolutePrestate: {{ dig "overrides" "deployer" "prestate" (localPrestate.Hashes.prestate_mt64) $context }}
+      faultGameAbsolutePrestate: {{ . }}
 {{ end }}
   global_log_level: "info"
   global_node_selectors: {}
