@@ -48,7 +48,6 @@ There are two modes available in `go-ffi`: `diff` and `trie`. Each are present a
 | `hashWithdrawal`                      | Hashes a withdrawal message and prints the digest                                                                  |
 | `hashOutputRootProof`                 | Hashes an output root proof and prints the digest                                                                  |
 | `getProveWithdrawalTransactionInputs` | Generates the inputs for a `getProveWithdrawalTransaction` call to the `OptimismPortal` given a withdrawal message |
-| `cannonMemoryProof`                   | Computes a merkle proof of Cannon's memory                                                                         |
 
 #### `trie`
 

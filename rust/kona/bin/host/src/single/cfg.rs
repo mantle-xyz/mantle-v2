@@ -216,7 +216,7 @@ impl SingleChainHost {
 
         let (_, client_result) = tokio::try_join!(server_task, client_task)?;
 
-        // Bubble up the exit status of the client program if execution completes.
+        // [MANTLE] Reserve status 3 for a checked invalid claim in the Go action tests.
         match client_result {
             Ok(()) => Ok(()),
             Err(kona_client::single::FaultProofProgramError::InvalidClaim(expected, actual)) => {
