@@ -2,7 +2,6 @@ package helpers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,9 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
-
-// ErrClaimNotValid identifies a root rejected by the native Kona client.
-var ErrClaimNotValid = errors.New("invalid claim")
 
 func writeConfig(t helpers.Testing, path string, cfg any) {
 	t.Helper()
@@ -76,14 +72,5 @@ func RunKonaNative(
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stdout
 
-	status := cmd.Run()
-	switch status := status.(type) {
-	case *exec.ExitError:
-		if status.ExitCode() == 3 {
-			return ErrClaimNotValid
-		}
-		return fmt.Errorf("kona host failed: %w", status)
-	default:
-		return status
-	}
+	return cmd.Run()
 }
