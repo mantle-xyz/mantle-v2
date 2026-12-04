@@ -59,3 +59,24 @@ impl DerivationStatusProvider for RollupNode {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads the rollup config and the derivation status from a live rollup node: kona-node, or
+    /// a Go op-node, whose JSON these kona types also read. Run with
+    /// `MANTLE_ROLLUP_RPC=<url> cargo test -p batcher-service --lib -- --ignored live_rollup`.
+    #[tokio::test]
+    #[ignore = "needs a live rollup node"]
+    async fn live_rollup_node_serves_the_config_and_the_derivation_status() {
+        let url: Url = std::env::var("MANTLE_ROLLUP_RPC").unwrap().parse().unwrap();
+        let node = RollupNode::new(&url, crate::test_utils::rpc_client_builder()).unwrap();
+
+        let config = node.client().rollup_config().await.unwrap();
+        assert!(config.is_mantle(), "a Mantle rollup config");
+        let status = node.derivation_status().await.unwrap();
+        assert!(status.safe_l2.number > 0, "a safe L2 head");
+        assert!(status.current_l1.number > 0, "an L1 block being derived");
+    }
+}
