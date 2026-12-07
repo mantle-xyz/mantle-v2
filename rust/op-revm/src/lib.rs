@@ -25,7 +25,7 @@ pub use api::{
     builder::OpBuilder,
     default_ctx::{DefaultOp, OpContext},
 };
-pub use evm::OpEvm;
+pub use evm::{AaExecutionMode, OpEvm};
 pub use l1block::L1BlockInfo;
 pub use result::OpHaltReason;
 pub use spec::*;

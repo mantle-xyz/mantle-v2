@@ -267,6 +267,18 @@ impl SignedEip8430 {
         Ok(address)
     }
 
+    /// Recovers an optional open payer from the original simulation request's payment domain.
+    pub fn recover_open_payer(
+        body: &TxEip8430,
+        sender: Address,
+        auth: &[u8],
+    ) -> Result<Address, AuthorizationError> {
+        if body.payer != Payer::Open {
+            return Err(AuthorizationError::Format);
+        }
+        Self::recover_auth(auth, None, body.payer_signature_hash(sender), true)
+    }
+
     fn recover_sender(&self, check_low_s: bool) -> Result<Address, AuthorizationError> {
         Self::recover_auth(
             &self.sender_auth,

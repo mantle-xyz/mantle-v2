@@ -205,6 +205,9 @@ pub enum AaInputError {
     /// The recovered sender differs from the EVM caller.
     #[error("AA caller does not match the authenticated sender")]
     CallerMismatch,
+    /// Simulation material reached a consensus execution context.
+    #[error("AA simulation requires an RPC simulation context")]
+    SimulationOnly,
     /// The execution fields differ from the signed body.
     #[error("AA execution fields differ from the signed transaction")]
     EnvironmentMismatch,
@@ -264,6 +267,100 @@ impl OpTx {
             return Err(AaInputError::EnvironmentMismatch);
         }
         Ok(authorized)
+    }
+}
+
+/// Constructs a simulation input from the normalized request body and optional authentication.
+/// The deterministic fee encoding is used only for L1 data fees.
+pub fn simulation_aa_tx_env(
+    body: op_alloy::consensus::TxEip8430,
+    from: Option<Address>,
+    sender_auth: Option<&Bytes>,
+    payer_auth: Option<&Bytes>,
+) -> Result<OpTx, AaInputError> {
+    use op_alloy::consensus::{
+        SignedEip8430,
+        transaction::eip8430::{AuthorizationError, Payer},
+    };
+    use op_revm::transaction::{AaTxInput, SimulationPayer};
+    fn fee_auth(auth: Option<&Bytes>, named: bool) -> Result<Bytes, AuthorizationError> {
+        let prefix = Address::with_last_byte(1);
+        if let Some(auth) = auth.filter(|bytes| !bytes.is_empty()) {
+            if auth.len() != if named { 85 } else { 65 } ||
+                (named && !auth.starts_with(prefix.as_slice()))
+            {
+                return Err(AuthorizationError::Format);
+            }
+            return Ok(auth.clone());
+        }
+        let mut bytes = alloc::vec::Vec::new();
+        if named {
+            bytes.extend_from_slice(prefix.as_slice());
+        }
+        bytes.extend_from_slice(&[0xff; 65]);
+        Ok(bytes.into())
+    }
+    body.effective_gas_limit()?;
+    if body.sender.zip(from).is_some_and(|(sender, from)| sender != from) {
+        return Err(AaInputError::CallerMismatch);
+    }
+    let sender = body.sender.or(from).unwrap_or_default();
+    let sender_fee_auth = fee_auth(sender_auth, body.sender.is_some())?;
+    let (payer, payer_fee_auth) = match body.payer {
+        Payer::SelfPay => {
+            if payer_auth.is_some_and(|bytes| !bytes.is_empty()) {
+                return Err(AuthorizationError::Format.into());
+            }
+            (SimulationPayer::Known(sender), Bytes::new())
+        }
+        Payer::Named(named) => {
+            (SimulationPayer::Known(named.address()), fee_auth(payer_auth, true)?)
+        }
+        Payer::Open => {
+            let encoded = fee_auth(payer_auth, false)?;
+            let recovered = payer_auth
+                .and_then(|auth| SignedEip8430::recover_open_payer(&body, sender, auth).ok());
+            (recovered.map_or(SimulationPayer::Unspecified, SimulationPayer::Known), encoded)
+        }
+    };
+    let base = aa_base_env(&body, sender);
+    let fee_tx = SignedEip8430::new(body, sender_fee_auth, payer_fee_auth);
+    let fee_bytes = fee_tx.encoded_2718().into();
+    Ok(OpTx(OpTransaction {
+        base,
+        enveloped_tx: Some(fee_bytes),
+        deposit: Default::default(),
+        aa: Some(AaTxInput::Simulation {
+            body: alloc::sync::Arc::new(fee_tx.into_body()),
+            sender,
+            payer,
+        }),
+    }))
+}
+
+impl OpTx {
+    /// Resolves the two execution identities using the mode of the consuming EVM.
+    pub fn validate_aa_input(
+        &self,
+        mode: op_revm::AaExecutionMode,
+    ) -> Result<(Address, op_revm::transaction::SimulationPayer), AaInputError> {
+        use op_revm::transaction::{AaTxInput, SimulationPayer};
+        match &self.aa {
+            Some(AaTxInput::Simulation { body, sender, payer }) => {
+                if mode != op_revm::AaExecutionMode::RpcSimulation {
+                    return Err(AaInputError::SimulationOnly);
+                }
+                body.effective_gas_limit()?;
+                if self.enveloped_tx.is_none() || self.base != aa_base_env(body, *sender) {
+                    return Err(AaInputError::EnvironmentMismatch);
+                }
+                Ok((*sender, *payer))
+            }
+            _ => {
+                let auth = self.validate_signed_aa()?;
+                Ok((auth.sender(), SimulationPayer::Known(auth.payer())))
+            }
+        }
     }
 }
 
@@ -458,6 +555,61 @@ mod tests {
                         .unwrap_err(),
                     AaInputError::RawMismatch
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn simulation_identity_and_fee_encoding() {
+        use op_alloy::consensus::{
+            SignedEip8430, decode_2718_canonical, transaction::eip8430::Payer,
+        };
+        use op_revm::{
+            AaExecutionMode::{Consensus, RpcSimulation},
+            transaction::SimulationPayer,
+        };
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../op-alloy/testdata/eip8430/v1.json")).unwrap();
+        for row in vectors["transactions"].as_array().unwrap() {
+            let raw: Bytes = serde_json::from_value(row["raw"].clone()).unwrap();
+            let body = decode_2718_canonical::<SignedEip8430>(&raw).unwrap().into_body();
+            let sender = serde_json::from_value(row["resolvedSender"].clone()).unwrap();
+            let payer = serde_json::from_value(row["resolvedPayer"].clone()).unwrap();
+            let unsigned = simulation_aa_tx_env(body.clone(), Some(sender), None, None).unwrap();
+            assert_eq!(unsigned.validate_aa_input(Consensus), Err(AaInputError::SimulationOnly));
+            let (_, sim_payer) = unsigned.validate_aa_input(RpcSimulation).unwrap();
+            assert_eq!(
+                sim_payer,
+                if body.payer == Payer::Open {
+                    SimulationPayer::Unspecified
+                } else {
+                    SimulationPayer::Known(payer)
+                }
+            );
+            let fee_tx: SignedEip8430 =
+                decode_2718_canonical(unsigned.enveloped_tx.as_ref().unwrap()).unwrap();
+            assert_eq!(fee_tx.body(), &body);
+            assert_eq!(fee_tx.sender_auth().len(), if body.sender.is_some() { 85 } else { 65 });
+            assert_eq!(
+                fee_tx.payer_auth().len(),
+                match body.payer {
+                    Payer::SelfPay => 0,
+                    Payer::Named(_) => 85,
+                    Payer::Open => 65,
+                }
+            );
+            let payer_auth: Bytes = serde_json::from_value(row["payerAuth"].clone()).unwrap();
+            let signed_payer =
+                simulation_aa_tx_env(body.clone(), Some(sender), None, Some(&payer_auth)).unwrap();
+            assert_eq!(
+                signed_payer.validate_aa_input(RpcSimulation).unwrap(),
+                (sender, SimulationPayer::Known(payer))
+            );
+            if body.sender.is_some() {
+                assert!(matches!(
+                    simulation_aa_tx_env(body, Some(Address::ZERO), None, None),
+                    Err(AaInputError::CallerMismatch)
+                ));
             }
         }
     }

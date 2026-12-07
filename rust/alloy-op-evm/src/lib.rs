@@ -113,7 +113,7 @@ impl<DB: Database, I, P, Tx, R> OpEvm<DB, I, P, Tx, R> {
         self,
     ) -> op_revm::OpEvm<OpEvmContext<DB>, I, EthInstructions<EthInterpreter, OpEvmContext<DB>>, P>
     {
-        op_revm::OpEvm(map_inspector(self.inner.0, |inspector| inspector.into_inner()))
+        self.inner.map_inner(|inner| map_inspector(inner, |inspector| inspector.into_inner()))
     }
 
     /// Provides a reference to the EVM context.
@@ -143,9 +143,14 @@ impl<DB: Database, I, P, Tx, R> OpEvm<DB, I, P, Tx, R> {
         refund_policy: R,
     ) -> Self {
         Self::from_inner(
-            op_revm::OpEvm(map_inspector(evm.0, |inspector| {
-                post_exec::PostExecCompositeInspector::new_with_post_exec(inspector, refund_policy)
-            })),
+            evm.map_inner(|inner| {
+                map_inspector(inner, |inspector| {
+                    post_exec::PostExecCompositeInspector::new_with_post_exec(
+                        inspector,
+                        refund_policy,
+                    )
+                })
+            }),
             inspect,
         )
     }

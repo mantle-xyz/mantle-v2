@@ -83,6 +83,18 @@ pub enum SimulationPayer {
     Unspecified,
 }
 
+impl SimulationPayer {
+    /// Identity exposed to simulated calls. Unspecified payers skip the fee-balance check.
+    pub fn address(self) -> Address {
+        match self {
+            Self::Known(address) => address,
+            Self::Unspecified => {
+                revm::primitives::address!("0000000000000000000000000000000000008130")
+            }
+        }
+    }
+}
+
 /// Optimism transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

@@ -99,6 +99,11 @@ impl From<TxEip8430> for OpTransactionRequest {
 }
 
 impl OpTransactionRequest {
+    /// Wire authentication supplied by the caller, before simulation substitutes fee placeholders.
+    pub fn aa_authentication(&self) -> (Option<&Bytes>, Option<&Bytes>) {
+        (self.aa.sender_auth.as_ref(), self.aa.payer_auth.as_ref())
+    }
+
     /// Whether the request selects an AA transaction or supplies AA-only fields.
     pub fn is_aa(&self) -> bool {
         self.standard.transaction_type == Some(EIP8430_TX_TYPE_ID) || self.aa != AaFields::default()
