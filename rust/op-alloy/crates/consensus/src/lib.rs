@@ -29,6 +29,8 @@ pub use transaction::{
     OpTxType, OpTypedTransaction, TxDeposit, decode_2718_canonical,
 };
 
+pub use transaction::eip8430::{EIP8430_TX_TYPE_ID, SignedEip8430, TxEip8430};
+
 pub mod eip1559;
 pub use eip1559::{
     EIP1559ParamError, decode_eip_1559_params, decode_holocene_extra_data,
