@@ -1,0 +1,17 @@
+[package]
+name = "mantle-eip8430-vectors"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+# Keep the Base reference implementation out of the node's dependency graph.
+[workspace]
+
+[dependencies]
+alloy-eips = "=2.5.0"
+alloy-primitives = { version = "1.6.1", features = ["k256", "serde"] }
+base-common-base-tx = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31" }
+base-common-consensus = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31", features = ["serde", "k256"] }
+k256 = { version = "0.13", features = ["ecdsa"] }
+serde_json = "1"
