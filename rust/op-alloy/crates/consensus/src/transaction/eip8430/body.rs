@@ -60,7 +60,7 @@ impl TxEip8430 {
         self.account_changes.length() + self.calls.length() + self.metadata.length()
     }
 
-    fn encode_payload(&self, out: &mut dyn BufMut) {
+    pub(super) fn encode_payload(&self, out: &mut dyn BufMut) {
         self.account_changes.encode(out);
         self.calls.encode(out);
         self.metadata.encode(out);

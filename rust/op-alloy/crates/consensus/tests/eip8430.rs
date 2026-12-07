@@ -8,7 +8,10 @@ use alloy_eips::{Decodable2718, Encodable2718};
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256};
 use op_alloy_consensus::{
     decode_2718_canonical,
-    transaction::eip8430::{BoundedList, Payer, PaymentMode, SignedEip8430, TxEip8430},
+    transaction::eip8430::{
+        AccountChange, AuthorizationError, BoundedList, IntrinsicGas, NonceMode, Payer,
+        PaymentMode, PoolFeeError, ProtocolError, SignedEip8430, TxEip8430,
+    },
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -58,6 +61,36 @@ fn p0_signed_transactions() {
             assert_eq!(verified.sender(), field::<Address>(row, "resolvedSender"), "{id}");
             assert_eq!(verified.payer(), field::<Address>(row, "resolvedPayer"), "{id}");
             assert_eq!(tx.recover_signer().unwrap(), verified.sender(), "{id}");
+            let expected_nonce = match body.nonce_key {
+                U256::ZERO => NonceMode::Account,
+                U256::MAX => NonceMode::NonceFree,
+                lane => NonceMode::Lane(lane),
+            };
+            assert_eq!(body.validate_chain_and_nonce(1337), Ok(expected_nonce), "{id}");
+            let gas = &row["gas"];
+            assert_eq!(
+                body.validate_gas_limit(verified.sender()).unwrap(),
+                IntrinsicGas {
+                    base: field(gas, "base"),
+                    sender_auth: field(gas, "senderAuth"),
+                    payer_auth: field(gas, "payerAuth"),
+                    first_call: field(gas, "firstCall"),
+                    sender_account: field(gas, "senderAccount"),
+                    value_transfer: field(gas, "valueTransfer"),
+                    nonce_key: field(gas, "nonceKey"),
+                    account_changes: field(gas, "accountChanges"),
+                    payload: field(gas, "payload"),
+                    payload_floor: field(gas, "payloadFloor"),
+                    sender_intrinsic: field(gas, "senderIntrinsic"),
+                    sender_floor: field(gas, "senderFloor"),
+                },
+                "{id}"
+            );
+            assert_eq!(
+                body.effective_gas_limit().unwrap(),
+                field::<u64>(gas, "effectiveGasLimit"),
+                "{id}"
+            );
             let expected_mode = match body.payer {
                 Payer::SelfPay => PaymentMode::ImplicitSelf,
                 Payer::Open => PaymentMode::Open,
@@ -124,19 +157,75 @@ fn p0_first_rejection_stage() {
         let raw: Bytes = field(row, "raw");
         let decoded = decode_2718_canonical::<SignedEip8430>(&raw);
         match row["mantleRejectAt"].as_str().unwrap() {
-            "decode" => assert!(decoded.is_err(), "{id}"),
+            "decode" => {
+                use alloy_rlp::Error::{Custom, LeadingZero, UnexpectedLength};
+                let error = match id {
+                    "two-delegations" | "1025-phases" => Custom("AA list exceeds item limit"),
+                    "zero-address-payer" => Custom("zero named AA payer"),
+                    "nonzero-one-byte-payer" | "payer-address-19" | "payer-address-21" => {
+                        Custom("invalid AA payer")
+                    }
+                    "sender-address-19" | "sender-address-21" => Custom("invalid AA sender"),
+                    "chain-id-leading-zero" => LeadingZero,
+                    "delegation-type-2" | "delegation-type-3" => {
+                        Custom("unsupported AA account change")
+                    }
+                    "trailing-byte" => UnexpectedLength,
+                    _ => panic!("unclassified decode case {id}"),
+                };
+                let alloy_eips::eip2718::Eip2718Error::RlpError(actual) = decoded.unwrap_err()
+                else {
+                    panic!("{id}: expected an RLP decoding error");
+                };
+                assert_eq!(actual, error, "{id}");
+            }
             "authorization" => {
                 let tx = decoded.unwrap();
-                assert!(tx.authorize().is_err(), "{id}");
+                let error = match id {
+                    "named-payer-mismatch" | "payer-wrong-domain" => {
+                        AuthorizationError::AddressMismatch
+                    }
+                    "sender-high-s" |
+                    "payer-high-s" |
+                    "sender-noncanonical-v" |
+                    "payer-noncanonical-v" => AuthorizationError::Signature,
+                    "implicit-with-payer-auth" |
+                    "wrong-named-sender-prefix" |
+                    "wrong-named-payer-prefix" |
+                    "named-payer-bare-auth" |
+                    "named-sender-bare-auth" |
+                    "open-payer-prefixed-auth" |
+                    "recovered-sender-prefixed-auth" |
+                    "sender-length-64" |
+                    "sender-length-66" |
+                    "sender-length-84" |
+                    "sender-length-86" |
+                    "payer-length-64" |
+                    "payer-length-66" |
+                    "payer-length-84" |
+                    "payer-length-86" => AuthorizationError::Format,
+                    _ => panic!("unclassified authorization case {id}"),
+                };
+                assert_eq!(tx.authorize().unwrap_err(), error, "{id}");
                 if id == "sender-high-s" {
                     assert!(tx.recover_signer().is_err());
-                    assert!(tx.recover_signer_unchecked().is_ok());
+                    assert_eq!(
+                        tx.recover_signer_unchecked().unwrap(),
+                        field::<Address>(&fixtures["accounts"], "alice")
+                    );
                 }
             }
             "consensus" => {
                 let tx = decoded.unwrap();
                 tx.authorize().unwrap();
-                assert!(tx.body().validate_chain_and_nonce(1337).is_err(), "{id}");
+                let error = match id {
+                    "chain-id-5000" => ProtocolError::ChainId,
+                    "max-nonzero-sequence" => ProtocolError::NonceFreeSequence,
+                    "max-no-expiry" => ProtocolError::MissingExpiry,
+                    "lane-with-delegation" => ProtocolError::DelegationNonce,
+                    _ => panic!("unclassified consensus case {id}"),
+                };
+                assert_eq!(tx.body().validate_chain_and_nonce(1337), Err(error), "{id}");
             }
             stage => panic!("unknown failure stage {stage}"),
         }
@@ -253,4 +342,74 @@ fn invalid_signature_scalars_fail_both_recovery_paths() {
         }
         auth = original;
     }
+}
+
+#[test]
+fn signed_fee_caps_at_block_and_pool_boundaries() {
+    let key = alloy_signer::k256::ecdsa::SigningKey::from_slice(B256::with_last_byte(1).as_slice())
+        .unwrap();
+    let sender = Address::from_private_key(&key);
+    let signed = |tip, cap| {
+        let tx = TxEip8430 {
+            chain_id: 1337,
+            gas_limit: 100_000,
+            max_priority_fee_per_gas: tip,
+            max_fee_per_gas: cap,
+            ..Default::default()
+        };
+        let sig = key.sign_prehash_recoverable(tx.sender_signature_hash().as_slice()).unwrap();
+        let signed = SignedEip8430::try_from_signature(tx, sig.into()).unwrap();
+        assert_eq!(signed.authorize().unwrap().sender(), sender);
+        signed
+    };
+    let zero = signed(0, 0);
+    assert!(zero.body().validate_gas_limit(sender).is_ok());
+    assert_eq!(zero.body().validate_block_fees(0), Ok(()));
+    assert_eq!(zero.body().validate_block_fees(1), Err(ProtocolError::FeeCapBelowBaseFee));
+    assert_eq!(zero.body().validate_pool_fees(), Err(PoolFeeError::ZeroMaxFee));
+
+    let above = signed(2, 1);
+    assert_eq!(above.body().validate_block_fees(0), Err(ProtocolError::TipAboveFeeCap));
+    assert_eq!(
+        above.body().validate_pool_fees(),
+        Err(PoolFeeError::Protocol(ProtocolError::TipAboveFeeCap))
+    );
+    let equal = signed(2, 2);
+    assert_eq!(equal.body().validate_block_fees(2), Ok(()));
+    assert_eq!(equal.body().validate_pool_fees(), Ok(()));
+}
+
+#[test]
+fn sender_budget_must_cover_intrinsic_and_floor() {
+    let fixtures = vectors();
+    for id in ["A0", "A7"] {
+        let row = fixtures["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        let mut body: TxEip8430 = field(row, "body");
+        let sender = field(row, "resolvedSender");
+        let intrinsic = field::<u64>(&row["gas"], "senderIntrinsic");
+        let floor = field::<u64>(&row["gas"], "senderFloor");
+        assert_eq!(floor > intrinsic, id == "A0");
+        let required = intrinsic.max(floor);
+        body.gas_limit = required - 1;
+        assert_eq!(
+            body.validate_gas_limit(sender),
+            Err(ProtocolError::InsufficientGas { available: required - 1, required })
+        );
+        body.gas_limit = required;
+        assert!(body.validate_gas_limit(sender).is_ok());
+    }
+}
+
+#[test]
+fn delegation_json_accepts_padded_tag_and_emits_canonical_tag() {
+    let target = Address::repeat_byte(0x55);
+    let change: AccountChange =
+        serde_json::from_value(json!({"type":"0x01","target":target})).unwrap();
+    assert_eq!(change, AccountChange::Delegation { target });
+    assert_eq!(serde_json::to_value(change).unwrap(), json!({"type":"0x1","target":target}));
 }

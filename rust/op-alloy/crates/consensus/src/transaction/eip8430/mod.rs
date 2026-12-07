@@ -2,6 +2,7 @@
 
 mod body;
 mod fields;
+mod gas;
 mod signed;
 mod validation;
 
@@ -11,7 +12,8 @@ pub use fields::{AccountChange, BoundedList, Call, NamedPayer, Payer};
 pub use signed::{AuthorizationError, AuthorizedEip8430};
 pub use signed::{PaymentMode, SignedEip8430, SingleSignatureError};
 
-pub use validation::{NonceMode, ProtocolError, classify_nonce};
+pub use gas::IntrinsicGas;
+pub use validation::{NonceMode, PoolFeeError, ProtocolError, classify_nonce};
 
 /// EIP-2718 type byte for a native AA transaction.
 pub const EIP8430_TX_TYPE_ID: u8 = 0x79;

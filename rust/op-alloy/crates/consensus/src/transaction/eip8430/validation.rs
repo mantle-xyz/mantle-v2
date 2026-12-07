@@ -29,9 +29,34 @@ pub enum ProtocolError {
     /// Only account nonces may carry delegation changes.
     #[error("AA delegation requires the account nonce")]
     DelegationNonce,
+    /// The signed priority fee exceeds the total fee cap.
+    #[error("AA priority fee exceeds fee cap")]
+    TipAboveFeeCap,
+    /// The fee cap cannot cover this block's base fee.
+    #[error("AA fee cap below block base fee")]
+    FeeCapBelowBaseFee,
+    /// The wire budget cannot cover the intrinsic gas or the calldata floor.
+    #[error("AA sender gas limit {available} below required {required}")]
+    InsufficientGas {
+        /// Signed sender gas budget.
+        available: u64,
+        /// Larger of the sender intrinsic cost and floor.
+        required: u64,
+    },
     /// The effective gas limit or maximum payment exceeds the representable range.
     #[error("AA fee or gas limit overflow")]
     Overflow,
+}
+
+/// Errors from the fee portion of mempool admission.
+#[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
+pub enum PoolFeeError {
+    /// The signed fee fields violate the common protocol rule.
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+    /// Pool policy requires a positive fee cap.
+    #[error("AA zero maximum fee")]
+    ZeroMaxFee,
 }
 
 /// Classifies the full-width lane key and enforces the nonce-free sequence.
@@ -83,6 +108,31 @@ impl TxEip8430 {
     pub fn admissible_at_ms(&self, now_ms: u64) -> bool {
         self.valid_at_ms(now_ms) &&
             (self.nonce_key != U256::MAX || milliseconds(self.valid_before) - now_ms <= 20_000)
+    }
+
+    const fn validate_fees(&self) -> Result<(), ProtocolError> {
+        if self.max_priority_fee_per_gas > self.max_fee_per_gas {
+            return Err(ProtocolError::TipAboveFeeCap);
+        }
+        Ok(())
+    }
+
+    /// Checks the signed fee caps against the base fee of the execution block.
+    pub fn validate_block_fees(&self, base_fee: u64) -> Result<(), ProtocolError> {
+        self.validate_fees()?;
+        if self.max_fee_per_gas < u128::from(base_fee) {
+            return Err(ProtocolError::FeeCapBelowBaseFee);
+        }
+        Ok(())
+    }
+
+    /// Checks static fee caps and the pool's positive fee cap policy.
+    pub fn validate_pool_fees(&self) -> Result<(), PoolFeeError> {
+        self.validate_fees()?;
+        if self.max_fee_per_gas == 0 {
+            return Err(PoolFeeError::ZeroMaxFee);
+        }
+        Ok(())
     }
 
     /// Gas budget signed by the sender plus the separate payer authentication cost.

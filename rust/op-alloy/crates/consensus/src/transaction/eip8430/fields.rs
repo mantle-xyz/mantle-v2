@@ -21,7 +21,7 @@ pub struct Call {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "type"))]
 pub enum AccountChange {
     /// Sets or clears the sender's delegation.
-    #[cfg_attr(feature = "serde", serde(rename = "0x1"))]
+    #[cfg_attr(feature = "serde", serde(rename = "0x1", alias = "0x01"))]
     Delegation {
         /// The zero address clears the delegation.
         target: Address,
