@@ -2,16 +2,39 @@
 
 Rust and SDK tests can consume `v1.json` directly. The generator uses the Base consensus and intrinsic gas crates at commit `a3ea2432f6037b12ed6573f99e4a7391579fcd31`. It has its own Cargo workspace and lockfile.
 
-The devnet chain ID is 1337. The block timestamp is 1800000000 seconds. Alice, Bob and Carol use the public fixture secp256k1 scalars 1, 2 and 3. Wire quantities in `body` are hexadecimal strings. Gas breakdowns are JSON integers.
+The devnet chain ID is 1337. The reference block timestamp is 1800000000 seconds. Alice, Bob and Carol use the public fixture secp256k1 scalars 1, 2 and 3. Wire quantities in `body` are hexadecimal strings. Gas breakdowns and block timestamps are JSON integers.
 
-- `transactions` contains four payment modes (A implicit self-pay, B open, C explicit self-pay, D named sponsor) across nonce keys 0, 7 and MAX. Each case is evaluated independently with the account or lane at the declared sequence and sufficient funds.
-- `relatedTransactions` contains two alternatives to BM. Changing the open payer or re-signing with a higher fee cap produces a different transaction hash and the same replay ID.
-- `invalidTransactions` records Mantle's expected rejection stage. A second delegation fails during Mantle decoding. A wrong prefix on a named sender fails during authorization. Both raw values decode in the pinned Base implementation and fail its structural check.
+## Signed transactions and time checks
 
-Run these commands from this directory with Rust 1.96 or later, Python 3 and Foundry `cast`. The first command regenerates the data in a temporary file for comparison. The Python check independently reconstructs the signing preimages, full transaction encoding and gas components, and verifies the signatures.
+- `transactions` contains four payment modes (A implicit self-pay, B open, C explicit self-pay, D named sponsor) across nonce keys 0, 7 and MAX. Evaluate each independently with sufficient funds and the account or lane at the declared sequence. A0 has empty calls. B0 and C0 resolve to Alice as payer. D7 starts at sequence 1.
+- `relatedTransactions` contains the BM alternatives. Changing the open payer or re-signing with a higher fee cap produces a different transaction hash and the same replay ID.
+- `boundaryTransactions` supplies signed controls referenced by ID. `timeChecks` applies only the time rules to the referenced raw at the given block timestamp. Compare `consensusTimeValid` and `poolTimeValid` separately. Ordinary nonce permits equality at expiry. MAX requires a future expiry within 30 seconds for consensus and within 20 seconds for pool admission. The seconds/milliseconds pairs encode the same instants with different signing hashes.
+
+## Rejection fixtures
+
+Each entry in `invalidTransactions` has a stable `id`, a signed control ID in `source`, and the complete failing `raw`. Assert the **first** failure at the stage named by `mantleRejectAt`. Its v1 enum has three values.
+
+| Value | Consumer assertion |
+| --- | --- |
+| `decode` | The canonical transaction decoder rejects the 20-byte zero payer, 1,025 phases, two delegations, unknown delegation tag 2 or 3, or bytes after the envelope. The pinned Base decoder accepts two delegations and rejects them in structural validation. Mantle rejects them during decode under TD §3.1. |
+| `authorization` | Decode the raw and then reject its authorization. Cases cover unexpected payer auth on implicit self-pay, wrong k1 prefixes and lengths for both roles, noncanonical recovery IDs, high s, named payer mismatch and the wrong signing domain. |
+| `consensus` | Decode and verify the signatures, then reject chain ID 5000 on devnet, MAX with nonzero sequence or missing expiry, or delegation on a nonzero key. For the last case, simulation expects `invalidParams` (JSON-RPC −32602). |
+
+The generator edits canonical fields of signed controls and re-signs every required authorization when a body field changes. The zero-address payer case starts with the one-byte open payer and carries valid sender and sponsor signatures over the edited body. For the trailing-byte case it appends one byte after the complete envelope. The independent verifier compares the raw against its control, checks the intended field and checks the signatures against their relevant preimages.
+
+## Receipts and Mantle-specific expectations
+
+- `receipts` contains independent full-commit, partial-commit and empty-calls scenarios. `phaseLogs` lists the logs each phase would emit before rollback. Encode only the logs from the first `committedPhases` phases. The Base receipt encoder produces the typed `raw` and the verifier recomputes the logs bloom and five RLP fields. `cumulativeGasUsed` is an input to each encoding example.
+- `nonceManager` pins the Mantle ERC-7201 namespace, address, four storage roots, lane and seen mapping examples, and the last ring index wrapping to zero.
+- `settlements` contains standalone TD §3.3 arithmetic examples for a distinct sender and payer. Each phase counter is signed. Count all spent gas and only committed refunds. The L1 fee is a supplied Arsia quote of 700 base units. The operator scalar is 1 and the constant is 9. The expected fields include the required balance, precharge, refund, payer net cost and vault credits. These inputs exercise fee distribution independently of L1 compression and call execution.
+
+## Reproduction
+
+From this directory, use Rust 1.96 or later, Python 3 and Foundry `cast`. The verifier reconstructs the signing preimages, full encodings, storage keys and gas components. It enforces low s and recovery IDs 27 or 28 before checking signatures.
 
 ```sh
-cargo +stable run --locked --quiet --manifest-path generator/Cargo.toml > v1.generated.json &&
-    cmp v1.generated.json v1.json
+cargo +stable run --locked --quiet --manifest-path generator/Cargo.toml > /tmp/eip8430-v1.generated.json &&
+    cmp /tmp/eip8430-v1.generated.json v1.json
 python3 verify.py
+typos --config ../../../typos.toml .
 ```

@@ -9,6 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
+alloy-rlp = "0.3.17"
 alloy-eips = "=2.5.0"
 alloy-primitives = { version = "1.6.1", features = ["k256", "serde"] }
 base-common-base-tx = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31" }

@@ -1,3 +1,7 @@
+mod boundaries;
+mod mantle;
+mod rejections;
+
 use alloy_eips::eip2718::Encodable2718;
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use base_common_base_tx::IntrinsicGas;
@@ -96,32 +100,6 @@ fn vector(id: &str, tx: TxBase, sender: &Account, payer: &Account) -> Value {
     })
 }
 
-fn rejection_cases(alice: &Account) -> Value {
-    let mut tx = body(U256::ZERO, None, None);
-    tx.account_changes = [Address::repeat_byte(0x55), Address::ZERO]
-        .map(|target| AccountChange::Delegation(Delegation { target }))
-        .to_vec();
-    let auth = alice.auth(tx.sender_signature_hash(), false);
-    let double = TxBaseSigned::new(tx, auth, Bytes::new());
-    let tx = body(U256::ZERO, None, Some(alice.address));
-    let mut auth = alice.auth(tx.sender_signature_hash(), true).to_vec();
-    auth[19] = 2;
-    let wrong_prefix = TxBaseSigned::new(tx, Bytes::from(auth), Bytes::new());
-
-    for signed in [&double, &wrong_prefix] {
-        let decoded = decode_2718_canonical::<TxBaseSigned>(&signed.encoded_2718()).unwrap();
-        assert_eq!(decoded, *signed);
-        assert!(TxBaseStructure::validate(&decoded).is_err());
-    }
-    // The Mantle rejection stages are specified by the TD, independently of Base.
-    json!([
-        {"id": "two-delegations", "raw": Bytes::from(double.encoded_2718()),
-         "mantleRejectAt": "decode"},
-        {"id": "wrong-named-sender-prefix", "raw": Bytes::from(wrong_prefix.encoded_2718()),
-         "mantleRejectAt": "authorization"}
-    ])
-}
-
 fn vectors() -> Value {
     let alice = Account::fixture(1);
     let bob = Account::fixture(2);
@@ -166,10 +144,15 @@ fn vectors() -> Value {
             cases.push(vector(&id, tx, &alice, payer));
         }
     }
+    let (controls, time_checks) = boundaries::time_cases(&alice);
+    let invalid = rejections::cases(&cases, &controls, &alice, &bob, &carol);
     json!({
         "version": 1, "baseCommit": BASE_REV, "blockTimestampSeconds": BLOCK_TIME_S,
         "accounts": {"alice": alice.address, "bob": bob.address, "carol": carol.address},
-        "transactions": cases, "relatedTransactions": related, "invalidTransactions": rejection_cases(&alice),
+        "transactions": cases, "relatedTransactions": related, "invalidTransactions": invalid,
+        "boundaryTransactions": controls, "timeChecks": time_checks,
+        "receipts": boundaries::receipts(), "nonceManager": mantle::slots(),
+        "settlements": mantle::settlements(),
     })
 }
 

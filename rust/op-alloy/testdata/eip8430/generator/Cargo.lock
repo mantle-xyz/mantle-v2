@@ -2111,6 +2111,7 @@ version = "0.1.0"
 dependencies = [
  "alloy-eips",
  "alloy-primitives",
+ "alloy-rlp",
  "base-common-base-tx",
  "base-common-consensus",
  "k256",
