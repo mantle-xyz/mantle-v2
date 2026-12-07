@@ -16,11 +16,15 @@ Each entry in `invalidTransactions` has a stable `id`, a signed control ID in `s
 
 | Value | Consumer assertion |
 | --- | --- |
-| `decode` | The canonical transaction decoder rejects the 20-byte zero payer, 1,025 phases, two delegations, unknown delegation tag 2 or 3, or bytes after the envelope. The pinned Base decoder accepts two delegations and rejects them in structural validation. Mantle rejects them during decode under TD §3.1. |
-| `authorization` | Decode the raw and then reject its authorization. Cases cover unexpected payer auth on implicit self-pay, wrong k1 prefixes and lengths for both roles, noncanonical recovery IDs, high s, named payer mismatch and the wrong signing domain. |
+| `decode` | The canonical transaction decoder rejects a leading zero in the chain ID, a nonzero single-byte payer, a 19- or 21-byte sender or payer, the 20-byte zero payer, 1,025 phases, two delegations, unknown delegation tag 2 or 3, or bytes after the envelope. The pinned Base decoder accepts two delegations and rejects them in structural validation. Mantle rejects them during decode under TD §3.1. |
+| `authorization` | Decode the raw and then reject its authorization. Cases cover unexpected payer auth on implicit self-pay, wrong k1 prefixes and lengths for both roles, swapped 65/85-byte authorization formats, noncanonical recovery IDs, high s, named payer mismatch and the wrong signing domain. |
 | `consensus` | Decode and verify the signatures, then reject chain ID 5000 on devnet, MAX with nonzero sequence or missing expiry, or delegation on a nonzero key. For the last case, simulation expects `invalidParams` (JSON-RPC −32602). |
 
 The generator edits canonical fields of signed controls and re-signs every required authorization when a body field changes. The zero-address payer case starts with the one-byte open payer and carries valid sender and sponsor signatures over the edited body. For the trailing-byte case it appends one byte after the complete envelope. The independent verifier compares the raw against its control, checks the intended field and checks the signatures against their relevant preimages.
+
+The four authorization mode-mismatch cases keep the original signing digest and signature. Named identities require the 20-byte k1 prefix. A recovered sender or open payer requires the bare signature. The verifier checks that each modified authorization verifies under the opposite format and fails under the format required by the transaction.
+
+The chain ID 1337 has canonical RLP field `82 05 39`. The leading-zero case uses `83 00 05 39`, so the field consumes exactly its declared length and represents the same integer. A typed integer decoder must reject it.
 
 ## Receipts and Mantle-specific expectations
 

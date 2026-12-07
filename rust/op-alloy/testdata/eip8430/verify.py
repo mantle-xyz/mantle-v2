@@ -204,13 +204,19 @@ def wire_fields(raw):
 def verify_rejections(cases, signed, accounts):
     target, zero = "0x" + "55" * 20, "0x" + "00" * 20
     decode = {
+        "nonzero-one-byte-payer": (12, "0x01"), "chain-id-leading-zero": (0, "0x000539"),
         "two-delegations": (9, [["0x01", target], ["0x01", zero]]),
         "zero-address-payer": (12, zero), "1025-phases": (10, [[] for _ in range(1025)]),
         **{f"delegation-type-{tag}": (9, [[f"0x0{tag}", target]]) for tag in (2, 3)},
     }
+    for role, index, address in [("sender", 1, accounts["alice"]), ("payer", 12, accounts["bob"])]:
+        decode[f"{role}-address-19"] = (index, address[:-2])
+        decode[f"{role}-address-21"] = (index, address + "00")
     consensus = {"chain-id-5000": (0, "0x1388"), "max-nonzero-sequence": (3, "0x01"),
                  "max-no-expiry": (5, "0x"), "lane-with-delegation": (9, [["0x01", target]])}
     auth_ids = {"implicit-with-payer-auth", "named-payer-mismatch", "payer-wrong-domain"}
+    auth_ids.update({"named-sender-bare-auth", "recovered-sender-prefixed-auth",
+                     "named-payer-bare-auth", "open-payer-prefixed-auth"})
     for role in ("sender", "payer"):
         auth_ids.update({f"wrong-named-{role}-prefix", f"{role}-noncanonical-v", f"{role}-high-s"})
         auth_ids.update(f"{role}-length-{n}" for n in (64, 66, 84, 86))
@@ -232,11 +238,16 @@ def verify_rejections(cases, signed, accounts):
         index, expected = (decode if name in decode else consensus)[name]
         assert [i for i in range(13) if fields[i] != original[i]] == [index], name
         assert fields[index] == expected, name
-        if name == "zero-address-payer":
+        if name == "chain-id-leading-zero":
+            assert fields[0] == "0x00" + original[0][2:] and int(original[0], 16) == 1337
+        if name in ("zero-address-payer", "nonzero-one-byte-payer"):
             assert original[12] == "0x00"
+        if "-address-" in name and name.endswith(("-19", "-21")):
+            assert original[index] == (accounts["alice"] if index == 1 else accounts["bob"])
+        if original[14] != "0x":
             payer_body = list(fields[:13])
             payer_body[1] = source["resolvedSender"]
-            verify_auth(fields[14], False, digest("0x7901", payer_body), source["resolvedPayer"])
+            verify_auth(fields[14], original[12] != "0x00", digest("0x7901", payer_body), source["resolvedPayer"])
         else:
             assert fields[14] == original[14] == "0x", name
         verify_auth(fields[13], fields[1] != "0x", digest("0x7900", fields[:13]), source["resolvedSender"])
@@ -269,15 +280,26 @@ def verify_auth_fault(name, source, original, fields, accounts):
     index = 13 if "sender" in name else 14
     assert [i for i in range(15) if fields[i] != original[i]] == [index], name
     before, after = (bytes.fromhex(row[index][2:]) for row in (original, fields))
-    if name.endswith(("-prefix", "-noncanonical-v", "-high-s")) or "-length-" in name:
-        named = original[1] != "0x" if index == 13 else original[12] != "0x00"
+    mode_mismatch = name.endswith(("-bare-auth", "-prefixed-auth"))
+    named = original[1] != "0x" if index == 13 else original[12] != "0x00"
+    if mode_mismatch or name.endswith(("-prefix", "-noncanonical-v", "-high-s")) or "-length-" in name:
         try:
             strict_signature(fields[index], named)
         except AssertionError:
             pass
         else:
             raise AssertionError(f"Strict k1 check accepted {name}")
-    if "-length-" in name:
+    if mode_mismatch:
+        assert named == name.endswith("-bare-auth")
+        if index == 14:
+            assert original[12] == (source["resolvedPayer"] if named else "0x00")
+        prefix = (1).to_bytes(20, "big")
+        assert after == (before[20:] if named else prefix + before)
+        # Under the opposite mode the same signature must verify for the original signer.
+        role = "sender" if index == 13 else "payer"
+        verify_auth(fields[index], not named, source[role + "SignatureHash"],
+                    source["resolvedSender" if index == 13 else "resolvedPayer"])
+    elif "-length-" in name:
         size = int(name.split("-")[-1])
         assert len(after) == size and abs(size - len(before)) == 1
         assert after == (before[:-1] if size < len(before) else before + b"\0")

@@ -40,9 +40,18 @@ impl Control<'_> {
             ),
             (_, "decode") => assert!(decoded.is_err(), "{id}"),
             (_, "consensus") => TxBaseStructure::validate(&decoded.unwrap()).unwrap(),
-            ("wrong-named-sender-prefix", _) => assert_eq!(
+            (
+                "wrong-named-sender-prefix" |
+                "named-sender-bare-auth" |
+                "recovered-sender-prefixed-auth",
+                "authorization",
+            ) => assert_eq!(
                 TxBaseStructure::validate(&decoded.unwrap()),
                 Err(TxBaseStructuralError::MalformedSenderAuth)
+            ),
+            ("named-payer-bare-auth" | "open-payer-prefixed-auth", "authorization") => assert_eq!(
+                TxBaseStructure::validate(&decoded.unwrap()),
+                Err(TxBaseStructuralError::MalformedPayerAuth)
             ),
             (_, "authorization") => assert!(decoded.is_ok(), "{id}"),
             _ => unreachable!(),
@@ -65,6 +74,25 @@ impl Control<'_> {
         let hash = signature_hash(0, &fields[..13]);
         fields[13] = encode(alice.auth(hash, fields[1] != encode(Bytes::new())));
         self.case(id, stage, Self::raw(&fields))
+    }
+
+    // Retain the control's authentication modes while signing the edited wire payer.
+    fn change_payer_encoding(
+        &self,
+        id: &str,
+        wire_payer: &[u8],
+        sender: &Account,
+        payer: &Account,
+    ) -> Value {
+        let mut fields = self.fields.clone();
+        fields[12] = encode(wire_payer);
+        let sender_named = self.fields[1] != encode(Bytes::new());
+        fields[13] = encode(sender.auth(signature_hash(0, &fields[..13]), sender_named));
+        let mut payer_preimage = fields[..13].to_vec();
+        payer_preimage[1] = encode(sender.address);
+        let payer_named = self.fields[12] == encode(payer.address);
+        fields[14] = encode(payer.auth(signature_hash(1, &payer_preimage), payer_named));
+        self.case(id, "decode", Self::raw(&fields))
     }
 
     fn auth(&self, index: usize) -> Vec<u8> {
@@ -102,14 +130,6 @@ pub(super) fn cases(
     let target = Address::repeat_byte(0x55);
     let mut trailing = Control::raw(&plain.fields);
     trailing.push(0);
-    // Encode the open-payer sentinel at the wrong width. Both parties still
-    // authorize these exact body bytes in their respective domains.
-    let mut zero_payer = open.fields.clone();
-    zero_payer[12] = encode(Address::ZERO);
-    zero_payer[13] = encode(alice.auth(signature_hash(0, &zero_payer[..13]), false));
-    let mut payer_preimage = zero_payer[..13].to_vec();
-    payer_preimage[1] = encode(alice.address);
-    zero_payer[14] = encode(bob.auth(signature_hash(1, &payer_preimage), false));
     let mut result = vec![
         plain.change_body(
             "two-delegations",
@@ -118,13 +138,40 @@ pub(super) fn cases(
             list(&[change(1, target), change(1, Address::ZERO)]),
             alice,
         ),
-        open.case("zero-address-payer", "decode", Control::raw(&zero_payer)),
+        open.change_payer_encoding("zero-address-payer", Address::ZERO.as_slice(), alice, bob),
+        open.change_payer_encoding("nonzero-one-byte-payer", &[1], alice, bob),
+        plain.change_body(
+            "chain-id-leading-zero",
+            "decode",
+            0,
+            encode([0x00u8, 0x05, 0x39].as_slice()),
+            alice,
+        ),
         plain.change_body("1025-phases", "decode", 10, list(&vec![list(&[]); 1025]), alice),
         plain.case("trailing-byte", "decode", trailing),
         plain.change_body("chain-id-5000", "consensus", 0, encode(5000u64), alice),
         max.change_body("max-nonzero-sequence", "consensus", 3, encode(1u64), alice),
         max.change_body("max-no-expiry", "consensus", 5, encode(0u64), alice),
     ];
+    for size in [19, 21] {
+        let mut sender_bytes = alice.address.to_vec();
+        let mut payer_bytes = bob.address.to_vec();
+        sender_bytes.resize(size, 0);
+        payer_bytes.resize(size, 0);
+        result.push(named.change_body(
+            &format!("sender-address-{size}"),
+            "decode",
+            1,
+            encode(sender_bytes.as_slice()),
+            alice,
+        ));
+        result.push(sponsor.change_payer_encoding(
+            &format!("payer-address-{size}"),
+            &payer_bytes,
+            alice,
+            bob,
+        ));
+    }
     for tag in [2, 3] {
         result.push(plain.change_body(
             &format!("delegation-type-{tag}"),
@@ -158,6 +205,19 @@ pub(super) fn cases(
         let mut auth = c.auth(index);
         auth[19] = 2;
         result.push(c.change_auth(&format!("wrong-named-{role}-prefix"), index, &auth));
+    }
+    let prefix = TxBaseConstants::K1_AUTHENTICATOR.as_slice();
+    for (control, index, id) in
+        [(&sponsor, 14, "named-payer-bare-auth"), (&named, 13, "named-sender-bare-auth")]
+    {
+        let auth = control.auth(index);
+        result.push(control.change_auth(id, index, auth.strip_prefix(prefix).unwrap()));
+    }
+    for (control, index, id) in
+        [(&open, 14, "open-payer-prefixed-auth"), (&plain, 13, "recovered-sender-prefixed-auth")]
+    {
+        let auth = [prefix, &control.auth(index)].concat();
+        result.push(control.change_auth(id, index, &auth));
     }
     for (c, index, role) in [
         (&plain, 13, "sender"),
