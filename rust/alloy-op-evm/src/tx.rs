@@ -159,6 +159,9 @@ impl revm::handler::SystemCallTx for OpTx {
 }
 
 impl op_revm::transaction::OpTxTr for OpTx {
+    fn aa_input(&self) -> Option<&op_revm::transaction::AaTxInput> {
+        self.0.aa.as_ref()
+    }
     fn enveloped_tx(&self) -> Option<&Bytes> {
         self.0.enveloped_tx()
     }
@@ -184,6 +187,86 @@ impl op_revm::transaction::OpTxTr for OpTx {
     }
 }
 
+/// Errors from binding native AA material to an execution environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum AaInputError {
+    /// A signed environment is missing its original envelope or signed material.
+    #[error("missing signed AA material")]
+    MissingSignedInput,
+    /// The bytes to be charged for L1 data differ from the signed transaction.
+    #[error("AA envelope bytes do not match the signed transaction")]
+    RawMismatch,
+    /// Sender or payer authentication failed.
+    #[error(transparent)]
+    Authorization(#[from] op_alloy::consensus::transaction::eip8430::AuthorizationError),
+    /// Effective gas is unrepresentable.
+    #[error(transparent)]
+    Protocol(#[from] op_alloy::consensus::transaction::eip8430::ProtocolError),
+    /// The recovered sender differs from the EVM caller.
+    #[error("AA caller does not match the authenticated sender")]
+    CallerMismatch,
+    /// The execution fields differ from the signed body.
+    #[error("AA execution fields differ from the signed transaction")]
+    EnvironmentMismatch,
+}
+
+fn aa_base_env(body: &op_alloy::consensus::TxEip8430, caller: Address) -> TxEnv {
+    TxEnv {
+        tx_type: body.ty(),
+        caller,
+        chain_id: Some(body.chain_id),
+        nonce: body.nonce_sequence,
+        gas_limit: body.gas_limit.saturating_add(body.payer.auth_cost()),
+        gas_price: body.max_fee_per_gas,
+        gas_priority_fee: Some(body.max_priority_fee_per_gas),
+        kind: TxKind::Call(Address::ZERO),
+        value: U256::ZERO,
+        data: Bytes::new(),
+        ..Default::default()
+    }
+}
+
+/// Builds the signed native AA environment and retains the caller-supplied wire bytes.
+pub fn signed_aa_tx_env(
+    tx: &op_alloy::consensus::SignedEip8430,
+    caller: Address,
+    encoded: Bytes,
+) -> OpTransaction<TxEnv> {
+    OpTransaction {
+        base: aa_base_env(tx.body(), caller),
+        aa: Some(op_revm::transaction::AaTxInput::Signed(alloc::sync::Arc::new(tx.clone()))),
+        enveloped_tx: Some(encoded),
+        deposit: Default::default(),
+    }
+}
+
+impl OpTx {
+    /// Checks material from either signed conversion before its identities or gas are consumed.
+    pub fn validate_signed_aa(
+        &self,
+    ) -> Result<op_alloy::consensus::transaction::eip8430::AuthorizedEip8430<'_>, AaInputError>
+    {
+        use op_revm::transaction::AaTxInput;
+        let (Some(AaTxInput::Signed(signed)), Some(raw)) = (&self.aa, &self.enveloped_tx) else {
+            return Err(AaInputError::MissingSignedInput);
+        };
+        if signed.encoded_2718().as_slice() != raw.as_ref() {
+            return Err(AaInputError::RawMismatch);
+        }
+        let authorized = signed.authorize()?;
+        if self.base.caller != authorized.sender() {
+            return Err(AaInputError::CallerMismatch);
+        }
+        signed.body().effective_gas_limit()?;
+        if self.base != aa_base_env(signed.body(), authorized.sender()) ||
+            self.deposit != Default::default()
+        {
+            return Err(AaInputError::EnvironmentMismatch);
+        }
+        Ok(authorized)
+    }
+}
+
 impl FromRecoveredTx<OpTxEnvelope> for OpTx {
     fn from_recovered_tx(tx: &OpTxEnvelope, sender: Address) -> Self {
         let encoded = tx.encoded_2718();
@@ -194,6 +277,7 @@ impl FromRecoveredTx<OpTxEnvelope> for OpTx {
 impl FromTxWithEncoded<OpTxEnvelope> for OpTx {
     fn from_encoded_tx(tx: &OpTxEnvelope, caller: Address, encoded: Bytes) -> Self {
         match tx {
+            OpTxEnvelope::Eip8430(tx) => Self(signed_aa_tx_env(tx, caller, encoded)),
             OpTxEnvelope::Legacy(tx) => Self::from_encoded_tx(tx, caller, encoded),
             OpTxEnvelope::Eip1559(tx) => Self::from_encoded_tx(tx, caller, encoded),
             OpTxEnvelope::Eip2930(tx) => Self::from_encoded_tx(tx, caller, encoded),
@@ -228,6 +312,7 @@ macro_rules! impl_from_tx {
                     let base = TxEnv::from_recovered_tx(tx, caller);
                     Self(OpTransaction {
                         base,
+                        aa:None,
                         enveloped_tx: Some(encoded),
                         deposit: Default::default(),
                     })
@@ -260,7 +345,12 @@ impl<T> FromTxWithEncoded<Signed<TxEip4844Variant<T>>> for OpTx {
 impl<T> FromTxWithEncoded<TxEip4844Variant<T>> for OpTx {
     fn from_encoded_tx(tx: &TxEip4844Variant<T>, caller: Address, encoded: Bytes) -> Self {
         let base = TxEnv::from_recovered_tx(tx, caller);
-        Self(OpTransaction { base, enveloped_tx: Some(encoded), deposit: Default::default() })
+        Self(OpTransaction {
+            base,
+            aa: None,
+            enveloped_tx: Some(encoded),
+            deposit: Default::default(),
+        })
     }
 }
 
@@ -283,7 +373,7 @@ impl FromTxWithEncoded<TxDeposit> for OpTx {
             eth_value: (!tx.eth_value.is_zero()).then_some(tx.eth_value),
             eth_tx_value: tx.eth_tx_value,
         };
-        Self(OpTransaction { base, enveloped_tx: Some(encoded), deposit })
+        Self(OpTransaction { base, aa: None, enveloped_tx: Some(encoded), deposit })
     }
 }
 
@@ -297,7 +387,12 @@ impl FromRecoveredTx<TxPostExec> for OpTx {
 impl FromTxWithEncoded<TxPostExec> for OpTx {
     fn from_encoded_tx(tx: &TxPostExec, caller: Address, encoded: Bytes) -> Self {
         let base = post_exec_tx_env(tx, caller);
-        Self(OpTransaction { base, enveloped_tx: Some(encoded), deposit: Default::default() })
+        Self(OpTransaction {
+            base,
+            aa: None,
+            enveloped_tx: Some(encoded),
+            deposit: Default::default(),
+        })
     }
 }
 
@@ -325,6 +420,47 @@ mod tests {
         DEPOSIT_TX_TYPE_ID, POST_EXEC_TX_TYPE_ID,
         post_exec::{SDMGasEntry, build_post_exec_tx},
     };
+
+    #[test]
+    fn signed_aa_execution_conversions() {
+        use op_alloy::consensus::decode_2718_canonical;
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../op-alloy/testdata/eip8430/v1.json")).unwrap();
+        for group in ["transactions", "relatedTransactions", "boundaryTransactions"] {
+            for row in cases[group].as_array().unwrap() {
+                let get = |key: &str| row[key].clone();
+                let raw: Bytes = serde_json::from_value(get("raw")).unwrap();
+                let env: OpTxEnvelope = decode_2718_canonical(&raw).unwrap();
+                let sender: Address = serde_json::from_value(get("resolvedSender")).unwrap();
+                let payer: Address = serde_json::from_value(get("resolvedPayer")).unwrap();
+                for mut tx in [
+                    OpTx::from_recovered_tx(&env, sender),
+                    OpTx::from_encoded_tx(&env, sender, raw.clone()),
+                ] {
+                    assert_eq!(tx.validate_signed_aa().unwrap().payer(), payer);
+                    assert_eq!(
+                        tx.base.gas_limit,
+                        row["gas"]["effectiveGasLimit"].as_u64().unwrap()
+                    );
+                    tx.base.gas_limit -= 1;
+                    assert_eq!(
+                        tx.validate_signed_aa().unwrap_err(),
+                        AaInputError::EnvironmentMismatch
+                    );
+                }
+                assert_eq!(
+                    OpTx::from_recovered_tx(&env, Address::ZERO).validate_signed_aa().unwrap_err(),
+                    AaInputError::CallerMismatch
+                );
+                assert_eq!(
+                    OpTx::from_encoded_tx(&env, sender, Bytes::new())
+                        .validate_signed_aa()
+                        .unwrap_err(),
+                    AaInputError::RawMismatch
+                );
+            }
+        }
+    }
 
     #[test_case::test_case(TxType::Legacy as u8, TxType::Eip2930 as u8; "legacy")]
     #[test_case::test_case(TxType::Eip2930 as u8, TxType::Eip2930 as u8; "eip2930")]

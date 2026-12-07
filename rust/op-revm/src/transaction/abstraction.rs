@@ -16,6 +16,11 @@ use std::vec;
 /// Optimism Transaction trait.
 #[auto_impl(&, &mut, Box, Arc)]
 pub trait OpTxTr: Transaction {
+    /// Native AA execution input, if present.
+    fn aa_input(&self) -> Option<&AaTxInput> {
+        None
+    }
+
     /// Enveloped transaction bytes.
     fn enveloped_tx(&self) -> Option<&Bytes>;
 
@@ -51,12 +56,42 @@ pub trait OpTxTr: Transaction {
     fn eth_tx_value(&self) -> Option<U256>;
 }
 
+/// Native AA inputs carried across execution-environment conversion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum AaTxInput {
+    /// Immutable signed transaction. The original bytes are in the enclosing transaction.
+    Signed(std::sync::Arc<op_alloy_consensus::SignedEip8430>),
+    /// RPC-only material with the sender and payer resolved for this request.
+    Simulation {
+        /// Unsigned request body.
+        body: std::sync::Arc<op_alloy_consensus::TxEip8430>,
+        /// Sender selected by the request converter.
+        sender: Address,
+        /// Payment identity, preserving whether it was determined by the request.
+        payer: SimulationPayer,
+    },
+}
+
+/// Known or still-open payer in an unsigned simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum SimulationPayer {
+    /// Payer provided by the request or recovered from payer authentication.
+    Known(Address),
+    /// Open payer without a co-signature.
+    Unspecified,
+}
+
 /// Optimism transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct OpTransaction<T: Transaction> {
     /// Base transaction fields.
     pub base: T,
+    /// Native AA material; ordinary transactions omit this field.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub aa: Option<AaTxInput>,
     /// An enveloped EIP-2718 typed transaction
     ///
     /// This is used to compute the L1 tx cost using the L1 block info, as
@@ -76,7 +111,7 @@ impl<T: Transaction> AsRef<T> for OpTransaction<T> {
 impl<T: Transaction> OpTransaction<T> {
     /// Create a new Optimism transaction.
     pub fn new(base: T) -> Self {
-        Self { base, enveloped_tx: None, deposit: DepositTransactionParts::default() }
+        Self { base, aa: None, enveloped_tx: None, deposit: DepositTransactionParts::default() }
     }
 }
 
@@ -91,6 +126,7 @@ impl Default for OpTransaction<TxEnv> {
     fn default() -> Self {
         Self {
             base: TxEnv::default(),
+            aa: None,
             enveloped_tx: Some(vec![0x00].into()),
             deposit: DepositTransactionParts::default(),
         }
@@ -210,6 +246,9 @@ impl<T: Transaction> Transaction for OpTransaction<T> {
 }
 
 impl<T: Transaction> OpTxTr for OpTransaction<T> {
+    fn aa_input(&self) -> Option<&AaTxInput> {
+        self.aa.as_ref()
+    }
     fn enveloped_tx(&self) -> Option<&Bytes> {
         self.enveloped_tx.as_ref()
     }
@@ -334,7 +373,7 @@ impl OpTransactionBuilder {
 
         let base = self.base.build_fill();
 
-        OpTransaction { base, enveloped_tx: self.enveloped_tx, deposit: self.deposit }
+        OpTransaction { base, aa: None, enveloped_tx: self.enveloped_tx, deposit: self.deposit }
     }
 
     /// Build the [`OpTransaction`] instance, return error if the transaction is not valid.
@@ -360,7 +399,7 @@ impl OpTransactionBuilder {
 
         let base = self.base.build()?;
 
-        Ok(OpTransaction { base, enveloped_tx: self.enveloped_tx, deposit: self.deposit })
+        Ok(OpTransaction { base, aa: None, enveloped_tx: self.enveloped_tx, deposit: self.deposit })
     }
 }
 
@@ -393,6 +432,7 @@ mod tests {
     #[test]
     fn test_deposit_transaction_fields() {
         let op_tx = OpTransaction {
+            aa: None,
             base: TxEnv {
                 tx_type: DEPOSIT_TRANSACTION_TYPE,
                 gas_limit: 10,
@@ -423,6 +463,7 @@ mod tests {
     #[test]
     fn test_eth_value_filtering() {
         let op_tx = OpTransaction {
+            aa: None,
             base: TxEnv::default(),
             enveloped_tx: None,
             deposit: DepositTransactionParts {

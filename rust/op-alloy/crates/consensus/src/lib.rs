@@ -20,7 +20,8 @@ mod alloy_compat;
 
 mod receipts;
 pub use receipts::{
-    OpDepositReceipt, OpDepositReceiptWithBloom, OpReceipt, OpReceiptEnvelope, OpTxReceipt,
+    AaReceipt, CommittedPhasesError, OpDepositReceipt, OpDepositReceiptWithBloom, OpReceipt,
+    OpReceiptEnvelope, OpTxReceipt,
 };
 
 pub mod transaction;

@@ -99,7 +99,7 @@ impl SpanBatchTransactionParts {
                 None,
                 OpTxType::PostExec,
             ),
-            OpTxEnvelope::Deposit(_) => {
+            OpTxEnvelope::Deposit(_) | OpTxEnvelope::Eip8430(_) => {
                 return Err(SpanBatchError::Decoding(SpanDecodingError::InvalidTransactionData));
             }
         };

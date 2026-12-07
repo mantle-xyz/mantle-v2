@@ -865,6 +865,7 @@ fn build_receipt_envelope(
 ) -> anyhow::Result<OpReceiptEnvelope> {
     let with_bloom = ReceiptWithBloom { receipt, logs_bloom: bloom };
     Ok(match tx {
+        OpTxEnvelope::Eip8430(_) => anyhow::bail!("native AA execution is not active"),
         OpTxEnvelope::Legacy(_) => OpReceiptEnvelope::Legacy(with_bloom),
         OpTxEnvelope::Eip2930(_) => OpReceiptEnvelope::Eip2930(with_bloom),
         OpTxEnvelope::Eip1559(_) => OpReceiptEnvelope::Eip1559(with_bloom),
@@ -1000,6 +1001,7 @@ pub fn prepare_tx_env(
     encoded: Bytes,
 ) -> anyhow::Result<OpTransaction<TxEnv>> {
     let base = match tx {
+        OpTxEnvelope::Eip8430(_) => anyhow::bail!("native AA execution is not active"),
         OpTxEnvelope::Legacy(tx) => tx.tx().to_tx_env(caller),
         OpTxEnvelope::Eip1559(tx) => tx.tx().to_tx_env(caller),
         OpTxEnvelope::Eip2930(tx) => tx.tx().to_tx_env(caller),
@@ -1050,7 +1052,7 @@ pub fn prepare_tx_env(
         Default::default()
     };
 
-    Ok(OpTransaction { base, enveloped_tx: Some(encoded), deposit })
+    Ok(OpTransaction { aa: None, base, enveloped_tx: Some(encoded), deposit })
 }
 
 trait ToTxEnv {

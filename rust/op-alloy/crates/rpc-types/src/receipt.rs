@@ -243,6 +243,9 @@ impl From<OpTransactionReceipt> for OpReceiptEnvelope<alloy_primitives::Log> {
             OpReceiptEnvelope::PostExec(receipt) => {
                 Self::PostExec(convert_standard_receipt(receipt))
             }
+            OpReceiptEnvelope::Eip8430(r) => {
+                Self::Eip8430(r.map_receipt(|r| r.map_logs(|log| log.inner)))
+            }
             OpReceiptEnvelope::Deposit(OpDepositReceiptWithBloom { logs_bloom, receipt }) => {
                 let consensus_logs = receipt.inner.logs.into_iter().map(|log| log.inner).collect();
                 let consensus_receipt = OpDepositReceiptWithBloom {

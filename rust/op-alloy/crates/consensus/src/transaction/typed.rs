@@ -1,11 +1,14 @@
 pub use crate::transaction::envelope::OpTypedTransaction;
-use crate::{OpTxEnvelope, OpTxType, TxDeposit, TxPostExec};
-use alloy_consensus::{
-    EthereumTypedTransaction, SignableTransaction, Signed, TxEip1559, TxEip2930, TxEip7702,
-    TxLegacy, Typed2718, TypedTransaction, error::ValueError, transaction::RlpEcdsaEncodableTx,
+use crate::{
+    OpTxEnvelope, OpTxType, TxDeposit, TxEip8430, TxPostExec,
+    transaction::eip8430::SingleSignatureError,
 };
-use alloy_eips::Encodable2718;
-use alloy_primitives::{B256, ChainId, Signature, TxHash, bytes::BufMut};
+use alloy_consensus::{
+    EthereumTypedTransaction, SignableTransaction, TxEip1559, TxEip2930, TxEip7702, TxLegacy,
+    TypedTransaction, error::ValueError,
+};
+
+use alloy_primitives::{B256, ChainId, Signature, bytes::BufMut};
 
 impl From<TxLegacy> for OpTypedTransaction {
     fn from(tx: TxLegacy) -> Self {
@@ -37,6 +40,12 @@ impl From<TxDeposit> for OpTypedTransaction {
     }
 }
 
+impl From<TxEip8430> for OpTypedTransaction {
+    fn from(tx: TxEip8430) -> Self {
+        Self::Eip8430(tx)
+    }
+}
+
 impl From<TxPostExec> for OpTypedTransaction {
     fn from(tx: TxPostExec) -> Self {
         Self::PostExec(tx)
@@ -52,6 +61,7 @@ impl From<OpTxEnvelope> for OpTypedTransaction {
             OpTxEnvelope::Eip7702(tx) => Self::Eip7702(tx.strip_signature()),
             OpTxEnvelope::Deposit(tx) => Self::Deposit(tx.into_inner()),
             OpTxEnvelope::PostExec(tx) => Self::PostExec(tx.into_inner()),
+            OpTxEnvelope::Eip8430(tx) => Self::Eip8430(tx.into_body()),
         }
     }
 }
@@ -65,16 +75,20 @@ impl<Eip4844> TryFrom<OpTypedTransaction> for EthereumTypedTransaction<Eip4844> 
 }
 
 #[cfg(feature = "alloy-compat")]
-impl From<OpTypedTransaction> for alloy_rpc_types_eth::TransactionRequest {
-    fn from(tx: OpTypedTransaction) -> Self {
-        match tx {
+impl TryFrom<OpTypedTransaction> for alloy_rpc_types_eth::TransactionRequest {
+    type Error = ValueError<OpTypedTransaction>;
+    fn try_from(tx: OpTypedTransaction) -> Result<Self, Self::Error> {
+        Ok(match tx {
+            tx @ OpTypedTransaction::Eip8430(_) => {
+                return Err(ValueError::new(tx, "native AA requires an OP transaction request"));
+            }
             OpTypedTransaction::Legacy(tx) => tx.into(),
             OpTypedTransaction::Eip2930(tx) => tx.into(),
             OpTypedTransaction::Eip1559(tx) => tx.into(),
             OpTypedTransaction::Eip7702(tx) => tx.into(),
             OpTypedTransaction::Deposit(tx) => tx.into(),
             OpTypedTransaction::PostExec(tx) => tx.into(),
-        }
+        })
     }
 }
 
@@ -88,6 +102,7 @@ impl OpTypedTransaction {
             Self::Eip7702(_) => OpTxType::Eip7702,
             Self::Deposit(_) => OpTxType::Deposit,
             Self::PostExec(_) => OpTxType::PostExec,
+            Self::Eip8430(_) => OpTxType::Eip8430,
         }
     }
 
@@ -100,6 +115,7 @@ impl OpTypedTransaction {
             Self::Eip2930(tx) => Some(tx.signature_hash()),
             Self::Eip1559(tx) => Some(tx.signature_hash()),
             Self::Eip7702(tx) => Some(tx.signature_hash()),
+            Self::Eip8430(tx) => Some(tx.sender_signature_hash()),
             // Deposit and PostExec are system transactions with no signature hash.
             Self::Deposit(_) | Self::PostExec(_) => None,
         }
@@ -150,27 +166,9 @@ impl OpTypedTransaction {
         matches!(self, Self::Deposit(_))
     }
 
-    /// Calculate the transaction hash for the given signature.
-    ///
-    /// Note: returns the regular transaction hash for unsigned variants: [`TxDeposit`] and
-    /// [`TxPostExec`]. In those cases the provided signature is ignored.
-    pub fn tx_hash(&self, signature: &Signature) -> TxHash {
-        match self {
-            Self::Legacy(tx) => tx.tx_hash(signature),
-            Self::Eip2930(tx) => tx.tx_hash(signature),
-            Self::Eip1559(tx) => tx.tx_hash(signature),
-            Self::Eip7702(tx) => tx.tx_hash(signature),
-            Self::Deposit(tx) => tx.tx_hash(),
-            Self::PostExec(tx) => tx.tx_hash(),
-        }
-    }
-
-    /// Convenience function to convert this typed transaction into an [`OpTxEnvelope`].
-    ///
-    /// Note: for unsigned variants ([`OpTypedTransaction::Deposit`] and
-    /// [`OpTypedTransaction::PostExec`]), the provided signature is ignored.
-    pub fn into_envelope(self, signature: Signature) -> OpTxEnvelope {
-        self.into_signed(signature).into()
+    /// Builds an envelope for variants accepting a single signature.
+    pub fn into_envelope(self, signature: Signature) -> Result<OpTxEnvelope, SingleSignatureError> {
+        OpTxEnvelope::new_unhashed(self, signature)
     }
 
     /// Attempts to convert the optimism variant into an ethereum [`TypedTransaction`].
@@ -193,6 +191,9 @@ impl OpTypedTransaction {
             Self::Eip2930(tx) => Ok(tx.into()),
             Self::Eip1559(tx) => Ok(tx.into()),
             Self::Eip7702(tx) => Ok(tx.into()),
+            tx @ Self::Eip8430(_) => {
+                Err(ValueError::new(tx, "native AA has no Ethereum typed transaction"))
+            }
             tx @ Self::Deposit(_) => Err(ValueError::new(
                 tx,
                 "Deposit transactions cannot be converted to ethereum transaction",
@@ -205,99 +206,10 @@ impl OpTypedTransaction {
     }
 }
 
-impl RlpEcdsaEncodableTx for OpTypedTransaction {
-    fn rlp_encoded_fields_length(&self) -> usize {
-        match self {
-            Self::Legacy(tx) => tx.rlp_encoded_fields_length(),
-            Self::Eip2930(tx) => tx.rlp_encoded_fields_length(),
-            Self::Eip1559(tx) => tx.rlp_encoded_fields_length(),
-            Self::Eip7702(tx) => tx.rlp_encoded_fields_length(),
-            Self::Deposit(tx) => tx.rlp_encoded_fields_length(),
-            Self::PostExec(tx) => tx.rlp_encoded_fields_length(),
-        }
-    }
-
-    fn rlp_encode_fields(&self, out: &mut dyn alloy_rlp::BufMut) {
-        match self {
-            Self::Legacy(tx) => tx.rlp_encode_fields(out),
-            Self::Eip2930(tx) => tx.rlp_encode_fields(out),
-            Self::Eip1559(tx) => tx.rlp_encode_fields(out),
-            Self::Eip7702(tx) => tx.rlp_encode_fields(out),
-            Self::Deposit(tx) => tx.rlp_encode_fields(out),
-            Self::PostExec(tx) => tx.rlp_encode_fields(out),
-        }
-    }
-
-    fn eip2718_encode_with_type(&self, signature: &Signature, _ty: u8, out: &mut dyn BufMut) {
-        match self {
-            Self::Legacy(tx) => tx.eip2718_encode_with_type(signature, tx.ty(), out),
-            Self::Eip2930(tx) => tx.eip2718_encode_with_type(signature, tx.ty(), out),
-            Self::Eip1559(tx) => tx.eip2718_encode_with_type(signature, tx.ty(), out),
-            Self::Eip7702(tx) => tx.eip2718_encode_with_type(signature, tx.ty(), out),
-            Self::Deposit(tx) => tx.encode_2718(out),
-            Self::PostExec(tx) => tx.encode_2718(out),
-        }
-    }
-
-    fn eip2718_encode(&self, signature: &Signature, out: &mut dyn BufMut) {
-        match self {
-            Self::Legacy(tx) => tx.eip2718_encode(signature, out),
-            Self::Eip2930(tx) => tx.eip2718_encode(signature, out),
-            Self::Eip1559(tx) => tx.eip2718_encode(signature, out),
-            Self::Eip7702(tx) => tx.eip2718_encode(signature, out),
-            Self::Deposit(tx) => tx.encode_2718(out),
-            Self::PostExec(tx) => tx.encode_2718(out),
-        }
-    }
-
-    fn network_encode_with_type(&self, signature: &Signature, _ty: u8, out: &mut dyn BufMut) {
-        match self {
-            Self::Legacy(tx) => tx.network_encode_with_type(signature, tx.ty(), out),
-            Self::Eip2930(tx) => tx.network_encode_with_type(signature, tx.ty(), out),
-            Self::Eip1559(tx) => tx.network_encode_with_type(signature, tx.ty(), out),
-            Self::Eip7702(tx) => tx.network_encode_with_type(signature, tx.ty(), out),
-            Self::Deposit(tx) => tx.network_encode(out),
-            Self::PostExec(tx) => tx.network_encode(out),
-        }
-    }
-
-    fn network_encode(&self, signature: &Signature, out: &mut dyn BufMut) {
-        match self {
-            Self::Legacy(tx) => tx.network_encode(signature, out),
-            Self::Eip2930(tx) => tx.network_encode(signature, out),
-            Self::Eip1559(tx) => tx.network_encode(signature, out),
-            Self::Eip7702(tx) => tx.network_encode(signature, out),
-            Self::Deposit(tx) => tx.network_encode(out),
-            Self::PostExec(tx) => tx.network_encode(out),
-        }
-    }
-
-    fn tx_hash_with_type(&self, signature: &Signature, _ty: u8) -> TxHash {
-        match self {
-            Self::Legacy(tx) => tx.tx_hash_with_type(signature, tx.ty()),
-            Self::Eip2930(tx) => tx.tx_hash_with_type(signature, tx.ty()),
-            Self::Eip1559(tx) => tx.tx_hash_with_type(signature, tx.ty()),
-            Self::Eip7702(tx) => tx.tx_hash_with_type(signature, tx.ty()),
-            Self::Deposit(tx) => tx.tx_hash(),
-            Self::PostExec(tx) => tx.tx_hash(),
-        }
-    }
-
-    fn tx_hash(&self, signature: &Signature) -> TxHash {
-        match self {
-            Self::Legacy(tx) => tx.tx_hash(signature),
-            Self::Eip2930(tx) => tx.tx_hash(signature),
-            Self::Eip1559(tx) => tx.tx_hash(signature),
-            Self::Eip7702(tx) => tx.tx_hash(signature),
-            Self::Deposit(tx) => tx.tx_hash(),
-            Self::PostExec(tx) => tx.tx_hash(),
-        }
-    }
-}
-
 impl SignableTransaction<Signature> for OpTypedTransaction {
     fn set_chain_id(&mut self, chain_id: ChainId) {
         match self {
+            Self::Eip8430(tx) => tx.set_chain_id(chain_id),
             Self::Legacy(tx) => tx.set_chain_id(chain_id),
             Self::Eip2930(tx) => tx.set_chain_id(chain_id),
             Self::Eip1559(tx) => tx.set_chain_id(chain_id),
@@ -308,6 +220,7 @@ impl SignableTransaction<Signature> for OpTypedTransaction {
 
     fn encode_for_signing(&self, out: &mut dyn BufMut) {
         match self {
+            Self::Eip8430(tx) => tx.encode_for_signing(out),
             Self::Legacy(tx) => tx.encode_for_signing(out),
             Self::Eip2930(tx) => tx.encode_for_signing(out),
             Self::Eip1559(tx) => tx.encode_for_signing(out),
@@ -318,19 +231,12 @@ impl SignableTransaction<Signature> for OpTypedTransaction {
 
     fn payload_len_for_signature(&self) -> usize {
         match self {
+            Self::Eip8430(tx) => tx.payload_len_for_signature(),
             Self::Legacy(tx) => tx.payload_len_for_signature(),
             Self::Eip2930(tx) => tx.payload_len_for_signature(),
             Self::Eip1559(tx) => tx.payload_len_for_signature(),
             Self::Eip7702(tx) => tx.payload_len_for_signature(),
             Self::Deposit(_) | Self::PostExec(_) => 0,
         }
-    }
-
-    fn into_signed(self, signature: Signature) -> Signed<Self, Signature>
-    where
-        Self: Sized,
-    {
-        let hash = self.tx_hash(&signature);
-        Signed::new_unchecked(self, signature, hash)
     }
 }

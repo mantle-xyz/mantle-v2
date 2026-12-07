@@ -23,6 +23,27 @@ pub struct SignedEip8430 {
     hash: B256,
 }
 
+/// RPC representation including the derived top-level fields used by Ethereum clients.
+#[cfg(feature = "serde")]
+pub(crate) fn serialize_envelope<S: serde::Serializer>(
+    signed: &SignedEip8430,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(serde::Serialize)]
+    struct Envelope<'a> {
+        #[serde(flatten)]
+        signed: &'a SignedEip8430,
+        hash: B256,
+        to: Option<alloy_primitives::Address>,
+        value: U256,
+        input: Bytes,
+    }
+    serde::Serialize::serialize(
+        &Envelope { signed, hash: signed.hash, to: None, value: U256::ZERO, input: Bytes::new() },
+        serializer,
+    )
+}
+
 impl SignedEip8430 {
     /// Wraps structurally valid fields and computes the hash over the complete typed encoding.
     /// Authentication is performed separately by the caller.
@@ -61,6 +82,13 @@ impl SignedEip8430 {
     /// Raw payer authentication field.
     pub const fn payer_auth(&self) -> &Bytes {
         &self.payer_auth
+    }
+
+    pub(crate) fn encode_signed_fields_list(&self, out: &mut dyn BufMut) {
+        self.header().encode(out);
+        self.tx.encode_fields(&self.tx.sender, out);
+        self.sender_auth.encode(out);
+        self.payer_auth.encode(out);
     }
 
     fn header(&self) -> Header {
@@ -119,10 +147,7 @@ impl Encodable2718 for SignedEip8430 {
 
     fn encode_2718(&self, out: &mut dyn BufMut) {
         out.put_u8(EIP8430_TX_TYPE_ID);
-        self.header().encode(out);
-        self.tx.encode_fields(&self.tx.sender, out);
-        self.sender_auth.encode(out);
-        self.payer_auth.encode(out);
+        self.encode_signed_fields_list(out);
     }
 
     fn trie_hash(&self) -> B256 {

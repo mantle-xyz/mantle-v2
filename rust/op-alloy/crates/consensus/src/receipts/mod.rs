@@ -2,6 +2,9 @@
 
 use alloy_consensus::TxReceipt;
 
+mod aa;
+pub use aa::{AaReceipt, CommittedPhasesError};
+
 mod envelope;
 pub use envelope::OpReceiptEnvelope;
 

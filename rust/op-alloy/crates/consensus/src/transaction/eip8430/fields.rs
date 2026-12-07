@@ -56,6 +56,13 @@ impl Decodable for AccountChange {
 #[cfg_attr(feature = "serde", derive(serde::Serialize), serde(transparent))]
 pub struct BoundedList<T, const MAX: usize>(Vec<T>);
 
+#[cfg(feature = "reth-core")]
+impl<T, const MAX: usize> BoundedList<T, MAX> {
+    pub(crate) const fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+}
+
 impl<T, const MAX: usize> Default for BoundedList<T, MAX> {
     fn default() -> Self {
         Self(Vec::new())

@@ -373,6 +373,12 @@ impl Decodable for TxDeposit {
     }
 }
 
+impl alloy_consensus::transaction::TxHashable<alloy_primitives::Signature> for TxDeposit {
+    fn tx_hash_with_type(&self, _: &alloy_primitives::Signature, _: u8) -> TxHash {
+        self.tx_hash()
+    }
+}
+
 impl Sealable for TxDeposit {
     fn hash_slow(&self) -> B256 {
         self.tx_hash()

@@ -43,6 +43,10 @@ impl Compact for OpTxType {
                 buf.put_u8(alloy_consensus::constants::EIP7702_TX_TYPE_ID);
                 COMPACT_EXTENDED_IDENTIFIER_FLAG
             }
+            Self::Eip8430 => {
+                buf.put_u8(crate::EIP8430_TX_TYPE_ID);
+                COMPACT_EXTENDED_IDENTIFIER_FLAG
+            }
             Self::Deposit => {
                 buf.put_u8(crate::DEPOSIT_TX_TYPE_ID);
                 COMPACT_EXTENDED_IDENTIFIER_FLAG
@@ -64,6 +68,7 @@ impl Compact for OpTxType {
                 let extended_identifier = buf.get_u8();
                 let ty = match extended_identifier {
                     alloy_consensus::constants::EIP7702_TX_TYPE_ID => Self::Eip7702,
+                    crate::EIP8430_TX_TYPE_ID => Self::Eip8430,
                     crate::DEPOSIT_TX_TYPE_ID => Self::Deposit,
                     POST_EXEC_TX_TYPE_ID => Self::PostExec,
                     _ => panic!("Unsupported OpTxType identifier: {extended_identifier}"),
@@ -152,7 +157,7 @@ impl Compact for TxDeposit {
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
         let (compact, buf) = CompactTxDeposit::from_compact(buf, len);
-        (compact.into(), buf)
+        (compact.try_into().expect("valid compact OP receipt"), buf)
     }
 }
 
@@ -457,6 +462,7 @@ impl Compact for OpTypedTransaction {
             Self::Deposit(tx) => {
                 tx.to_compact(buf);
             }
+            Self::Eip8430(tx) => alloy_rlp::Encodable::encode(tx, buf),
             Self::PostExec(tx) => {
                 tx.to_compact(buf);
             }
@@ -487,6 +493,11 @@ impl Compact for OpTypedTransaction {
                 let (tx, buf) = TxDeposit::from_compact(buf, buf.len());
                 (Self::Deposit(tx), buf)
             }
+            OpTxType::Eip8430 => {
+                let mut rest = buf;
+                let tx = crate::TxEip8430::decode(&mut rest).expect("valid compact AA body");
+                (Self::Eip8430(tx), rest)
+            }
             OpTxType::PostExec => {
                 let (tx, buf) = TxPostExec::from_compact(buf, buf.len());
                 (Self::PostExec(tx), buf)
@@ -504,7 +515,7 @@ impl Envelope for OpTxEnvelope {
             Self::Eip2930(tx) => tx.signature(),
             Self::Eip1559(tx) => tx.signature(),
             Self::Eip7702(tx) => tx.signature(),
-            Self::Deposit(_) | Self::PostExec(_) => {
+            Self::Deposit(_) | Self::PostExec(_) | Self::Eip8430(_) => {
                 const DEPOSIT_SIG: Signature = Signature::new(U256::ZERO, U256::ZERO, false);
                 &DEPOSIT_SIG
             }
@@ -536,6 +547,7 @@ impl ToTxCompact for OpTxEnvelope {
             Self::Deposit(tx) => {
                 tx.inner().to_compact(buf);
             }
+            Self::Eip8430(tx) => tx.encode_signed_fields_list(buf),
             Self::PostExec(tx) => {
                 tx.inner().to_compact(buf);
             }
@@ -572,6 +584,13 @@ impl FromTxCompact for OpTxEnvelope {
             OpTxType::Deposit => {
                 let (tx, buf) = TxDeposit::from_compact(buf, buf.len());
                 (Self::Deposit(alloy_consensus::Sealed::new(tx)), buf)
+            }
+            OpTxType::Eip8430 => {
+                use alloy_eips::Decodable2718;
+                let mut rest = buf;
+                let tx = crate::SignedEip8430::typed_decode(crate::EIP8430_TX_TYPE_ID, &mut rest)
+                    .expect("valid compact signed AA transaction");
+                (Self::Eip8430(tx), rest)
             }
             OpTxType::PostExec => {
                 let (tx, buf) = TxPostExec::from_compact(buf, buf.len());
@@ -623,15 +642,17 @@ struct CompactOpReceipt {
     success: bool,
     cumulative_gas_used: u64,
     logs: Vec<Log>,
-    deposit_nonce: Option<u64>,
+    // Deposit nonce for deposits, committed phase count for native AA.
+    nonce_or_phases: Option<u64>,
     deposit_receipt_version: Option<u64>,
 }
 
 impl From<&OpReceipt> for CompactOpReceipt {
     fn from(receipt: &OpReceipt) -> Self {
         use alloy_consensus::TxReceipt;
-        let (deposit_nonce, deposit_receipt_version) = match receipt {
+        let (nonce_or_phases, deposit_receipt_version) = match receipt {
             OpReceipt::Deposit(deposit) => (deposit.deposit_nonce, deposit.deposit_receipt_version),
+            OpReceipt::Eip8430(aa) => (Some(aa.committed_phases), None),
             _ => (None, None),
         };
         Self {
@@ -639,20 +660,33 @@ impl From<&OpReceipt> for CompactOpReceipt {
             success: receipt.status(),
             cumulative_gas_used: receipt.cumulative_gas_used(),
             logs: receipt.as_receipt().logs.clone(),
-            deposit_nonce,
+            nonce_or_phases,
             deposit_receipt_version,
         }
     }
 }
 
-impl From<CompactOpReceipt> for OpReceipt {
-    fn from(compact: CompactOpReceipt) -> Self {
+impl TryFrom<CompactOpReceipt> for OpReceipt {
+    type Error = reth_codecs::DecompressError;
+    fn try_from(compact: CompactOpReceipt) -> Result<Self, Self::Error> {
+        if compact.tx_type != OpTxType::Deposit &&
+            (compact.deposit_receipt_version.is_some() ||
+                (compact.tx_type == OpTxType::Eip8430) != compact.nonce_or_phases.is_some())
+        {
+            return Err(reth_codecs::DecompressError::new(alloy_rlp::Error::Custom(
+                "AA receipt phase count inconsistent with type",
+            )));
+        }
         let receipt = Receipt {
             status: compact.success.into(),
             cumulative_gas_used: compact.cumulative_gas_used,
             logs: compact.logs,
         };
-        match compact.tx_type {
+        Ok(match compact.tx_type {
+            OpTxType::Eip8430 => Self::Eip8430(crate::AaReceipt::new(
+                receipt,
+                compact.nonce_or_phases.expect("checked above"),
+            )),
             OpTxType::Legacy => Self::Legacy(receipt),
             OpTxType::Eip2930 => Self::Eip2930(receipt),
             OpTxType::Eip1559 => Self::Eip1559(receipt),
@@ -660,10 +694,10 @@ impl From<CompactOpReceipt> for OpReceipt {
             OpTxType::PostExec => Self::PostExec(receipt),
             OpTxType::Deposit => Self::Deposit(crate::OpDepositReceipt {
                 inner: receipt,
-                deposit_nonce: compact.deposit_nonce,
+                deposit_nonce: compact.nonce_or_phases,
                 deposit_receipt_version: compact.deposit_receipt_version,
             }),
-        }
+        })
     }
 }
 
@@ -677,7 +711,7 @@ impl Compact for OpReceipt {
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
         let (compact, buf) = CompactOpReceipt::from_compact(buf, len);
-        (compact.into(), buf)
+        (compact.try_into().expect("valid compact OP receipt"), buf)
     }
 }
 
@@ -691,14 +725,73 @@ impl reth_codecs::Compress for OpReceipt {
 
 impl reth_codecs::Decompress for OpReceipt {
     fn decompress(value: &[u8]) -> Result<Self, reth_codecs::DecompressError> {
-        let (obj, _) = Compact::from_compact(value, value.len());
-        Ok(obj)
+        let (compact, _) = CompactOpReceipt::from_compact(value, value.len());
+        compact.try_into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Frozen rc2 field order and types for byte-for-byte on-disk comparisons.
+    #[derive(reth_codecs_derive::CompactZstd)]
+    #[reth_codecs(crate = "reth_codecs")]
+    #[reth_zstd(
+        compressor = reth_zstd_compressors::with_receipt_compressor,
+        decompressor = reth_zstd_compressors::with_receipt_decompressor
+    )]
+    struct Rc2Receipt {
+        tx_type: OpTxType,
+        success: bool,
+        cumulative_gas_used: u64,
+        logs: Vec<Log>,
+        deposit_nonce: Option<u64>,
+        deposit_receipt_version: Option<u64>,
+    }
+
+    #[test]
+    fn rc2_receipt_database_bytes() {
+        use reth_codecs::{Compress, Decompress};
+        for tx_type in OpTxType::ALL.into_iter().filter(|ty| *ty != OpTxType::Eip8430) {
+            for logs in [Vec::new(), alloc::vec![Log::default(); 5]] {
+                let deposit = tx_type == OpTxType::Deposit;
+                let old = Rc2Receipt {
+                    tx_type,
+                    success: true,
+                    cumulative_gas_used: 42001,
+                    logs,
+                    deposit_nonce: deposit.then_some(0),
+                    deposit_receipt_version: deposit.then_some(1),
+                };
+                let mut bytes = Vec::new();
+                old.to_compact(&mut bytes);
+                let receipt = OpReceipt::decompress(&bytes).unwrap();
+                assert_eq!(receipt.tx_type(), tx_type);
+                assert_eq!(receipt.as_receipt().logs, old.logs);
+                assert_eq!(receipt.compress(), bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn reject_inconsistent_database_phase_counts() {
+        use reth_codecs::Decompress;
+        for (tx_type, committed_phases) in [(OpTxType::Eip8430, None), (OpTxType::Legacy, Some(0))]
+        {
+            let invalid = CompactOpReceipt {
+                tx_type,
+                nonce_or_phases: committed_phases,
+                success: true,
+                cumulative_gas_used: 100,
+                logs: Vec::new(),
+                deposit_receipt_version: None,
+            };
+            let mut bytes = Vec::new();
+            invalid.to_compact(&mut bytes);
+            assert!(OpReceipt::decompress(&bytes).is_err());
+        }
+    }
 
     /// [`CompactTxDeposit`] as it was while the mint was a `u128`.
     ///

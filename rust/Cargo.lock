@@ -411,6 +411,7 @@ dependencies = [
  "op-revm",
  "revm",
  "revm-inspectors",
+ "serde_json",
  "test-case",
  "thiserror 2.0.21",
 ]

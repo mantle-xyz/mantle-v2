@@ -35,6 +35,25 @@ pub struct Transaction<T = OpTxEnvelope> {
     pub deposit_receipt_version: Option<u64>,
 }
 
+#[cfg(feature = "k256")]
+impl Transaction<OpTxEnvelope> {
+    /// Verifies a native AA response before its externally supplied `from` is used.
+    pub fn verified_aa(
+        &self,
+    ) -> Result<
+        Option<op_alloy_consensus::transaction::eip8430::AuthorizedEip8430<'_>>,
+        op_alloy_consensus::transaction::eip8430::AuthorizationError,
+    > {
+        use op_alloy_consensus::transaction::eip8430::AuthorizationError;
+        let OpTxEnvelope::Eip8430(signed) = self.inner.inner.inner() else { return Ok(None) };
+        let authorized = signed.authorize()?;
+        if authorized.sender() != self.inner.inner.signer() {
+            return Err(AuthorizationError::AddressMismatch);
+        }
+        Ok(Some(authorized))
+    }
+}
+
 impl<T: OpTransaction + TransactionTrait> Transaction<T> {
     /// Converts a consensus `tx` with an additional context `tx_info` into an RPC [`Transaction`].
     pub fn from_transaction(tx: Recovered<T>, tx_info: OpTransactionInfo) -> Self {
@@ -499,5 +518,41 @@ mod tests {
         assert_eq!(tx.deposit_receipt_version, Some(1));
         assert!(!OpTransaction::is_deposit(&tx));
         assert!(OpTransaction::as_deposit(&tx).is_none());
+    }
+    #[cfg(feature = "k256")]
+    #[test]
+    fn native_aa_rpc_roundtrip_and_sender_binding() {
+        use alloy_eips::Encodable2718;
+        use op_alloy_consensus::{OpTypedTransaction, decode_2718_canonical};
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/eip8430/v1.json")).unwrap();
+        for row in vectors["transactions"].as_array().unwrap() {
+            let raw: alloy_primitives::Bytes = serde_json::from_value(row["raw"].clone()).unwrap();
+            let env: OpTxEnvelope = decode_2718_canonical(&raw).unwrap();
+            let sender = serde_json::from_value(row["resolvedSender"].clone()).unwrap();
+            let response = Transaction::from_transaction(
+                Recovered::new_unchecked(env.clone(), sender),
+                Default::default(),
+            );
+            let mut json = serde_json::to_value(&response).unwrap();
+            assert_eq!(json["hash"], row["txHash"]);
+            assert_eq!(json["input"], "0x");
+            assert_eq!(json["value"], "0x0");
+            assert!(json["to"].is_null());
+            let request: crate::OpTransactionRequest = env.into();
+            let request_json = serde_json::to_value(&request).unwrap();
+            assert_eq!(request_json["senderAuth"], row["senderAuth"]);
+            assert_eq!(request_json["payerAuth"], row["payerAuth"]);
+            assert_eq!(
+                request.build_typed_tx().unwrap(),
+                OpTypedTransaction::Eip8430(serde_json::from_value(row["body"].clone()).unwrap())
+            );
+            let decoded: Transaction = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(decoded.verified_aa().unwrap().unwrap().sender(), sender);
+            json["from"] = serde_json::json!(Address::ZERO);
+            let decoded: Transaction = serde_json::from_value(json).unwrap();
+            assert_eq!(decoded.as_ref().encoded_2718(), raw.as_ref());
+            assert!(decoded.verified_aa().is_err());
+        }
     }
 }

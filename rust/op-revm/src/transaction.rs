@@ -4,7 +4,7 @@ pub mod bvm_eth;
 pub mod deposit;
 pub mod error;
 
-pub use abstraction::{OpTransaction, OpTxTr};
+pub use abstraction::{AaTxInput, OpTransaction, OpTxTr, SimulationPayer};
 pub use error::OpTransactionError;
 
 use crate::fast_lz::flz_compress_len;

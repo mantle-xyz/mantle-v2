@@ -1,12 +1,11 @@
 //! Acceptance tests against the P0 vectors produced by the pinned Base reference.
 #![cfg(all(feature = "k256", feature = "serde"))]
 
-use alloy_consensus::{
-    Signed, Transaction, TransactionEnvelope, TxLegacy, transaction::SignerRecoverable,
-};
+use alloy_consensus::{Transaction, transaction::SignerRecoverable};
 use alloy_eips::{Decodable2718, Encodable2718};
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256};
 use op_alloy_consensus::{
+    OpPooledTransaction, OpReceiptEnvelope, OpTxEnvelope, OpTypedTransaction,
     decode_2718_canonical,
     transaction::eip8430::{
         AccountChange, AuthorizationError, BoundedList, IntrinsicGas, NonceMode, Payer,
@@ -23,20 +22,6 @@ fn vectors() -> Value {
 fn field<T: DeserializeOwned>(row: &Value, key: &str) -> T {
     serde_json::from_value(row[key].clone()).unwrap()
 }
-
-// Exercise the macro used by both OP envelope families with the workspace's locked Alloy version.
-mod probe {
-    use super::*;
-    #[derive(Debug, Clone, TransactionEnvelope)]
-    #[envelope(tx_type_name = ProbeType, typed = ProbeTyped, serde_cfg(feature = "serde"))]
-    pub(super) enum ProbeEnvelope {
-        #[envelope(ty = 0)]
-        Legacy(Signed<TxLegacy>),
-        #[envelope(ty = 0x79, typed = TxEip8430)]
-        Eip8430(SignedEip8430),
-    }
-}
-use probe::{ProbeEnvelope, ProbeTyped};
 
 #[test]
 fn p0_signed_transactions() {
@@ -109,15 +94,44 @@ fn p0_signed_transactions() {
                 "{id}"
             );
             assert_eq!(tx.encode_2718_len(), raw.len(), "{id}");
-            assert_eq!(
-                decode_2718_canonical::<ProbeEnvelope>(&raw).unwrap().encoded_2718(),
-                raw.as_ref(),
-                "{id}"
-            );
-            let tagged = serde_json::to_value(ProbeEnvelope::Eip8430(tx.clone())).unwrap();
+            let envelope = decode_2718_canonical::<OpTxEnvelope>(&raw).unwrap();
+            assert_eq!(envelope.encoded_2718(), raw.as_ref(), "{id}");
+            assert_eq!(envelope.tx_hash(), tx.trie_hash(), "{id}");
+            assert_eq!(envelope.recover_signer().unwrap(), verified.sender(), "{id}");
+            let pooled = envelope.clone().try_into_pooled().unwrap();
+            assert_eq!(pooled.encoded_2718(), raw.as_ref(), "{id}");
+            assert_eq!(*pooled.hash(), envelope.tx_hash(), "{id}");
+            assert!(pooled.signature().is_none());
+            let frame = alloy_rlp::encode(&pooled);
+            let received: OpPooledTransaction = alloy_rlp::decode_exact(&frame).unwrap();
+            assert_eq!(received.into_op_envelope(), envelope, "{id}");
+            assert!(pooled.try_into_eth_envelope().is_err());
+            assert!(envelope.clone().try_into_eth_pooled().is_err());
+            assert!(envelope.clone().try_into_eth_envelope().is_err());
+            let tagged = serde_json::to_value(&envelope).unwrap();
             assert_eq!(tagged["type"], "0x79");
-            let unsigned: ProbeTyped = serde_json::from_value(tagged).unwrap();
-            assert_eq!(unsigned, ProbeTyped::Eip8430(body.clone()), "{id}");
+            assert_eq!(serde_json::from_value::<OpTxEnvelope>(tagged.clone()).unwrap(), envelope);
+            let unsigned: OpTypedTransaction = serde_json::from_value(tagged).unwrap();
+            assert_eq!(unsigned, OpTypedTransaction::Eip8430(body.clone()), "{id}");
+            let single_ok = body.sender.is_none() && body.payer == Payer::SelfPay;
+            assert_eq!(
+                OpTxEnvelope::new_unhashed(unsigned.clone(), Signature::test_signature()).is_ok(),
+                single_ok
+            );
+            assert_eq!(
+                OpTxEnvelope::new_unchecked(unsigned, Signature::test_signature(), tx.trie_hash())
+                    .is_ok(),
+                single_ok
+            );
+            #[cfg(feature = "reth-codec")]
+            {
+                use reth_codecs::Compact;
+                let mut buf = Vec::new();
+                let n = envelope.to_compact(&mut buf);
+                let (decoded, rest) = OpTxEnvelope::from_compact(&buf, n);
+                assert!(rest.is_empty());
+                assert_eq!(decoded.encoded_2718(), raw.as_ref(), "{id}");
+            }
             assert_eq!(tx.kind(), TxKind::Call(Address::ZERO));
             assert_eq!(tx.gas_limit(), body.gas_limit);
             assert_eq!(tx.nonce(), body.nonce_sequence);
@@ -412,4 +426,63 @@ fn delegation_json_accepts_padded_tag_and_emits_canonical_tag() {
         serde_json::from_value(json!({"type":"0x01","target":target})).unwrap();
     assert_eq!(change, AccountChange::Delegation { target });
     assert_eq!(serde_json::to_value(change).unwrap(), json!({"type":"0x1","target":target}));
+}
+
+#[test]
+fn p0_receipt_encodings() {
+    let fixtures = vectors();
+    for row in fixtures["receipts"].as_array().unwrap() {
+        let raw: Bytes = field(row, "raw");
+        let envelope = OpReceiptEnvelope::decode_2718_exact(&raw).unwrap();
+        assert_eq!(envelope.encoded_2718(), raw.as_ref());
+        let OpReceiptEnvelope::Eip8430(aa) = &envelope else { panic!("expected AA receipt") };
+        assert_eq!(aa.receipt.committed_phases, field::<u64>(row, "committedPhases"));
+        assert_eq!(aa.logs_bloom, field::<alloy_primitives::Bloom>(row, "logsBloom"));
+        assert_eq!(aa.receipt.inner.logs, field::<Vec<alloy_primitives::Log>>(row, "logs"));
+        assert_eq!(aa.receipt.inner.cumulative_gas_used, field::<u64>(row, "cumulativeGasUsed"));
+        assert_eq!(aa.receipt.inner.status.coerce_status(), field::<bool>(row, "status"));
+        let body: TxEip8430 = field(
+            fixtures["transactions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["id"] == row["transaction"])
+                .unwrap(),
+            "body",
+        );
+        aa.receipt.validate_committed_phases(body.calls.len()).unwrap();
+        assert_eq!(aa.receipt.inner.bloom_slow(), aa.logs_bloom);
+        #[cfg(feature = "reth-codec")]
+        {
+            use reth_codecs::{Compress, Decompress};
+            let receipt = op_alloy_consensus::OpReceipt::Eip8430(aa.receipt.clone());
+            assert_eq!(
+                op_alloy_consensus::OpReceipt::decompress(&receipt.clone().compress()).unwrap(),
+                receipt
+            );
+        }
+    }
+}
+
+#[test]
+fn p0_nonce_manager_storage_layout() {
+    use op_alloy_consensus::transaction::eip8430::nonce_manager::*;
+    let v = &vectors()["nonceManager"];
+    assert_eq!(ADDRESS, field::<Address>(v, "address"));
+    assert_eq!(RING_CAPACITY, field::<u64>(v, "capacity"));
+    for (slot, key) in [
+        (LANE_ROOT, "laneRoot"),
+        (SEEN_ROOT, "seenRoot"),
+        (RING_ROOT, "ringRoot"),
+        (POINTER_SLOT, "pointerSlot"),
+    ] {
+        assert_eq!(slot, field::<B256>(v, key));
+    }
+    let lane = &v["lane"];
+    let sender = field(lane, "sender");
+    assert_eq!(nonce_slot(sender, field(lane, "key")), field::<B256>(lane, "slot"));
+    let wide = U256::from(1) << 64;
+    assert_ne!(nonce_slot(sender, wide), nonce_slot(sender, U256::ZERO));
+    assert_eq!(seen_slot(field(&v["seen"], "replayId")), field::<B256>(&v["seen"], "slot"));
+    assert_eq!(ring_slot(field(&v["ring"], "index")), field::<B256>(&v["ring"], "slot"));
 }

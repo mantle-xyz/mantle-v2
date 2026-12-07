@@ -44,6 +44,10 @@ impl Network for Optimism {
 impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     fn complete_type(&self, ty: OpTxType) -> Result<(), Vec<&'static str>> {
         match ty {
+            OpTxType::Eip8430 => {
+                let missing = self.aa_missing_keys();
+                if missing.is_empty() { Ok(()) } else { Err(missing) }
+            }
             OpTxType::Deposit => Err(vec!["not implemented for deposit tx"]),
             OpTxType::PostExec => Err(vec!["not implemented for post-exec tx"]),
             _ => {
@@ -58,11 +62,17 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     }
 
     fn can_build(&self) -> bool {
+        if self.is_aa() {
+            return self.aa_missing_keys().is_empty();
+        }
         NetworkTransactionBuilder::<Ethereum>::can_build(self.as_ref())
     }
 
     #[doc(alias = "output_transaction_type")]
     fn output_tx_type(&self) -> OpTxType {
+        if self.is_aa() {
+            return OpTxType::Eip8430;
+        }
         match NetworkTransactionBuilder::<Ethereum>::output_tx_type(self.as_ref()) {
             TxType::Eip1559 | TxType::Eip4844 => OpTxType::Eip1559,
             TxType::Eip2930 => OpTxType::Eip2930,
@@ -73,6 +83,9 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
 
     #[doc(alias = "output_transaction_type_checked")]
     fn output_tx_type_checked(&self) -> Option<OpTxType> {
+        if self.is_aa() {
+            return self.aa_missing_keys().is_empty().then_some(OpTxType::Eip8430);
+        }
         NetworkTransactionBuilder::<Ethereum>::output_tx_type_checked(self.as_ref()).map(|tx_ty| {
             match tx_ty {
                 TxType::Eip1559 | TxType::Eip4844 => OpTxType::Eip1559,
@@ -84,10 +97,22 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     }
 
     fn prep_for_submission(&mut self) {
+        if self.is_aa() {
+            return;
+        }
         NetworkTransactionBuilder::<Ethereum>::prep_for_submission(self.as_mut());
     }
 
     fn build_unsigned(self) -> BuildResult<OpTypedTransaction, Optimism> {
+        if self.is_aa() {
+            return self.build_typed_tx().map_err(|req| {
+                TransactionBuilderError::InvalidTransactionRequest(
+                    OpTxType::Eip8430,
+                    req.aa_missing_keys(),
+                )
+                .into_unbuilt(req)
+            });
+        }
         if let Err((tx_type, missing)) = self.as_ref().missing_keys() {
             let tx_type = OpTxType::try_from(tx_type as u8).unwrap();
             return Err(TransactionBuilderError::InvalidTransactionRequest(tx_type, missing)
