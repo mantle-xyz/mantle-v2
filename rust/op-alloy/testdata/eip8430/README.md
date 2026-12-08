@@ -32,6 +32,22 @@ The chain ID 1337 has canonical RLP field `82 05 39`. The leading-zero case uses
 - `nonceManager` pins the Mantle ERC-7201 namespace, address, four storage roots, lane and seen mapping examples, and the last ring index wrapping to zero.
 - `settlements` contains standalone TD §3.3 arithmetic examples for a distinct sender and payer. Each phase counter is signed. Count all spent gas and only committed refunds. The L1 fee is a supplied Arsia quote of 700 base units. The operator scalar is 1 and the constant is 9. The expected fields include the required balance, precharge, refund, payer net cost and vault credits. These inputs exercise fee distribution independently of L1 compression and call execution.
 
+## Native precompile gas vectors
+
+`precompile-gas-v1.json` contains 25 independent direct call frames under MantleAA. The 15 Nonce Manager cases cover TD §3.6. The 10 transaction-context cases cover TD §3.5. The generator runs both Base dispatchers at the revision in `baseCommit`, using a fresh Cobalt storage provider and journal for each case. The Python verifier independently reconstructs the selectors, ABI inputs, return data, gas and slot warmth.
+
+| Field | Interpretation |
+| --- | --- |
+| `baseCommit`, `expectedSource`, `baseObservation` | For 24 cases, `base-dispatch` identifies the measured Base output. For `max-constant`, `expected` follows Mantle TD §3.6 and `baseObservation` records Base running out of gas on the cold slot. |
+| `addresses`, `target` | Resolve the named precompile to its fixed Mantle address. |
+| `prestate` | Initialize the ordinary lane for `account` and seed the MAX lane slot with 9. Mantle's MAX query returns a zero word without reading that slot. |
+| `transaction` | Present on transaction-context calls. For `native`, set the sender/payer transient slots from `transactionSender` and `transactionPayer`, with the sender as origin. For `ordinary`, start with both slots zero and use `ordinaryOrigin` as the outer transaction origin. |
+| `calldata`, `value`, `forwardedGas` | Hex input bytes including the selector, call value in base units and the budget available inside the precompile. Outer CALL setup and transaction intrinsic gas are accounted for separately. |
+| `initialSlot`, `expected.slotWarmAfter` | Start each case from its own journal. Set the queried nonce slot to `cold` or `warm`. For `none`, no slot is observed and the expected flag is false. |
+| `expected.status`, `expected.returnData`, `expected.frameGasUsed` | Compare the outcome (`return`, `revert`, `outOfGas`), exact return or revert bytes and frame gas used. Out of gas consumes the forwarded budget and returns empty bytes. |
+
+For `aa01`, the standard 68-byte input costs 18 gas, plus 2,100 or 100 for a cold or warm lane read. Trailing calldata contributes to the input charge. Nonzero address padding in a full 68-byte input reverts with the four-byte getter selector after charging 18 gas, leaving the lane cold. For `aa02`, nonzero value takes precedence over selector decoding. Selector errors revert at zero internal gas. A successful getter returns one ABI word for 3 gas. The ordinary sender and payer cases exercise the origin fallback separately.
+
 ## Reproduction
 
 From this directory, use Rust 1.96 or later, Python 3 and Foundry `cast`. The verifier reconstructs the signing preimages, full encodings, storage keys and gas components. It enforces low s and recovery IDs 27 or 28 before checking signatures.
@@ -39,6 +55,8 @@ From this directory, use Rust 1.96 or later, Python 3 and Foundry `cast`. The ve
 ```sh
 cargo +stable run --locked --quiet --manifest-path generator/Cargo.toml > /tmp/eip8430-v1.generated.json &&
     cmp /tmp/eip8430-v1.generated.json v1.json
+cargo +stable run --locked --quiet --manifest-path generator/Cargo.toml -- --precompile-gas > /tmp/eip8430-precompile.generated.json &&
+    cmp /tmp/eip8430-precompile.generated.json precompile-gas-v1.json
 python3 verify.py
 typos --config ../../../typos.toml .
 ```

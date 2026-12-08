@@ -412,5 +412,130 @@ def verify_settlements(cases):
                                               ("baseFeeVault", "beneficiary", "l1FeeVault", "operatorFeeVault"))
 
 
+
+def verify_precompiles(data):
+    assert data["version"] == 1
+    assert data["baseCommit"] == "a3ea2432f6037b12ed6573f99e4a7391579fcd31"
+    assert data["addresses"] == {
+        "nonceManager": "0x813000000000000000000000000000000000aa01",
+        "transactionContext": "0x813000000000000000000000000000000000aa02",
+    }
+    account, sponsor, origin = ("0x" + byte * 20 for byte in ("11", "22", "33"))
+    state = data["prestate"]
+    assert state == {
+        "account": account, "transactionSender": account, "transactionPayer": sponsor,
+        "ordinaryOrigin": origin, "laneKey": 7, "laneSequence": 7, "maxKeySlotValue": 9,
+    }
+
+    def selector(signature):
+        return cast("keccak", "0x" + signature.encode("ascii").hex())[:10]
+
+    def word(value):
+        return value.to_bytes(32, "big").hex()
+
+    get_nonce = selector("getNonce(address,uint256)")
+    get_sender = selector("getTransactionSender()")
+    get_payer = selector("getTransactionPayer()")
+    nonpayable = selector("NonPayable()")
+    protocol_error = selector("ProtocolNonceNotSupported()")
+    nonce_args = get_nonce + word(int(account, 16))
+    lane = nonce_args + word(state["laneKey"])
+    unknown, short = "0xdeadbeef", "0x1234"
+
+    # Pin each input independently of the generated JSON, including exact gas boundaries.
+    nonce_inputs = {
+        "ordinary-cold-exact": (lane, 0, 2118, "cold"),
+        "ordinary-warm-exact": (lane, 0, 118, "warm"),
+        "ordinary-cold-short-one": (lane, 0, 2117, "cold"),
+        "ordinary-warm-short-one": (lane, 0, 117, "warm"),
+        "input-short-one": (lane, 0, 17, "cold"),
+        "protocol-key": (nonce_args + word(0), 0, 18, "none"),
+        "max-constant": (nonce_args + word(MAX_KEY), 0, 18, "cold"),
+        "value-before-input-charge": (lane, 1, 2300, "cold"),
+        "unknown-selector": (unknown, 0, 6, "none"),
+        "short-selector": (short, 0, 6, "none"),
+        "known-selector-truncated": (get_nonce, 0, 6, "none"),
+        "empty-input": ("0x", 0, 0, "none"),
+        "nonce-trailing-32-cold": (lane + "ff" * 32, 0, 2124, "cold"),
+        "nonce-trailing-32-warm": (lane + "ff" * 32, 0, 124, "warm"),
+        "known-selector-invalid-address": (get_nonce + "01" + lane[12:], 0, 2118, "cold"),
+    }
+    context_inputs = {
+        "context-sender": (get_sender, 0, 3, "native"),
+        "context-payer": (get_payer, 0, 3, "native"),
+        "context-value-before-selector": (unknown, 1, 2300, "native"),
+        "context-unknown-selector": (unknown, 0, 0, "native"),
+        "context-short-selector": (short, 0, 0, "native"),
+        "context-output-short-one": (get_payer, 0, 2, "native"),
+        "ordinary-context-sender": (get_sender, 0, 3, "ordinary"),
+        "ordinary-context-payer": (get_payer, 0, 3, "ordinary"),
+        "context-sender-trailing-1": (get_sender + "a5", 0, 3, "native"),
+        "context-payer-trailing-32": (get_payer + "ff" * 32, 0, 3, "native"),
+    }
+    cases = indexed(data["cases"])
+    assert cases.keys() == nonce_inputs.keys() | context_inputs.keys()
+
+    for case_id, case in cases.items():
+        calldata, value, budget = case["calldata"], case["value"], case["forwardedGas"]
+        is_nonce = case_id in nonce_inputs
+        if is_nonce:
+            assert case["target"] == "nonceManager", case_id
+            assert (calldata, value, budget, case["initialSlot"]) == nonce_inputs[case_id], case_id
+        else:
+            assert case["target"] == "transactionContext" and case["initialSlot"] == "none", case_id
+            assert (calldata, value, budget, case["transaction"]) == context_inputs[case_id], case_id
+
+        raw = bytes.fromhex(calldata[2:])
+        data_len = len(raw)
+        tag = calldata[:10] if data_len >= 4 else "0x00000000"
+        warm = case["initialSlot"] == "warm"
+        read_slot = False
+        status, used, output = "revert", 0, tag
+        if value:
+            output = nonpayable
+        elif is_nonce:
+            used = 6 * ((data_len + 31) // 32)
+            if tag == get_nonce and data_len >= 68 and not any(raw[4:16]):
+                key = int.from_bytes(raw[36:68], "big")
+                if key == 0:
+                    output = protocol_error
+                elif key == MAX_KEY:
+                    # Base meters this cold slot read. Mantle returns zero before reading storage.
+                    base_cost = used + (100 if warm else 2100)
+                    enough = budget >= base_cost
+                    assert case["baseObservation"] == {
+                        "status": "return" if enough else "outOfGas",
+                        "frameGasUsed": min(budget, base_cost),
+                        "returnData": "0x" + (word(state["maxKeySlotValue"]) if enough else ""),
+                        "slotWarmAfter": warm or enough,
+                    }, case_id
+                    status, output = "return", "0x" + word(0)
+                else:
+                    read_slot = True
+                    used += 100 if warm else 2100
+                    stored = state["laneSequence"] if (
+                        raw[16:36].hex() == account[2:] and key == state["laneKey"]
+                    ) else 0
+                    status, output = "return", "0x" + word(stored)
+        elif tag in (get_sender, get_payer):
+            identity = state["transactionSender" if tag == get_sender else "transactionPayer"]
+            if case["transaction"] == "ordinary":
+                identity = state["ordinaryOrigin"]
+            status, output = "return", "0x" + word(int(identity, 16))
+            used = 3 * (len(bytes.fromhex(output[2:])) // 32)
+
+        if budget < used:
+            status, used, output = "outOfGas", budget, "0x"
+        override = case_id == "max-constant"
+        assert case["expectedSource"] == ("mantle-td-3.6" if override else "base-dispatch"), case_id
+        assert ("baseObservation" in case) == override, case_id
+        assert case["expected"] == {
+            "status": status, "frameGasUsed": used, "returnData": output,
+            "slotWarmAfter": warm or (read_slot and status == "return"),
+        }, case_id
+    print(f"Verified {len(nonce_inputs)} Nonce Manager and {len(context_inputs)} transaction-context calls")
+
+
 if __name__ == "__main__":
     verify_suite(json.loads(Path(__file__).with_name("v1.json").read_text()))
+    verify_precompiles(json.loads(Path(__file__).with_name("precompile-gas-v1.json").read_text()))

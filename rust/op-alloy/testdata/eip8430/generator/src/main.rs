@@ -1,5 +1,6 @@
 mod boundaries;
 mod mantle;
+mod precompiles;
 mod rejections;
 
 use alloy_eips::eip2718::Encodable2718;
@@ -157,5 +158,14 @@ fn vectors() -> Value {
 }
 
 fn main() {
-    println!("{}", serde_json::to_string_pretty(&vectors()).unwrap());
+    let mut args = std::env::args().skip(1);
+    let output = match (args.next().as_deref(), args.next()) {
+        (None, None) => vectors(),
+        (Some("--precompile-gas"), None) => precompiles::vectors(),
+        _ => {
+            eprintln!("usage: mantle-eip8430-vectors [--precompile-gas]");
+            std::process::exit(2);
+        }
+    };
+    println!("{}", serde_json::to_string_pretty(&output).unwrap());
 }

@@ -9,10 +9,15 @@ publish = false
 [workspace]
 
 [dependencies]
+alloy-sol-types = "=1.6.1"
+alloy-evm = { version = "=0.39.0", default-features = false }
 alloy-rlp = "0.3.17"
 alloy-eips = "=2.5.0"
-alloy-primitives = { version = "1.6.1", features = ["k256", "serde"] }
+alloy-primitives = { version = "=1.6.1", features = ["k256", "serde"] }
 base-common-base-tx = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31" }
+base-common-precompiles = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31", default-features = false }
+base-precompile-storage = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31", default-features = false }
+revm = { version = "=43.0.3", default-features = false, features = ["std"] }
 base-common-consensus = { git = "https://github.com/base/base", rev = "a3ea2432f6037b12ed6573f99e4a7391579fcd31", features = ["serde", "k256"] }
 k256 = { version = "0.13", features = ["ecdsa"] }
 serde_json = "1"
