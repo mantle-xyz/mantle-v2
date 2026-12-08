@@ -212,7 +212,7 @@ def verify_rejections(cases, signed, accounts):
     for role, index, address in [("sender", 1, accounts["alice"]), ("payer", 12, accounts["bob"])]:
         decode[f"{role}-address-19"] = (index, address[:-2])
         decode[f"{role}-address-21"] = (index, address + "00")
-    consensus = {"chain-id-5000": (0, "0x1388"), "max-nonzero-sequence": (3, "0x01"),
+    consensus = {"sequence-saturated": (3, "0xffffffffffffffff"), "chain-id-5000": (0, "0x1388"), "max-nonzero-sequence": (3, "0x01"),
                  "max-no-expiry": (5, "0x"), "lane-with-delegation": (9, [["0x01", target]])}
     auth_ids = {"implicit-with-payer-auth", "named-payer-mismatch", "payer-wrong-domain"}
     auth_ids.update({"named-sender-bare-auth", "recovered-sender-prefixed-auth",
@@ -267,6 +267,8 @@ def consensus_faults(fields):
     faults = set()
     if fields[0] != quantity(hex(1337)):
         faults.add("chain-id-5000")
+    if key != MAX_KEY and fields[3] == "0xffffffffffffffff":
+        faults.add("sequence-saturated")
     if key == MAX_KEY and fields[3] != "0x":
         faults.add("max-nonzero-sequence")
     if key == MAX_KEY and fields[5] == "0x":

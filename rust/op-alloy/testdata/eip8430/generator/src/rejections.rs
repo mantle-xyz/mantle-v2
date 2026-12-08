@@ -150,6 +150,7 @@ pub(super) fn cases(
         plain.change_body("1025-phases", "decode", 10, list(&vec![list(&[]); 1025]), alice),
         plain.case("trailing-byte", "decode", trailing),
         plain.change_body("chain-id-5000", "consensus", 0, encode(5000u64), alice),
+        control("A7").change_body("sequence-saturated", "consensus", 3, encode(u64::MAX), alice),
         max.change_body("max-nonzero-sequence", "consensus", 3, encode(1u64), alice),
         max.change_body("max-no-expiry", "consensus", 5, encode(0u64), alice),
     ];

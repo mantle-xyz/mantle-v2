@@ -234,6 +234,7 @@ fn p0_first_rejection_stage() {
                 let tx = decoded.unwrap();
                 tx.authorize().unwrap();
                 let error = match id {
+                    "sequence-saturated" => ProtocolError::SequenceSaturated,
                     "chain-id-5000" => ProtocolError::ChainId,
                     "max-nonzero-sequence" => ProtocolError::NonceFreeSequence,
                     "max-no-expiry" => ProtocolError::MissingExpiry,
