@@ -1,7 +1,7 @@
 //! Defines the exact transaction variants that are allowed to be propagated over the eth p2p
 //! protocol in op.
 
-use crate::OpTxEnvelope;
+use crate::{OpTxEnvelope, SignedEip8430};
 use alloy_consensus::{
     Extended, SignableTransaction, Signed, TransactionEnvelope, TxEip7702, TxEnvelope,
     error::ValueError,
@@ -32,6 +32,10 @@ pub enum OpPooledTransaction {
     /// A [`TxEip7702`] transaction tagged with type 4.
     #[envelope(ty = 4)]
     Eip7702(Signed<TxEip7702>),
+    // [MANTLE] Retain both native authorizations in the pool.
+    /// Native AA transaction with both authentication fields.
+    #[envelope(ty = 0x79)]
+    Eip8430(SignedEip8430),
 }
 
 impl OpPooledTransaction {
@@ -43,6 +47,7 @@ impl OpPooledTransaction {
             Self::Eip2930(tx) => tx.signature_hash(),
             Self::Eip1559(tx) => tx.signature_hash(),
             Self::Eip7702(tx) => tx.signature_hash(),
+            Self::Eip8430(tx) => tx.body().sender_signature_hash(),
         }
     }
 
@@ -53,17 +58,20 @@ impl OpPooledTransaction {
             Self::Eip2930(tx) => tx.hash(),
             Self::Eip1559(tx) => tx.hash(),
             Self::Eip7702(tx) => tx.hash(),
+            Self::Eip8430(tx) => tx.tx_hash(),
         }
     }
 
+    // [MANTLE] Native envelopes can carry multiple authorizations.
     /// Returns the signature of the transaction.
-    pub const fn signature(&self) -> &Signature {
-        match self {
+    pub const fn signature(&self) -> Option<&Signature> {
+        Some(match self {
+            Self::Eip8430(_) => return None,
             Self::Legacy(tx) => tx.signature(),
             Self::Eip2930(tx) => tx.signature(),
             Self::Eip1559(tx) => tx.signature(),
             Self::Eip7702(tx) => tx.signature(),
-        }
+        })
     }
 
     /// This encodes the transaction _without_ the signature, and is only suitable for creating a
@@ -74,17 +82,21 @@ impl OpPooledTransaction {
             Self::Eip2930(tx) => tx.tx().encode_for_signing(out),
             Self::Eip1559(tx) => tx.tx().encode_for_signing(out),
             Self::Eip7702(tx) => tx.tx().encode_for_signing(out),
+            Self::Eip8430(tx) => tx.body().encode_for_signing(out),
         }
     }
 
     /// Converts the transaction into the ethereum [`TxEnvelope`].
-    pub fn into_envelope(self) -> TxEnvelope {
-        match self {
+    pub fn try_into_eth_envelope(self) -> Result<TxEnvelope, ValueError<Self>> {
+        Ok(match self {
             Self::Legacy(tx) => tx.into(),
             Self::Eip2930(tx) => tx.into(),
             Self::Eip1559(tx) => tx.into(),
             Self::Eip7702(tx) => tx.into(),
-        }
+            tx @ Self::Eip8430(_) => {
+                return Err(ValueError::new(tx, "native AA has no Ethereum envelope"));
+            }
+        })
     }
 
     /// Converts the transaction into the optimism [`OpTxEnvelope`].
@@ -94,6 +106,7 @@ impl OpPooledTransaction {
             Self::Eip2930(tx) => tx.into(),
             Self::Eip1559(tx) => tx.into(),
             Self::Eip7702(tx) => tx.into(),
+            Self::Eip8430(tx) => tx.into(),
         }
     }
 
@@ -154,14 +167,19 @@ impl From<Signed<TxEip7702>> for OpPooledTransaction {
     }
 }
 
-impl From<OpPooledTransaction> for alloy_consensus::transaction::PooledTransaction {
-    fn from(value: OpPooledTransaction) -> Self {
-        match value {
+impl TryFrom<OpPooledTransaction> for alloy_consensus::transaction::PooledTransaction {
+    type Error = ValueError<OpPooledTransaction>;
+    fn try_from(value: OpPooledTransaction) -> Result<Self, Self::Error> {
+        Ok(match value {
             OpPooledTransaction::Legacy(tx) => tx.into(),
             OpPooledTransaction::Eip2930(tx) => tx.into(),
             OpPooledTransaction::Eip1559(tx) => tx.into(),
             OpPooledTransaction::Eip7702(tx) => tx.into(),
-        }
+            // [MANTLE] Reject conversion of a native transaction to the Ethereum pool format.
+            tx @ OpPooledTransaction::Eip8430(_) => {
+                return Err(ValueError::new(tx, "native AA has no Ethereum pooled representation"));
+            }
+        })
     }
 }
 
@@ -176,18 +194,33 @@ impl alloy_consensus::transaction::SignerRecoverable for OpPooledTransaction {
     fn recover_signer(
         &self,
     ) -> Result<alloy_primitives::Address, alloy_consensus::crypto::RecoveryError> {
-        let signature_hash = self.signature_hash();
-        alloy_consensus::crypto::secp256k1::recover_signer(self.signature(), signature_hash)
+        match self {
+            Self::Legacy(tx) => alloy_consensus::transaction::SignerRecoverable::recover_signer(tx),
+            Self::Eip2930(tx) => {
+                alloy_consensus::transaction::SignerRecoverable::recover_signer(tx)
+            }
+            Self::Eip1559(tx) => {
+                alloy_consensus::transaction::SignerRecoverable::recover_signer(tx)
+            }
+            Self::Eip7702(tx) => {
+                alloy_consensus::transaction::SignerRecoverable::recover_signer(tx)
+            }
+            Self::Eip8430(tx) => {
+                alloy_consensus::transaction::SignerRecoverable::recover_signer(tx)
+            }
+        }
     }
 
     fn recover_signer_unchecked(
         &self,
     ) -> Result<alloy_primitives::Address, alloy_consensus::crypto::RecoveryError> {
-        let signature_hash = self.signature_hash();
-        alloy_consensus::crypto::secp256k1::recover_signer_unchecked(
-            self.signature(),
-            signature_hash,
-        )
+        match self {
+            Self::Legacy(tx) => tx.recover_signer_unchecked(),
+            Self::Eip2930(tx) => tx.recover_signer_unchecked(),
+            Self::Eip1559(tx) => tx.recover_signer_unchecked(),
+            Self::Eip7702(tx) => tx.recover_signer_unchecked(),
+            Self::Eip8430(tx) => tx.recover_signer_unchecked(),
+        }
     }
 
     fn recover_unchecked_with_buf(
@@ -204,6 +237,7 @@ impl alloy_consensus::transaction::SignerRecoverable for OpPooledTransaction {
             Self::Eip1559(tx) => {
                 alloy_consensus::transaction::SignerRecoverable::recover_unchecked_with_buf(tx, buf)
             }
+            Self::Eip8430(tx) => tx.recover_unchecked_with_buf(buf),
             Self::Eip7702(tx) => {
                 alloy_consensus::transaction::SignerRecoverable::recover_unchecked_with_buf(tx, buf)
             }
@@ -211,9 +245,10 @@ impl alloy_consensus::transaction::SignerRecoverable for OpPooledTransaction {
     }
 }
 
-impl From<OpPooledTransaction> for TxEnvelope {
-    fn from(tx: OpPooledTransaction) -> Self {
-        tx.into_envelope()
+impl TryFrom<OpPooledTransaction> for TxEnvelope {
+    type Error = ValueError<OpPooledTransaction>;
+    fn try_from(tx: OpPooledTransaction) -> Result<Self, Self::Error> {
+        tx.try_into_eth_envelope()
     }
 }
 

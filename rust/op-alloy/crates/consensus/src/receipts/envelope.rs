@@ -59,6 +59,10 @@ pub enum OpReceiptEnvelope<T = Log> {
     /// [deposit]: https://specs.optimism.io/protocol/deposits.html
     #[cfg_attr(feature = "serde", serde(rename = "0x7e", alias = "0x7E"))]
     Deposit(ReceiptWithBloom<OpDepositReceipt<T>>),
+    // [MANTLE] Keep the phase count with the typed receipt.
+    /// Typed native AA receipt.
+    #[cfg_attr(feature = "serde", serde(rename = "0x79"))]
+    Eip8430(ReceiptWithBloom<crate::Eip8430Receipt<T>>),
 }
 
 impl OpReceiptEnvelope<Log> {
@@ -70,12 +74,19 @@ impl OpReceiptEnvelope<Log> {
         tx_type: OpTxType,
         deposit_nonce: Option<u64>,
         deposit_receipt_version: Option<u64>,
-    ) -> Self {
+        // [MANTLE] Require a phase count when building a native receipt.
+        committed_phases: Option<u64>,
+    ) -> Option<Self> {
         let logs = logs.into_iter().cloned().collect::<Vec<_>>();
         let logs_bloom = logs_bloom(&logs);
         let inner_receipt =
             Receipt { status: Eip658Value::Eip658(status), cumulative_gas_used, logs };
-        match tx_type {
+        Some(match tx_type {
+            // [MANTLE] Build the native receipt with its consensus phase count.
+            OpTxType::Eip8430 => Self::Eip8430(ReceiptWithBloom::new(
+                crate::Eip8430Receipt::new(inner_receipt, committed_phases?),
+                logs_bloom,
+            )),
             OpTxType::Legacy => {
                 Self::Legacy(ReceiptWithBloom { receipt: inner_receipt, logs_bloom })
             }
@@ -102,7 +113,7 @@ impl OpReceiptEnvelope<Log> {
                 };
                 Self::Deposit(inner)
             }
-        }
+        })
     }
 }
 
@@ -116,6 +127,7 @@ impl<T> OpReceiptEnvelope<T> {
             Self::Eip7702(_) => OpTxType::Eip7702,
             Self::PostExec(_) => OpTxType::PostExec,
             Self::Deposit(_) => OpTxType::Deposit,
+            Self::Eip8430(_) => OpTxType::Eip8430,
         }
     }
 
@@ -145,6 +157,7 @@ impl<T> OpReceiptEnvelope<T> {
             Self::Eip7702(r) => OpReceiptEnvelope::Eip7702(r.map_logs(f)),
             Self::PostExec(r) => OpReceiptEnvelope::PostExec(r.map_logs(f)),
             Self::Deposit(r) => OpReceiptEnvelope::Deposit(r.map_receipt(|r| r.map_logs(f))),
+            Self::Eip8430(r) => OpReceiptEnvelope::Eip8430(r.map_receipt(|r| r.map_logs(f))),
         }
     }
 
@@ -167,6 +180,7 @@ impl<T> OpReceiptEnvelope<T> {
             Self::Eip7702(t) |
             Self::PostExec(t) => &t.logs_bloom,
             Self::Deposit(t) => &t.logs_bloom,
+            Self::Eip8430(t) => &t.logs_bloom,
         }
     }
 
@@ -205,6 +219,7 @@ impl<T> OpReceiptEnvelope<T> {
             Self::Eip7702(t) |
             Self::PostExec(t) => t.receipt,
             Self::Deposit(t) => t.receipt.into_inner(),
+            Self::Eip8430(t) => t.receipt.into_inner(),
         }
     }
 
@@ -218,6 +233,7 @@ impl<T> OpReceiptEnvelope<T> {
             Self::Eip7702(t) |
             Self::PostExec(t) => Some(&t.receipt),
             Self::Deposit(t) => Some(&t.receipt.inner),
+            Self::Eip8430(t) => Some(&t.receipt.inner),
         }
     }
 }
@@ -232,6 +248,7 @@ impl OpReceiptEnvelope {
             Self::Eip7702(t) |
             Self::PostExec(t) => t.length(),
             Self::Deposit(t) => t.length(),
+            Self::Eip8430(t) => t.length(),
         }
     }
 
@@ -309,6 +326,7 @@ impl Typed2718 for OpReceiptEnvelope {
             Self::Eip7702(_) => OpTxType::Eip7702,
             Self::PostExec(_) => OpTxType::PostExec,
             Self::Deposit(_) => OpTxType::Deposit,
+            Self::Eip8430(_) => OpTxType::Eip8430,
         };
         ty as u8
     }
@@ -332,6 +350,7 @@ impl Encodable2718 for OpReceiptEnvelope {
         }
         match self {
             Self::Deposit(t) => t.encode(out),
+            Self::Eip8430(t) => t.encode(out),
             Self::Legacy(t) |
             Self::Eip2930(t) |
             Self::Eip1559(t) |
@@ -353,6 +372,7 @@ impl Decodable2718 for OpReceiptEnvelope {
             OpTxType::Eip2930 => Ok(Self::Eip2930(Decodable::decode(buf)?)),
             OpTxType::PostExec => Ok(Self::PostExec(Decodable::decode(buf)?)),
             OpTxType::Deposit => Ok(Self::Deposit(Decodable::decode(buf)?)),
+            OpTxType::Eip8430 => Ok(Self::Eip8430(Decodable::decode(buf)?)),
         }
     }
 
@@ -382,12 +402,13 @@ where
     T: arbitrary::Arbitrary<'a>,
 {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
-        match u.int_in_range(0..=5)? {
+        match u.int_in_range(0..=6)? {
             0 => Ok(Self::Legacy(ReceiptWithBloom::arbitrary(u)?)),
             1 => Ok(Self::Eip2930(ReceiptWithBloom::arbitrary(u)?)),
             2 => Ok(Self::Eip1559(ReceiptWithBloom::arbitrary(u)?)),
             3 => Ok(Self::Eip7702(ReceiptWithBloom::arbitrary(u)?)),
             4 => Ok(Self::PostExec(ReceiptWithBloom::arbitrary(u)?)),
+            5 => Ok(Self::Eip8430(ReceiptWithBloom::arbitrary(u)?)),
             _ => Ok(Self::Deposit(OpDepositReceiptWithBloom::arbitrary(u)?)),
         }
     }
@@ -444,7 +465,8 @@ mod tests {
     #[test]
     fn legacy_receipt_from_parts() {
         let receipt =
-            OpReceiptEnvelope::from_parts(true, 100, vec![], OpTxType::Legacy, None, None);
+            OpReceiptEnvelope::from_parts(true, 100, vec![], OpTxType::Legacy, None, None, None)
+                .unwrap();
         assert!(receipt.status());
         assert_eq!(receipt.cumulative_gas_used(), 100);
         assert_eq!(receipt.logs().len(), 0);
@@ -453,8 +475,16 @@ mod tests {
 
     #[test]
     fn deposit_receipt_from_parts() {
-        let receipt =
-            OpReceiptEnvelope::from_parts(true, 100, vec![], OpTxType::Deposit, Some(1), Some(2));
+        let receipt = OpReceiptEnvelope::from_parts(
+            true,
+            100,
+            vec![],
+            OpTxType::Deposit,
+            Some(1),
+            Some(2),
+            None,
+        )
+        .unwrap();
         assert!(receipt.status());
         assert_eq!(receipt.cumulative_gas_used(), 100);
         assert_eq!(receipt.logs().len(), 0);
@@ -466,7 +496,8 @@ mod tests {
     #[test]
     fn post_exec_receipt_from_parts() {
         let receipt =
-            OpReceiptEnvelope::from_parts(true, 100, vec![], OpTxType::PostExec, None, None);
+            OpReceiptEnvelope::from_parts(true, 100, vec![], OpTxType::PostExec, None, None, None)
+                .unwrap();
         assert!(receipt.status());
         assert_eq!(receipt.cumulative_gas_used(), 100);
         assert_eq!(receipt.logs().len(), 0);

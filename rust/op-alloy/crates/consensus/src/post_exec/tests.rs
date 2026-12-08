@@ -108,6 +108,28 @@ fn post_exec_tx_hash_is_keccak_of_canonical_encoding() {
 }
 
 #[test]
+fn post_exec_envelope_constructors_preserve_canonical_hash() {
+    use crate::{OpTxEnvelope, OpTypedTransaction};
+    use alloy_consensus::Signed;
+    use alloy_primitives::Signature;
+
+    let tx = build_post_exec_tx(42, vec![SDMGasEntry { index: 3, gas_refund: 7 }]);
+    let hash = tx.tx_hash();
+    let typed = OpTypedTransaction::PostExec(tx);
+    for sig in [TxPostExec::signature(), Signature::new(U256::from(1), U256::from(2), true)] {
+        assert_eq!(OpTxEnvelope::new_unhashed(typed.clone(), sig).unwrap().tx_hash(), hash);
+        assert_eq!(typed.clone().into_envelope(sig).unwrap().tx_hash(), hash);
+        let signed = Signed::new_unhashed(typed.clone(), sig);
+        assert_eq!(OpTxEnvelope::try_from(signed).unwrap().tx_hash(), hash);
+        let supplied = B256::repeat_byte(0x42);
+        assert_eq!(
+            OpTxEnvelope::new_unchecked(typed.clone(), sig, supplied).unwrap().tx_hash(),
+            supplied
+        );
+    }
+}
+
+#[test]
 fn post_exec_tx_eip2718_roundtrip() {
     let tx = build_post_exec_tx(
         99,

@@ -13,6 +13,9 @@ use op_alloy_consensus::{
 };
 use serde::{Deserialize, Serialize};
 
+// [MANTLE] Keep EIP-8430 RPC fields flat on the wire and allocate them only when used.
+mod eip8430;
+
 /// Builder for [`OpTypedTransaction`].
 #[derive(
     Clone,
@@ -21,76 +24,91 @@ use serde::{Deserialize, Serialize};
     PartialEq,
     Eq,
     Hash,
-    derive_more::From,
     derive_more::AsRef,
     derive_more::AsMut,
     Serialize,
     Deserialize,
 )]
-#[serde(transparent)]
-pub struct OpTransactionRequest(TransactionRequest);
+pub struct OpTransactionRequest {
+    #[serde(flatten)]
+    #[as_ref]
+    #[as_mut]
+    standard: TransactionRequest,
+    #[serde(
+        flatten,
+        deserialize_with = "eip8430::deserialize_fields",
+        skip_serializing_if = "Option::is_none"
+    )]
+    eip8430: Option<alloc::boxed::Box<eip8430::Eip8430Fields>>,
+}
+
+impl From<TransactionRequest> for OpTransactionRequest {
+    fn from(standard: TransactionRequest) -> Self {
+        Self { standard, eip8430: None }
+    }
+}
 
 impl OpTransactionRequest {
     /// Sets the `from` field in the call to the provided address
     #[inline]
     pub const fn from(mut self, from: Address) -> Self {
-        self.0.from = Some(from);
+        self.standard.from = Some(from);
         self
     }
 
     /// Sets the transactions type for the transactions.
     #[doc(alias = "tx_type")]
     pub const fn transaction_type(mut self, transaction_type: u8) -> Self {
-        self.0.transaction_type = Some(transaction_type);
+        self.standard.transaction_type = Some(transaction_type);
         self
     }
 
     /// Sets the gas limit for the transaction.
     pub const fn gas_limit(mut self, gas_limit: u64) -> Self {
-        self.0.gas = Some(gas_limit);
+        self.standard.gas = Some(gas_limit);
         self
     }
 
     /// Sets the nonce for the transaction.
     pub const fn nonce(mut self, nonce: u64) -> Self {
-        self.0.nonce = Some(nonce);
+        self.standard.nonce = Some(nonce);
         self
     }
 
     /// Sets the maximum fee per gas for the transaction.
     pub const fn max_fee_per_gas(mut self, max_fee_per_gas: u128) -> Self {
-        self.0.max_fee_per_gas = Some(max_fee_per_gas);
+        self.standard.max_fee_per_gas = Some(max_fee_per_gas);
         self
     }
 
     /// Sets the maximum priority fee per gas for the transaction.
     pub const fn max_priority_fee_per_gas(mut self, max_priority_fee_per_gas: u128) -> Self {
-        self.0.max_priority_fee_per_gas = Some(max_priority_fee_per_gas);
+        self.standard.max_priority_fee_per_gas = Some(max_priority_fee_per_gas);
         self
     }
 
     /// Sets the recipient address for the transaction.
     #[inline]
     pub const fn to(mut self, to: Address) -> Self {
-        self.0.to = Some(TxKind::Call(to));
+        self.standard.to = Some(TxKind::Call(to));
         self
     }
 
     /// Sets the value (amount) for the transaction.
     pub const fn value(mut self, value: U256) -> Self {
-        self.0.value = Some(value);
+        self.standard.value = Some(value);
         self
     }
 
     /// Sets the access list for the transaction.
     pub fn access_list(mut self, access_list: AccessList) -> Self {
-        self.0.access_list = Some(access_list);
+        self.standard.access_list = Some(access_list);
         self
     }
 
     /// Sets the input data for the transaction.
     pub fn input(mut self, input: TransactionInput) -> Self {
-        self.0.input = input;
+        self.standard.input = input;
         self
     }
 
@@ -100,7 +118,11 @@ impl OpTransactionRequest {
     /// Note that EIP-4844 transactions are not supported by Optimism and will be converted into
     /// EIP-1559 transactions.
     pub fn build_typed_tx(self) -> Result<OpTypedTransaction, Self> {
-        let tx = self.0.build_typed_tx().map_err(Self)?;
+        if self.is_eip8430() {
+            return self.build_eip8430();
+        }
+        let tx =
+            self.standard.build_typed_tx().map_err(<Self as From<TransactionRequest>>::from)?;
         match tx {
             TypedTransaction::Legacy(tx) => Ok(OpTypedTransaction::Legacy(tx)),
             TypedTransaction::Eip1559(tx) => Ok(OpTypedTransaction::Eip1559(tx)),
@@ -124,9 +146,13 @@ impl OpTransactionRequest {
     }
 }
 
-impl From<OpTransactionRequest> for TransactionRequest {
-    fn from(value: OpTransactionRequest) -> Self {
-        value.0
+impl TryFrom<OpTransactionRequest> for TransactionRequest {
+    type Error = OpTransactionRequest;
+    fn try_from(value: OpTransactionRequest) -> Result<Self, Self::Error> {
+        if value.is_eip8430() {
+            return Err(value);
+        }
+        Ok(value.standard)
     }
 }
 
@@ -146,14 +172,15 @@ impl From<TxDeposit> for OpTransactionRequest {
             eth_tx_value: _,
         } = tx;
 
-        Self(TransactionRequest {
+        TransactionRequest {
             from: Some(from),
             to: Some(to),
             value: Some(value),
             gas: Some(gas_limit),
             input: input.into(),
             ..Default::default()
-        })
+        }
+        .into()
     }
 }
 
@@ -165,7 +192,7 @@ impl From<Sealed<TxDeposit>> for OpTransactionRequest {
 
 impl From<TxPostExec> for OpTransactionRequest {
     fn from(tx: TxPostExec) -> Self {
-        Self(TransactionRequest {
+        TransactionRequest {
             from: Some(tx.signer_address()),
             transaction_type: Some(POST_EXEC_TX_TYPE_ID),
             gas: Some(0),
@@ -173,7 +200,8 @@ impl From<TxPostExec> for OpTransactionRequest {
             value: Some(U256::ZERO),
             input: tx.input.into(),
             ..Default::default()
-        })
+        }
+        .into()
     }
 }
 
@@ -190,17 +218,18 @@ where
         let mut inner: TransactionRequest = value.strip_signature().into();
         inner.from = from;
 
-        Self(inner)
+        inner.into()
     }
 }
 
 impl From<OpTypedTransaction> for OpTransactionRequest {
     fn from(tx: OpTypedTransaction) -> Self {
         match tx {
-            OpTypedTransaction::Legacy(tx) => Self(tx.into()),
-            OpTypedTransaction::Eip2930(tx) => Self(tx.into()),
-            OpTypedTransaction::Eip1559(tx) => Self(tx.into()),
-            OpTypedTransaction::Eip7702(tx) => Self(tx.into()),
+            OpTypedTransaction::Legacy(tx) => <TransactionRequest as From<_>>::from(tx).into(),
+            OpTypedTransaction::Eip2930(tx) => <TransactionRequest as From<_>>::from(tx).into(),
+            OpTypedTransaction::Eip1559(tx) => <TransactionRequest as From<_>>::from(tx).into(),
+            OpTypedTransaction::Eip7702(tx) => <TransactionRequest as From<_>>::from(tx).into(),
+            OpTypedTransaction::Eip8430(tx) => tx.into(),
             OpTypedTransaction::Deposit(tx) => tx.into(),
             OpTypedTransaction::PostExec(tx) => tx.into(),
         }
@@ -215,7 +244,10 @@ impl From<OpTxEnvelope> for OpTransactionRequest {
             OpTxEnvelope::Eip7702(tx) => tx.into(),
             OpTxEnvelope::Deposit(tx) => tx.into(),
             OpTxEnvelope::PostExec(tx) => tx.into_inner().into(),
-            _ => Default::default(),
+            OpTxEnvelope::Legacy(tx) => tx.into(),
+            // [MANTLE] Keep a flat RPC object, delegate native request construction, and preserve
+            // both authentication fields.
+            OpTxEnvelope::Eip8430(tx) => tx.into(),
         }
     }
 }
@@ -225,7 +257,7 @@ impl From<super::Transaction> for OpTransactionRequest {
         let recovered = tx.inner.into_recovered();
         let from = recovered.signer();
         let mut req: Self = recovered.into_inner().into();
-        req.0.from = Some(from);
+        req.standard.from = Some(from);
         req
     }
 }

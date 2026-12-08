@@ -99,7 +99,8 @@ impl SpanBatchTransactionParts {
                 None,
                 OpTxType::PostExec,
             ),
-            OpTxEnvelope::Deposit(_) => {
+            // [MANTLE] Reject EIP-8430 until span batches can represent both authorizations.
+            OpTxEnvelope::Deposit(_) | OpTxEnvelope::Eip8430(_) => {
                 return Err(SpanBatchError::Decoding(SpanDecodingError::InvalidTransactionData));
             }
         };

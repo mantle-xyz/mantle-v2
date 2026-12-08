@@ -172,7 +172,8 @@ impl SpanBatchTransactionData {
             OpTxType::PostExec => {
                 Ok(Self::PostExec(SpanBatchPostExecTransactionData::decode(&mut &b[1..])?))
             }
-            OpTxType::Legacy | OpTxType::Deposit => {
+            // [MANTLE] Reject the native type tag in the legacy span-batch payload decoder.
+            OpTxType::Legacy | OpTxType::Deposit | OpTxType::Eip8430 => {
                 Err(alloy_rlp::Error::Custom("Invalid transaction type"))
             }
         }

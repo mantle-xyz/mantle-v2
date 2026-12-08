@@ -1,6 +1,6 @@
 use crate::{
-    OpPooledTransaction, TxDeposit, TxPostExec,
-    transaction::{OpDepositInfo, OpTransactionInfo},
+    OpPooledTransaction, SignedEip8430, TxDeposit, TxEip8430, TxPostExec,
+    transaction::{OpDepositInfo, OpTransactionInfo, eip8430::SingleSignatureError},
 };
 use alloy_consensus::{
     EthereumTxEnvelope, Extended, Sealable, Sealed, SignableTransaction, Signed,
@@ -40,6 +40,11 @@ pub enum OpTxEnvelope {
         deserialize_with = "crate::post_exec::serde_post_exec_tx_rpc_de"
     )]
     PostExec(Sealed<TxPostExec>),
+    // [MANTLE] Dispatch 0x79 to its dual-authorization envelope.
+    /// Native AA transaction carrying sender and payer authentication.
+    #[envelope(ty = 0x79, typed = TxEip8430)]
+    #[serde(serialize_with = "crate::transaction::eip8430::serialize_envelope")]
+    Eip8430(SignedEip8430),
 }
 
 /// Represents an Optimism transaction envelope.
@@ -55,6 +60,12 @@ pub trait OpTransaction {
 
     /// Returns `Some` if the transaction is a post-exec transaction.
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>>;
+
+    // [MANTLE] Expose both authorizations to native receipt formatters.
+    /// Returns the signed EIP-8430 transaction when supported by this envelope.
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        None
+    }
 }
 
 impl OpTransaction for OpTxEnvelope {
@@ -68,6 +79,13 @@ impl OpTransaction for OpTxEnvelope {
 
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>> {
         self.as_post_exec()
+    }
+
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        match self {
+            Self::Eip8430(tx) => Some(tx),
+            _ => None,
+        }
     }
 }
 
@@ -87,6 +105,10 @@ impl<T: OpTransaction> OpTransaction for alloy_consensus::transaction::Recovered
 
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>> {
         self.inner().as_post_exec()
+    }
+
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        self.inner().as_eip8430()
     }
 }
 
@@ -113,6 +135,13 @@ where
         match self {
             Self::BuiltIn(b) => b.as_post_exec(),
             Self::Other(t) => t.as_post_exec(),
+        }
+    }
+
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        match self {
+            Self::BuiltIn(b) => b.as_eip8430(),
+            Self::Other(t) => t.as_eip8430(),
         }
     }
 }
@@ -153,35 +182,52 @@ impl From<TxDeposit> for OpTxEnvelope {
     }
 }
 
-impl From<Signed<OpTypedTransaction>> for OpTxEnvelope {
-    fn from(value: Signed<OpTypedTransaction>) -> Self {
-        let (tx, sig, hash) = value.into_parts();
-        match tx {
-            OpTypedTransaction::Legacy(tx_legacy) => {
-                let tx = Signed::new_unchecked(tx_legacy, sig, hash);
-                Self::Legacy(tx)
-            }
-            OpTypedTransaction::Eip2930(tx_eip2930) => {
-                let tx = Signed::new_unchecked(tx_eip2930, sig, hash);
-                Self::Eip2930(tx)
-            }
-            OpTypedTransaction::Eip1559(tx_eip1559) => {
-                let tx = Signed::new_unchecked(tx_eip1559, sig, hash);
-                Self::Eip1559(tx)
-            }
-            OpTypedTransaction::Eip7702(tx_eip7702) => {
-                let tx = Signed::new_unchecked(tx_eip7702, sig, hash);
-                Self::Eip7702(tx)
-            }
-            OpTypedTransaction::Deposit(tx) => Self::Deposit(Sealed::new_unchecked(tx, hash)),
-            OpTypedTransaction::PostExec(tx) => Self::PostExec(Sealed::new_unchecked(tx, hash)),
-        }
+impl From<SignedEip8430> for OpTxEnvelope {
+    fn from(tx: SignedEip8430) -> Self {
+        Self::Eip8430(tx)
     }
 }
 
-impl From<(OpTypedTransaction, Signature)> for OpTxEnvelope {
-    fn from(value: (OpTypedTransaction, Signature)) -> Self {
-        Self::new_unhashed(value.0, value.1)
+impl TryFrom<Signed<OpTypedTransaction>> for OpTxEnvelope {
+    type Error = SingleSignatureError;
+
+    fn try_from(value: Signed<OpTypedTransaction>) -> Result<Self, Self::Error> {
+        let signature = *value.signature();
+        // Preserve an existing seal on the regular transaction variants.
+        macro_rules! narrow {
+            ($variant:ident) => {
+                value.map(|tx| match tx {
+                    OpTypedTransaction::$variant(tx) => tx,
+                    _ => unreachable!("matched variant before narrowing"),
+                })
+            };
+        }
+        Ok(match value.tx() {
+            OpTypedTransaction::Legacy(_) => Self::Legacy(narrow!(Legacy)),
+            OpTypedTransaction::Eip2930(_) => Self::Eip2930(narrow!(Eip2930)),
+            OpTypedTransaction::Eip1559(_) => Self::Eip1559(narrow!(Eip1559)),
+            OpTypedTransaction::Eip7702(_) => Self::Eip7702(narrow!(Eip7702)),
+            OpTypedTransaction::Deposit(_) => {
+                let tx = narrow!(Deposit);
+                let hash = *tx.hash();
+                Self::Deposit(Sealed::new_unchecked(tx.strip_signature(), hash))
+            }
+            OpTypedTransaction::PostExec(_) => {
+                let (tx, _, hash) = narrow!(PostExec).into_parts();
+                Self::PostExec(Sealed::new_unchecked(tx, hash))
+            }
+            OpTypedTransaction::Eip8430(_) => Self::Eip8430(SignedEip8430::try_from_signature(
+                narrow!(Eip8430).strip_signature(),
+                signature,
+            )?),
+        })
+    }
+}
+
+impl TryFrom<(OpTypedTransaction, Signature)> for OpTxEnvelope {
+    type Error = SingleSignatureError;
+    fn try_from((tx, sig): (OpTypedTransaction, Signature)) -> Result<Self, Self::Error> {
+        Self::new_unhashed(tx, sig)
     }
 }
 
@@ -226,20 +272,18 @@ impl TryFrom<OpTxEnvelope> for TxEnvelope {
 }
 
 #[cfg(feature = "alloy-compat")]
-impl From<OpTxEnvelope> for alloy_rpc_types_eth::TransactionRequest {
-    fn from(value: OpTxEnvelope) -> Self {
-        match value {
-            OpTxEnvelope::Eip2930(tx) => tx.into_parts().0.into(),
-            OpTxEnvelope::Eip1559(tx) => tx.into_parts().0.into(),
-            OpTxEnvelope::Eip7702(tx) => tx.into_parts().0.into(),
-            OpTxEnvelope::Deposit(tx) => tx.into_inner().into(),
-            OpTxEnvelope::PostExec(tx) => tx.into_inner().into(),
-            OpTxEnvelope::Legacy(tx) => tx.into_parts().0.into(),
+impl TryFrom<OpTxEnvelope> for alloy_rpc_types_eth::TransactionRequest {
+    type Error = ValueError<OpTxEnvelope>;
+    fn try_from(value: OpTxEnvelope) -> Result<Self, Self::Error> {
+        if matches!(value, OpTxEnvelope::Eip8430(_)) {
+            return Err(ValueError::new(value, "native AA requires an OP transaction request"));
         }
+        Ok(OpTypedTransaction::from(value).try_into().expect("checked supported request type"))
     }
 }
 
 impl OpTxEnvelope {
+    // [MANTLE] Limit the single-signature constructor to representable native transactions.
     /// Creates a new enveloped transaction from the given transaction, signature and hash.
     ///
     /// Caution: This assumes the given hash is the correct transaction hash.
@@ -247,16 +291,19 @@ impl OpTxEnvelope {
         transaction: OpTypedTransaction,
         signature: Signature,
         hash: B256,
-    ) -> Self {
-        Signed::new_unchecked(transaction, signature, hash).into()
+    ) -> Result<Self, SingleSignatureError> {
+        Signed::new_unchecked(transaction, signature, hash).try_into()
     }
 
     /// Creates a new signed transaction from the given typed transaction and signature without the
     /// hash.
     ///
     /// Note: this only calculates the hash on the first [`OpTxEnvelope::hash`] call.
-    pub fn new_unhashed(transaction: OpTypedTransaction, signature: Signature) -> Self {
-        transaction.into_signed(signature).into()
+    pub fn new_unhashed(
+        transaction: OpTypedTransaction,
+        signature: Signature,
+    ) -> Result<Self, SingleSignatureError> {
+        transaction.into_signed(signature).try_into()
     }
 
     /// Returns true if the transaction is a legacy transaction.
@@ -296,6 +343,7 @@ impl OpTxEnvelope {
             Self::Eip2930(tx) => Ok(tx.into()),
             Self::Eip1559(tx) => Ok(tx.into()),
             Self::Eip7702(tx) => Ok(tx.into()),
+            Self::Eip8430(tx) => Ok(OpPooledTransaction::Eip8430(tx)),
             tx @ Self::Deposit(_) => {
                 Err(ValueError::new(tx, "Deposit transactions cannot be pooled"))
             }
@@ -312,7 +360,9 @@ impl OpTxEnvelope {
     pub fn try_into_eth_pooled(
         self,
     ) -> Result<alloy_consensus::transaction::PooledTransaction, ValueError<Self>> {
-        self.try_into_pooled().map(Into::into)
+        self.try_into_pooled()?
+            .try_into()
+            .map_err(|err: ValueError<OpPooledTransaction>| err.map(Into::into))
     }
 
     /// Attempts to convert the optimism variant into an ethereum [`TxEnvelope`].
@@ -324,6 +374,7 @@ impl OpTxEnvelope {
             Self::Eip2930(tx) => Ok(tx.into()),
             Self::Eip1559(tx) => Ok(tx.into()),
             Self::Eip7702(tx) => Ok(tx.into()),
+            tx @ Self::Eip8430(_) => Err(ValueError::new(tx, "native AA has no Ethereum envelope")),
             tx @ Self::Deposit(_) => Err(ValueError::new(
                 tx,
                 "Deposit transactions cannot be converted to ethereum transaction",
@@ -375,15 +426,17 @@ impl OpTxEnvelope {
     /// them out of sync with [`TxPostExec::payload`]. Rebuild the transaction with
     /// [`TxPostExec::new`] if you need to restore that invariant after mutating the input.
     #[doc(hidden)]
-    pub const fn input_mut(&mut self) -> &mut Bytes {
-        match self {
+    // [MANTLE] Native call data belongs to individual phases.
+    pub const fn input_mut(&mut self) -> Option<&mut Bytes> {
+        Some(match self {
+            Self::Eip8430(_) => return None,
             Self::Eip1559(tx) => &mut tx.tx_mut().input,
             Self::Eip2930(tx) => &mut tx.tx_mut().input,
             Self::Legacy(tx) => &mut tx.tx_mut().input,
             Self::Eip7702(tx) => &mut tx.tx_mut().input,
             Self::Deposit(tx) => &mut tx.inner_mut().input,
             Self::PostExec(tx) => &mut tx.inner_mut().input,
-        }
+        })
     }
 
     /// Attempts to convert an ethereum [`TxEnvelope`] into the optimism variant.
@@ -400,6 +453,14 @@ impl OpTxEnvelope {
             }
             Err(err) => match err.into_value() {
                 alloy_network::AnyTxEnvelope::Unknown(unknown) => {
+                    if u8::from(unknown.inner.ty) == crate::EIP8430_TX_TYPE_ID {
+                        return unknown
+                            .inner
+                            .fields
+                            .deserialize_as()
+                            .map(Self::Eip8430)
+                            .map_err(|_| alloy_network::AnyTxEnvelope::Unknown(unknown));
+                    }
                     let Ok(deposit) = unknown.inner.clone().try_into() else {
                         return Err(alloy_network::AnyTxEnvelope::Unknown(unknown));
                     };
@@ -471,7 +532,7 @@ impl OpTxEnvelope {
             Self::Eip2930(tx) => Some(tx.signature()),
             Self::Eip1559(tx) => Some(tx.signature()),
             Self::Eip7702(tx) => Some(tx.signature()),
-            Self::Deposit(_) | Self::PostExec(_) => None,
+            Self::Deposit(_) | Self::PostExec(_) | Self::Eip8430(_) => None,
         }
     }
 
@@ -484,6 +545,7 @@ impl OpTxEnvelope {
             Self::Eip7702(_) => OpTxType::Eip7702,
             Self::Deposit(_) => OpTxType::Deposit,
             Self::PostExec(_) => OpTxType::PostExec,
+            Self::Eip8430(_) => OpTxType::Eip8430,
         }
     }
 
@@ -496,6 +558,7 @@ impl OpTxEnvelope {
             Self::Eip7702(tx) => tx.hash(),
             Self::Deposit(tx) => tx.hash_ref(),
             Self::PostExec(tx) => tx.hash_ref(),
+            Self::Eip8430(tx) => tx.tx_hash(),
         }
     }
 
@@ -513,6 +576,7 @@ impl OpTxEnvelope {
             Self::Eip7702(t) => t.eip2718_encoded_length(),
             Self::Deposit(t) => t.eip2718_encoded_length(),
             Self::PostExec(t) => t.eip2718_encoded_length(),
+            Self::Eip8430(t) => t.encode_2718_len(),
         }
     }
 }
@@ -529,6 +593,7 @@ impl alloy_consensus::transaction::SignerRecoverable for OpTxEnvelope {
         &self,
     ) -> Result<alloy_primitives::Address, alloy_consensus::crypto::RecoveryError> {
         let signature_hash = match self {
+            Self::Eip8430(tx) => return tx.recover_signer(),
             Self::Legacy(tx) => tx.signature_hash(),
             Self::Eip2930(tx) => tx.signature_hash(),
             Self::Eip1559(tx) => tx.signature_hash(),
@@ -546,7 +611,7 @@ impl alloy_consensus::transaction::SignerRecoverable for OpTxEnvelope {
             Self::Eip1559(tx) => tx.signature(),
             Self::Eip7702(tx) => tx.signature(),
             // Deposit and PostExec are unsigned and handled via early return above.
-            Self::Deposit(_) | Self::PostExec(_) => {
+            Self::Deposit(_) | Self::PostExec(_) | Self::Eip8430(_) => {
                 unreachable!("non-signed transactions should not be handled here")
             }
         };
@@ -557,6 +622,7 @@ impl alloy_consensus::transaction::SignerRecoverable for OpTxEnvelope {
         &self,
     ) -> Result<alloy_primitives::Address, alloy_consensus::crypto::RecoveryError> {
         let signature_hash = match self {
+            Self::Eip8430(tx) => return tx.recover_signer_unchecked(),
             Self::Legacy(tx) => tx.signature_hash(),
             Self::Eip2930(tx) => tx.signature_hash(),
             Self::Eip1559(tx) => tx.signature_hash(),
@@ -574,7 +640,7 @@ impl alloy_consensus::transaction::SignerRecoverable for OpTxEnvelope {
             Self::Eip1559(tx) => tx.signature(),
             Self::Eip7702(tx) => tx.signature(),
             // Deposit and PostExec are unsigned and handled via early return above.
-            Self::Deposit(_) | Self::PostExec(_) => unreachable!(),
+            Self::Deposit(_) | Self::PostExec(_) | Self::Eip8430(_) => unreachable!(),
         };
         alloy_consensus::crypto::secp256k1::recover_signer_unchecked(signature, signature_hash)
     }
@@ -599,6 +665,7 @@ impl alloy_consensus::transaction::SignerRecoverable for OpTxEnvelope {
             // Deposit and PostExec are unsigned; return their canonical signer directly.
             Self::Deposit(tx) => Ok(tx.from),
             Self::PostExec(tx) => Ok(tx.inner().signer_address()),
+            Self::Eip8430(tx) => tx.recover_unchecked_with_buf(buf),
         }
     }
 }
@@ -611,6 +678,7 @@ pub mod serde_bincode_compat {
         Sealed, Signed,
         transaction::serde_bincode_compat::{TxEip1559, TxEip2930, TxEip7702, TxLegacy},
     };
+    use alloy_eips::Encodable2718;
     use alloy_primitives::{B256, Signature};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_with::{DeserializeAs, SerializeAs};
@@ -660,11 +728,32 @@ pub mod serde_bincode_compat {
             /// Owned post-exec transaction data.
             transaction: TxPostExec,
         },
+        /// Full canonical AA encoding.
+        Eip8430(
+            #[serde(serialize_with = "encode_eip8430", deserialize_with = "decode_eip8430")]
+            alloc::borrow::Cow<'a, crate::SignedEip8430>,
+        ),
     }
 
+    // [MANTLE] Persist canonical native bytes through bincode.
+    fn encode_eip8430<S: Serializer>(
+        tx: &crate::SignedEip8430,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(&tx.encoded_2718())
+    }
+    fn decode_eip8430<'a, 'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<alloc::borrow::Cow<'a, crate::SignedEip8430>, D::Error> {
+        let bytes = alloy_primitives::Bytes::deserialize(deserializer)?;
+        crate::decode_2718_canonical(&bytes)
+            .map(alloc::borrow::Cow::Owned)
+            .map_err(serde::de::Error::custom)
+    }
     impl<'a> From<&'a super::OpTxEnvelope> for OpTxEnvelope<'a> {
         fn from(value: &'a super::OpTxEnvelope) -> Self {
             match value {
+                super::OpTxEnvelope::Eip8430(tx) => Self::Eip8430(alloc::borrow::Cow::Borrowed(tx)),
                 super::OpTxEnvelope::Legacy(signed_legacy) => Self::Legacy {
                     signature: *signed_legacy.signature(),
                     transaction: signed_legacy.tx().into(),
@@ -696,6 +785,7 @@ pub mod serde_bincode_compat {
     impl<'a> From<OpTxEnvelope<'a>> for super::OpTxEnvelope {
         fn from(value: OpTxEnvelope<'a>) -> Self {
             match value {
+                OpTxEnvelope::Eip8430(tx) => Self::Eip8430(tx.into_owned()),
                 OpTxEnvelope::Legacy { signature, transaction } => {
                     Self::Legacy(Signed::new_unhashed(transaction.into(), signature))
                 }
@@ -750,7 +840,7 @@ pub mod serde_bincode_compat {
         fn arbitrary_op_tx_envelope(
             u: &mut arbitrary::Unstructured<'_>,
         ) -> arbitrary::Result<super::super::OpTxEnvelope> {
-            Ok(match u.int_in_range(0..=5)? {
+            Ok(match u.int_in_range(0..=6)? {
                 0 => super::super::OpTxEnvelope::Legacy(Signed::new_unhashed(
                     TxLegacy::arbitrary(u)?,
                     Signature::arbitrary(u)?,
@@ -771,6 +861,8 @@ pub mod serde_bincode_compat {
                     crate::TxDeposit::arbitrary(u)?,
                     B256::arbitrary(u)?,
                 )),
+                #[cfg(feature = "arbitrary")]
+                6 => super::super::OpTxEnvelope::Eip8430(crate::SignedEip8430::arbitrary(u)?),
                 _ => super::super::OpTxEnvelope::PostExec(Sealed::new_unchecked(
                     crate::TxPostExec::arbitrary(u)?,
                     B256::arbitrary(u)?,

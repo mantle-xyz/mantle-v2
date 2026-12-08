@@ -2,6 +2,10 @@
 
 use alloy_consensus::TxReceipt;
 
+// [MANTLE] Export the EIP-8430 receipt and its phase-count error.
+mod eip8430;
+pub use eip8430::{Eip8430CommittedPhasesError, Eip8430Receipt};
+
 mod envelope;
 pub use envelope::OpReceiptEnvelope;
 

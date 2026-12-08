@@ -20,7 +20,8 @@ mod alloy_compat;
 
 mod receipts;
 pub use receipts::{
-    OpDepositReceipt, OpDepositReceiptWithBloom, OpReceipt, OpReceiptEnvelope, OpTxReceipt,
+    Eip8430CommittedPhasesError, Eip8430Receipt, OpDepositReceipt, OpDepositReceiptWithBloom,
+    OpReceipt, OpReceiptEnvelope, OpTxReceipt,
 };
 
 pub mod transaction;
@@ -28,6 +29,9 @@ pub use transaction::{
     DEPOSIT_TX_TYPE_ID, DepositTransaction, OpPooledTransaction, OpTransaction, OpTxEnvelope,
     OpTxType, OpTypedTransaction, TxDeposit, decode_2718_canonical,
 };
+
+// [MANTLE] Export the native transaction, receipt and committed-phase error types.
+pub use transaction::eip8430::{EIP8430_TX_TYPE_ID, SignedEip8430, TxEip8430};
 
 pub mod eip1559;
 pub use eip1559::{

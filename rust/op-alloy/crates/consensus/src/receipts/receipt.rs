@@ -2,7 +2,7 @@
 
 use core::fmt::Debug;
 
-use super::{OpDepositReceipt, OpTxReceipt};
+use super::{Eip8430Receipt, OpDepositReceipt, OpTxReceipt};
 use crate::{OpReceiptEnvelope, OpTxType};
 use alloc::vec::Vec;
 use alloy_consensus::{
@@ -47,6 +47,10 @@ pub enum OpReceipt<T = Log> {
     /// Deposit receipt
     #[cfg_attr(feature = "serde", serde(rename = "0x7e", alias = "0x7E"))]
     Deposit(OpDepositReceipt<T>),
+    // [MANTLE] Keep the native phase count with its receipt.
+    /// Native AA receipt with its committed phase count.
+    #[cfg_attr(feature = "serde", serde(rename = "0x79"))]
+    Eip8430(Eip8430Receipt<T>),
 }
 
 impl<T> OpReceipt<T> {
@@ -59,6 +63,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(_) => OpTxType::Eip7702,
             Self::PostExec(_) => OpTxType::PostExec,
             Self::Deposit(_) => OpTxType::Deposit,
+            Self::Eip8430(_) => OpTxType::Eip8430,
         }
     }
 
@@ -71,6 +76,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(receipt) |
             Self::PostExec(receipt) => receipt,
             Self::Deposit(receipt) => &receipt.inner,
+            Self::Eip8430(receipt) => &receipt.inner,
         }
     }
 
@@ -83,6 +89,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(receipt) |
             Self::PostExec(receipt) => receipt,
             Self::Deposit(receipt) => &mut receipt.inner,
+            Self::Eip8430(receipt) => &mut receipt.inner,
         }
     }
 
@@ -95,6 +102,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(receipt) |
             Self::PostExec(receipt) => receipt,
             Self::Deposit(receipt) => receipt.inner,
+            Self::Eip8430(receipt) => receipt.inner,
         }
     }
 
@@ -109,6 +117,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(receipt) => OpReceipt::Eip7702(receipt.map_logs(f)),
             Self::PostExec(receipt) => OpReceipt::PostExec(receipt.map_logs(f)),
             Self::Deposit(receipt) => OpReceipt::Deposit(receipt.map_logs(f)),
+            Self::Eip8430(receipt) => OpReceipt::Eip8430(receipt.map_logs(f)),
         }
     }
 
@@ -124,6 +133,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(receipt) |
             Self::PostExec(receipt) => receipt.rlp_encoded_fields_length_with_bloom(bloom),
             Self::Deposit(receipt) => receipt.rlp_encoded_fields_length_with_bloom(bloom),
+            Self::Eip8430(receipt) => receipt.rlp_encoded_fields_length_with_bloom(bloom),
         }
     }
 
@@ -139,6 +149,7 @@ impl<T> OpReceipt<T> {
             Self::Eip7702(receipt) |
             Self::PostExec(receipt) => receipt.rlp_encode_fields_with_bloom(bloom, out),
             Self::Deposit(receipt) => receipt.rlp_encode_fields_with_bloom(bloom, out),
+            Self::Eip8430(receipt) => receipt.rlp_encode_fields_with_bloom(bloom, out),
         }
     }
 
@@ -188,6 +199,11 @@ impl<T> OpReceipt<T> {
                     RlpDecodableReceipt::rlp_decode_with_bloom(buf)?;
                 Ok(ReceiptWithBloom { receipt: Self::Eip7702(receipt), logs_bloom })
             }
+            OpTxType::Eip8430 => {
+                let ReceiptWithBloom { receipt, logs_bloom } =
+                    RlpDecodableReceipt::rlp_decode_with_bloom(buf)?;
+                Ok(ReceiptWithBloom { receipt: Self::Eip8430(receipt), logs_bloom })
+            }
             OpTxType::PostExec => {
                 let ReceiptWithBloom { receipt, logs_bloom } =
                     RlpDecodableReceipt::rlp_decode_with_bloom(buf)?;
@@ -217,6 +233,7 @@ impl<T> OpReceipt<T> {
                 receipt.cumulative_gas_used.encode(out);
                 receipt.logs.encode(out);
             }
+            Self::Eip8430(receipt) => receipt.rlp_encode_fields_without_bloom(out),
             Self::Deposit(receipt) => {
                 receipt.inner.status.encode(out);
                 receipt.inner.cumulative_gas_used.encode(out);
@@ -247,6 +264,7 @@ impl<T> OpReceipt<T> {
                         receipt.cumulative_gas_used.length() +
                         receipt.logs.length()
                 }
+                Self::Eip8430(receipt) => receipt.rlp_encoded_fields_length_without_bloom(),
                 Self::Deposit(receipt) => {
                     receipt.inner.status.length() +
                         receipt.inner.cumulative_gas_used.length() +
@@ -283,6 +301,10 @@ impl<T> OpReceipt<T> {
             OpTxType::Eip2930 => Ok(Self::Eip2930(Receipt { status, cumulative_gas_used, logs })),
             OpTxType::Eip1559 => Ok(Self::Eip1559(Receipt { status, cumulative_gas_used, logs })),
             OpTxType::Eip7702 => Ok(Self::Eip7702(Receipt { status, cumulative_gas_used, logs })),
+            OpTxType::Eip8430 => Ok(Self::Eip8430(Eip8430Receipt::new(
+                Receipt { status, cumulative_gas_used, logs },
+                u64::decode(buf)?,
+            ))),
             OpTxType::PostExec => Ok(Self::PostExec(Receipt { status, cumulative_gas_used, logs })),
             OpTxType::Deposit => Ok(Self::Deposit(OpDepositReceipt {
                 inner: Receipt { status, cumulative_gas_used, logs },
@@ -431,6 +453,7 @@ impl<T: Send + Sync + Clone + Debug + Eq + AsRef<Log>> TxReceipt for OpReceipt<T
             Self::Eip7702(receipt) |
             Self::PostExec(receipt) => receipt.logs,
             Self::Deposit(receipt) => receipt.inner.logs,
+            Self::Eip8430(receipt) => receipt.inner.logs,
         }
     }
 }
@@ -466,6 +489,7 @@ impl<T: Send + Sync + Clone + Debug + Eq + AsRef<Log>> OpTxReceipt for OpReceipt
 impl From<super::OpReceiptEnvelope> for OpReceipt {
     fn from(envelope: super::OpReceiptEnvelope) -> Self {
         match envelope {
+            super::OpReceiptEnvelope::Eip8430(r) => Self::Eip8430(r.receipt),
             super::OpReceiptEnvelope::Legacy(receipt) => Self::Legacy(receipt.receipt),
             super::OpReceiptEnvelope::Eip2930(receipt) => Self::Eip2930(receipt.receipt),
             super::OpReceiptEnvelope::Eip1559(receipt) => Self::Eip1559(receipt.receipt),
@@ -488,6 +512,7 @@ impl<T> From<ReceiptWithBloom<OpReceipt<T>>> for OpReceiptEnvelope<T> {
             OpReceipt::Eip2930(receipt) => Self::Eip2930(ReceiptWithBloom { receipt, logs_bloom }),
             OpReceipt::Eip1559(receipt) => Self::Eip1559(ReceiptWithBloom { receipt, logs_bloom }),
             OpReceipt::Eip7702(receipt) => Self::Eip7702(ReceiptWithBloom { receipt, logs_bloom }),
+            OpReceipt::Eip8430(receipt) => Self::Eip8430(ReceiptWithBloom { receipt, logs_bloom }),
             OpReceipt::PostExec(receipt) => {
                 Self::PostExec(ReceiptWithBloom { receipt, logs_bloom })
             }
@@ -498,6 +523,7 @@ impl<T> From<ReceiptWithBloom<OpReceipt<T>>> for OpReceiptEnvelope<T> {
 
 /// Bincode-compatible serde implementations for opreceipt type.
 #[cfg(all(feature = "serde", feature = "serde-bincode-compat"))]
+// [MANTLE] Append the native bincode variant after the existing discriminants.
 pub(crate) mod serde_bincode_compat {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_with::{DeserializeAs, SerializeAs};
@@ -531,6 +557,8 @@ pub(crate) mod serde_bincode_compat {
         PostExec(alloy_consensus::serde_bincode_compat::Receipt<'a, alloy_primitives::Log>),
         /// Deposit receipt
         Deposit(crate::serde_bincode_compat::OpDepositReceipt<'a, alloy_primitives::Log>),
+        /// Native AA receipt and committed phase count.
+        Eip8430(alloy_consensus::serde_bincode_compat::Receipt<'a, alloy_primitives::Log>, u64),
     }
 
     impl<'a> From<&'a super::OpReceipt> for OpReceipt<'a> {
@@ -541,6 +569,9 @@ pub(crate) mod serde_bincode_compat {
                 super::OpReceipt::Eip1559(receipt) => Self::Eip1559(receipt.into()),
                 super::OpReceipt::Eip7702(receipt) => Self::Eip7702(receipt.into()),
                 super::OpReceipt::PostExec(receipt) => Self::PostExec(receipt.into()),
+                super::OpReceipt::Eip8430(r) => {
+                    Self::Eip8430((&r.inner).into(), r.committed_phases)
+                }
                 super::OpReceipt::Deposit(receipt) => Self::Deposit(receipt.into()),
             }
         }
@@ -549,6 +580,7 @@ pub(crate) mod serde_bincode_compat {
     impl<'a> From<OpReceipt<'a>> for super::OpReceipt {
         fn from(value: OpReceipt<'a>) -> Self {
             match value {
+                OpReceipt::Eip8430(r, n) => Self::Eip8430(crate::Eip8430Receipt::new(r.into(), n)),
                 OpReceipt::Legacy(receipt) => Self::Legacy(receipt.into()),
                 OpReceipt::Eip2930(receipt) => Self::Eip2930(receipt.into()),
                 OpReceipt::Eip1559(receipt) => Self::Eip1559(receipt.into()),
@@ -584,6 +616,56 @@ pub(crate) mod serde_bincode_compat {
         use rand::Rng;
         use serde::{Deserialize, Serialize};
         use serde_with::serde_as;
+
+        #[test]
+        fn receipt_bincode_discriminants_match_rc2() {
+            use crate::{Eip8430Receipt, OpDepositReceipt};
+            use alloy_consensus::Receipt;
+
+            let inner = Receipt { status: true.into(), cumulative_gas_used: 42, logs: vec![] };
+            // The six historical variants were encoded by v1.8.0-rc2 with bincode's legacy config.
+            let fixtures = [
+                (OpReceipt::Legacy(inner.clone()), "000000000000000000000000012a00000000000000"),
+                (OpReceipt::Eip2930(inner.clone()), "010000000000000000000000012a00000000000000"),
+                (OpReceipt::Eip1559(inner.clone()), "020000000000000000000000012a00000000000000"),
+                (OpReceipt::Eip7702(inner.clone()), "030000000000000000000000012a00000000000000"),
+                (OpReceipt::PostExec(inner.clone()), "040000000000000000000000012a00000000000000"),
+                (
+                    OpReceipt::Deposit(OpDepositReceipt {
+                        inner: inner.clone(),
+                        deposit_nonce: None,
+                        deposit_receipt_version: None,
+                    }),
+                    "050000000000000000000000012a000000000000000000",
+                ),
+                (
+                    OpReceipt::Deposit(OpDepositReceipt {
+                        inner: inner.clone(),
+                        deposit_nonce: Some(7),
+                        deposit_receipt_version: Some(1),
+                    }),
+                    "050000000000000000000000012a00000000000000010700000000000000010100000000000000",
+                ),
+                (
+                    OpReceipt::Eip8430(Eip8430Receipt::new(inner, 2)),
+                    "060000000000000000000000012a000000000000000200000000000000",
+                ),
+            ];
+            for (expected, fixture) in fixtures {
+                let bytes = alloy_primitives::hex::decode(fixture).unwrap();
+                let config = bincode::config::legacy();
+                let (decoded, consumed) =
+                    bincode::serde::decode_from_slice::<super::OpReceipt<'_>, _>(&bytes, config)
+                        .unwrap();
+                assert_eq!(consumed, bytes.len());
+                assert_eq!(OpReceipt::from(decoded), expected);
+                assert_eq!(
+                    bincode::serde::encode_to_vec(super::OpReceipt::from(&expected), config)
+                        .unwrap(),
+                    bytes
+                );
+            }
+        }
 
         #[test]
         fn test_tx_bincode_roundtrip() {

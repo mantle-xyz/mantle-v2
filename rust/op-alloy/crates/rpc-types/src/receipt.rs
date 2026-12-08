@@ -22,6 +22,10 @@ pub struct OpTransactionReceipt {
     /// Per-transaction gas refund from post-exec block-level warming.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "alloy_serde::quantity::opt")]
     pub op_gas_refund: Option<u64>,
+    // [MANTLE] Publish the resolved payer alongside the native receipt's committed phase count.
+    /// Actual gas payer of an included EIP-8430 transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<alloy_primitives::Address>,
 }
 
 impl alloy_network_primitives::ReceiptResponse for OpTransactionReceipt {
@@ -242,6 +246,11 @@ impl From<OpTransactionReceipt> for OpReceiptEnvelope<alloy_primitives::Log> {
             OpReceiptEnvelope::Eip7702(receipt) => Self::Eip7702(convert_standard_receipt(receipt)),
             OpReceiptEnvelope::PostExec(receipt) => {
                 Self::PostExec(convert_standard_receipt(receipt))
+            }
+            // [MANTLE] Carry committed phases when converting an RPC receipt into a consensus
+            // envelope.
+            OpReceiptEnvelope::Eip8430(r) => {
+                Self::Eip8430(r.map_receipt(|r| r.map_logs(|log| log.inner)))
             }
             OpReceiptEnvelope::Deposit(OpDepositReceiptWithBloom { logs_bloom, receipt }) => {
                 let consensus_logs = receipt.inner.logs.into_iter().map(|log| log.inner).collect();

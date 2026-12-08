@@ -43,7 +43,19 @@ impl Network for Optimism {
 
 impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     fn complete_type(&self, ty: OpTxType) -> Result<(), Vec<&'static str>> {
+        // [MANTLE] An Ethereum transaction cannot represent the EIP-8430 request fields.
+        if self.is_eip8430() && ty != OpTxType::Eip8430 {
+            return Err(vec!["EIP-8430 request requires transaction type 0x79"]);
+        }
         match ty {
+            // [MANTLE] Choose the EIP-8430 builder and validate its required request fields.
+            OpTxType::Eip8430 => {
+                if let Some(reason) = self.eip8430_input_error() {
+                    return Err(vec![reason]);
+                }
+                let missing = self.eip8430_missing_keys();
+                if missing.is_empty() { Ok(()) } else { Err(missing) }
+            }
             OpTxType::Deposit => Err(vec!["not implemented for deposit tx"]),
             OpTxType::PostExec => Err(vec!["not implemented for post-exec tx"]),
             _ => {
@@ -58,11 +70,18 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     }
 
     fn can_build(&self) -> bool {
+        if self.is_eip8430() {
+            return NetworkTransactionBuilder::<Optimism>::complete_type(self, OpTxType::Eip8430)
+                .is_ok();
+        }
         NetworkTransactionBuilder::<Ethereum>::can_build(self.as_ref())
     }
 
     #[doc(alias = "output_transaction_type")]
     fn output_tx_type(&self) -> OpTxType {
+        if self.is_eip8430() {
+            return OpTxType::Eip8430;
+        }
         match NetworkTransactionBuilder::<Ethereum>::output_tx_type(self.as_ref()) {
             TxType::Eip1559 | TxType::Eip4844 => OpTxType::Eip1559,
             TxType::Eip2930 => OpTxType::Eip2930,
@@ -73,6 +92,11 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
 
     #[doc(alias = "output_transaction_type_checked")]
     fn output_tx_type_checked(&self) -> Option<OpTxType> {
+        if self.is_eip8430() {
+            return NetworkTransactionBuilder::<Optimism>::complete_type(self, OpTxType::Eip8430)
+                .is_ok()
+                .then_some(OpTxType::Eip8430);
+        }
         NetworkTransactionBuilder::<Ethereum>::output_tx_type_checked(self.as_ref()).map(|tx_ty| {
             match tx_ty {
                 TxType::Eip1559 | TxType::Eip4844 => OpTxType::Eip1559,
@@ -84,10 +108,25 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     }
 
     fn prep_for_submission(&mut self) {
+        if self.is_eip8430() {
+            return;
+        }
         NetworkTransactionBuilder::<Ethereum>::prep_for_submission(self.as_mut());
     }
 
     fn build_unsigned(self) -> BuildResult<OpTypedTransaction, Optimism> {
+        if self.is_eip8430() {
+            return self.build_typed_tx().map_err(|req| {
+                let error = match req.eip8430_input_error() {
+                    Some(reason) => TransactionBuilderError::Custom(reason.into()),
+                    None => TransactionBuilderError::InvalidTransactionRequest(
+                        OpTxType::Eip8430,
+                        req.eip8430_missing_keys(),
+                    ),
+                };
+                error.into_unbuilt(req)
+            });
+        }
         if let Err((tx_type, missing)) = self.as_ref().missing_keys() {
             let tx_type = OpTxType::try_from(tx_type as u8).unwrap();
             return Err(TransactionBuilderError::InvalidTransactionRequest(tx_type, missing)
@@ -113,5 +152,32 @@ impl RecommendedFillers for Optimism {
 
     fn recommended_fillers() -> Self::RecommendedFillers {
         Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use op_alloy_consensus::TxEip8430;
+
+    #[test]
+    fn build_unsigned_distinguishes_conflicts_from_missing_keys() {
+        let mut request: OpTransactionRequest = TxEip8430::default().into();
+        assert!(
+            NetworkTransactionBuilder::<Optimism>::complete_type(&request, OpTxType::Eip1559)
+                .is_err()
+        );
+        request.as_mut().value = Some("0x1".parse().unwrap());
+        assert!(!NetworkTransactionBuilder::<Optimism>::can_build(&request));
+        let error =
+            NetworkTransactionBuilder::<Optimism>::build_unsigned(request.clone()).unwrap_err();
+        assert!(matches!(error.error, TransactionBuilderError::Custom(_)));
+        assert!(error.error.to_string().contains("calls conflicts"));
+        request.as_mut().value = None;
+        request.as_mut().gas = None;
+        let error = NetworkTransactionBuilder::<Optimism>::build_unsigned(request).unwrap_err();
+        assert!(
+            matches!(error.error, TransactionBuilderError::InvalidTransactionRequest(_, keys) if keys == ["gas"])
+        );
     }
 }

@@ -1,0 +1,410 @@
+{
+  "addresses": {
+    "nonceManager": "0x813000000000000000000000000000000000aa01",
+    "transactionContext": "0x813000000000000000000000000000000000aa02"
+  },
+  "baseCommit": "a3ea2432f6037b12ed6573f99e4a7391579fcd31",
+  "cases": [
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 2118,
+        "returnData": "0x0000000000000000000000000000000000000000000000000000000000000007",
+        "slotWarmAfter": true,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2118,
+      "id": "ordinary-cold-exact",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 118,
+        "returnData": "0x0000000000000000000000000000000000000000000000000000000000000007",
+        "slotWarmAfter": true,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 118,
+      "id": "ordinary-warm-exact",
+      "initialSlot": "warm",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 2117,
+        "returnData": "0x",
+        "slotWarmAfter": false,
+        "status": "outOfGas"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2117,
+      "id": "ordinary-cold-short-one",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 117,
+        "returnData": "0x",
+        "slotWarmAfter": true,
+        "status": "outOfGas"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 117,
+      "id": "ordinary-warm-short-one",
+      "initialSlot": "warm",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 17,
+        "returnData": "0x",
+        "slotWarmAfter": false,
+        "status": "outOfGas"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 17,
+      "id": "input-short-one",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000",
+      "expected": {
+        "frameGasUsed": 18,
+        "returnData": "0x1bc81ca9",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 18,
+      "id": "protocol-key",
+      "initialSlot": "none",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "baseObservation": {
+        "frameGasUsed": 18,
+        "returnData": "0x",
+        "slotWarmAfter": false,
+        "status": "outOfGas"
+      },
+      "calldata": "0x895358030000000000000000000000001111111111111111111111111111111111111111ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expected": {
+        "frameGasUsed": 18,
+        "returnData": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "mantle-td-3.6",
+      "forwardedGas": 18,
+      "id": "max-constant",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 0,
+        "returnData": "0x6fb1b0e9",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2300,
+      "id": "value-before-input-charge",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 1
+    },
+    {
+      "calldata": "0xdeadbeef",
+      "expected": {
+        "frameGasUsed": 6,
+        "returnData": "0xdeadbeef",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 6,
+      "id": "unknown-selector",
+      "initialSlot": "none",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x1234",
+      "expected": {
+        "frameGasUsed": 6,
+        "returnData": "0x00000000",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 6,
+      "id": "short-selector",
+      "initialSlot": "none",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x89535803",
+      "expected": {
+        "frameGasUsed": 6,
+        "returnData": "0x89535803",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 6,
+      "id": "known-selector-truncated",
+      "initialSlot": "none",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x",
+      "expected": {
+        "frameGasUsed": 0,
+        "returnData": "0x00000000",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 0,
+      "id": "empty-input",
+      "initialSlot": "none",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0xbead3f50",
+      "expected": {
+        "frameGasUsed": 3,
+        "returnData": "0x0000000000000000000000001111111111111111111111111111111111111111",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 3,
+      "id": "context-sender",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0x690b3a9d",
+      "expected": {
+        "frameGasUsed": 3,
+        "returnData": "0x0000000000000000000000002222222222222222222222222222222222222222",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 3,
+      "id": "context-payer",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0xdeadbeef",
+      "expected": {
+        "frameGasUsed": 0,
+        "returnData": "0x6fb1b0e9",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2300,
+      "id": "context-value-before-selector",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 1
+    },
+    {
+      "calldata": "0xdeadbeef",
+      "expected": {
+        "frameGasUsed": 0,
+        "returnData": "0xdeadbeef",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 0,
+      "id": "context-unknown-selector",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0x1234",
+      "expected": {
+        "frameGasUsed": 0,
+        "returnData": "0x00000000",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 0,
+      "id": "context-short-selector",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0x690b3a9d",
+      "expected": {
+        "frameGasUsed": 2,
+        "returnData": "0x",
+        "slotWarmAfter": false,
+        "status": "outOfGas"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2,
+      "id": "context-output-short-one",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0xbead3f50",
+      "expected": {
+        "frameGasUsed": 3,
+        "returnData": "0x0000000000000000000000003333333333333333333333333333333333333333",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 3,
+      "id": "ordinary-context-sender",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "ordinary",
+      "value": 0
+    },
+    {
+      "calldata": "0x690b3a9d",
+      "expected": {
+        "frameGasUsed": 3,
+        "returnData": "0x0000000000000000000000003333333333333333333333333333333333333333",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 3,
+      "id": "ordinary-context-payer",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "ordinary",
+      "value": 0
+    },
+    {
+      "calldata": "0xbead3f50a5",
+      "expected": {
+        "frameGasUsed": 3,
+        "returnData": "0x0000000000000000000000001111111111111111111111111111111111111111",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 3,
+      "id": "context-sender-trailing-1",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0x690b3a9dffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expected": {
+        "frameGasUsed": 3,
+        "returnData": "0x0000000000000000000000002222222222222222222222222222222222222222",
+        "slotWarmAfter": false,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 3,
+      "id": "context-payer-trailing-32",
+      "initialSlot": "none",
+      "target": "transactionContext",
+      "transaction": "native",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expected": {
+        "frameGasUsed": 2124,
+        "returnData": "0x0000000000000000000000000000000000000000000000000000000000000007",
+        "slotWarmAfter": true,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2124,
+      "id": "nonce-trailing-32-cold",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580300000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "expected": {
+        "frameGasUsed": 124,
+        "returnData": "0x0000000000000000000000000000000000000000000000000000000000000007",
+        "slotWarmAfter": true,
+        "status": "return"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 124,
+      "id": "nonce-trailing-32-warm",
+      "initialSlot": "warm",
+      "target": "nonceManager",
+      "value": 0
+    },
+    {
+      "calldata": "0x8953580301000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000007",
+      "expected": {
+        "frameGasUsed": 18,
+        "returnData": "0x89535803",
+        "slotWarmAfter": false,
+        "status": "revert"
+      },
+      "expectedSource": "base-dispatch",
+      "forwardedGas": 2118,
+      "id": "known-selector-invalid-address",
+      "initialSlot": "cold",
+      "target": "nonceManager",
+      "value": 0
+    }
+  ],
+  "prestate": {
+    "account": "0x1111111111111111111111111111111111111111",
+    "laneKey": 7,
+    "laneSequence": 7,
+    "maxKeySlotValue": 9,
+    "ordinaryOrigin": "0x3333333333333333333333333333333333333333",
+    "transactionPayer": "0x2222222222222222222222222222222222222222",
+    "transactionSender": "0x1111111111111111111111111111111111111111"
+  },
+  "version": 1
+}

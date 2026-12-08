@@ -78,6 +78,11 @@ impl OpReceiptBuilder for OpAlloyReceiptBuilder {
                     OpTxType::Eip1559 => OpReceiptEnvelope::Eip1559(receipt),
                     OpTxType::Eip7702 => OpReceiptEnvelope::Eip7702(receipt),
                     OpTxType::PostExec => OpReceiptEnvelope::PostExec(receipt),
+                    // [MANTLE] Reserve the deposit fallback for deposits. EIP-8430 requires a
+                    // phase-aware receipt.
+                    OpTxType::Eip8430 => {
+                        unreachable!("AA receipts require a committed phase count")
+                    }
                     OpTxType::Deposit => unreachable!(),
                 })
             }

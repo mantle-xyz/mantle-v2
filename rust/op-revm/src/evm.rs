@@ -13,6 +13,16 @@ use revm::{
     interpreter::{InterpreterResult, interpreter::EthInterpreter},
 };
 
+// [MANTLE] Keep RPC simulation separate from block execution.
+/// Origin of execution inputs accepted by this EVM instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eip8430ExecutionMode {
+    /// Block execution, including import and replay.
+    Consensus,
+    /// An EVM created by an RPC request simulation factory.
+    RpcSimulation,
+}
+
 /// Optimism EVM extends the [`Evm`] type with Optimism specific types and logic.
 #[derive(Debug, Clone)]
 pub struct OpEvm<
@@ -24,6 +34,7 @@ pub struct OpEvm<
 >(
     /// Inner EVM type.
     pub Evm<CTX, INSP, I, P, F>,
+    Eip8430ExecutionMode,
 );
 
 impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
@@ -31,13 +42,26 @@ impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
 {
     /// Create a new Optimism EVM.
     pub fn new(ctx: CTX, inspector: INSP) -> Self {
+        Self::new_for_mode(ctx, inspector, Eip8430ExecutionMode::Consensus)
+    }
+
+    // [MANTLE] Select simulation mode only from the RPC entry point.
+    /// Creates an isolated EVM for the request-based RPC simulation factory.
+    pub fn new_rpc_simulation(ctx: CTX, inspector: INSP) -> Self {
+        Self::new_for_mode(ctx, inspector, Eip8430ExecutionMode::RpcSimulation)
+    }
+
+    fn new_for_mode(ctx: CTX, inspector: INSP, mode: Eip8430ExecutionMode) -> Self {
         let spec: OpSpecId = ctx.cfg().spec().into();
-        Self(Evm::new_with_inspector(
-            ctx,
-            inspector,
-            EthInstructions::new_mainnet_with_spec(spec.into()),
-            OpPrecompiles::new_with_spec(spec),
-        ))
+        Self(
+            Evm::new_with_inspector(
+                ctx,
+                inspector,
+                EthInstructions::new_mainnet_with_spec(spec.into()),
+                OpPrecompiles::new_with_spec(spec),
+            ),
+            mode,
+        )
     }
 
     /// Consumes self and returns the inner context.
@@ -46,15 +70,31 @@ impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
     }
 }
 
+impl<CTX, INSP, I, P, F> OpEvm<CTX, INSP, I, P, F> {
+    /// Mode selected at construction and retained when wrapping inspectors.
+    pub const fn eip8430_execution_mode(&self) -> Eip8430ExecutionMode {
+        self.1
+    }
+
+    // [MANTLE] Preserve the native execution mode when replacing EVM components.
+    /// Changes the inner EVM representation while retaining its execution mode.
+    pub fn map_inner<OINSP, OP>(
+        self,
+        f: impl FnOnce(Evm<CTX, INSP, I, P, F>) -> Evm<CTX, OINSP, I, OP, F>,
+    ) -> OpEvm<CTX, OINSP, I, OP, F> {
+        OpEvm(f(self.0), self.1)
+    }
+}
+
 impl<CTX, INSP, I, P> OpEvm<CTX, INSP, I, P> {
     /// Consumed self and returns a new Evm type with given Inspector.
     pub fn with_inspector<OINSP>(self, inspector: OINSP) -> OpEvm<CTX, OINSP, I, P> {
-        OpEvm(self.0.with_inspector(inspector))
+        OpEvm(self.0.with_inspector(inspector), self.1)
     }
 
     /// Consumes self and returns a new Evm type with given Precompiles.
     pub fn with_precompiles<OP>(self, precompiles: OP) -> OpEvm<CTX, INSP, I, OP> {
-        OpEvm(self.0.with_precompiles(precompiles))
+        OpEvm(self.0.with_precompiles(precompiles), self.1)
     }
 
     /// Consumes self and returns the inner Inspector.
@@ -165,5 +205,23 @@ where
         ContextError<<<Self::Context as ContextTr>::Db as Database>::Error>,
     > {
         self.0.frame_return_result(result)
+    }
+}
+
+#[cfg(test)]
+mod native_eip8430_tests {
+    use super::*;
+    use crate::{DefaultOp, OpBuilder};
+    use revm::Context;
+
+    #[test]
+    fn execution_mode_follows_the_instance_and_its_inspector() {
+        let consensus = Context::op().build_op();
+        assert_eq!(consensus.eip8430_execution_mode(), Eip8430ExecutionMode::Consensus);
+        let inspected = Context::op().build_op_with_inspector(());
+        assert_eq!(inspected.eip8430_execution_mode(), Eip8430ExecutionMode::Consensus);
+        let simulated = OpEvm::new_rpc_simulation(Context::op(), ()).with_inspector(());
+        assert_eq!(simulated.eip8430_execution_mode(), Eip8430ExecutionMode::RpcSimulation);
+        assert_eq!(consensus.eip8430_execution_mode(), Eip8430ExecutionMode::Consensus);
     }
 }

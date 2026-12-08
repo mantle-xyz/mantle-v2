@@ -25,7 +25,8 @@ pub use api::{
     builder::OpBuilder,
     default_ctx::{DefaultOp, OpContext},
 };
-pub use evm::OpEvm;
+// [MANTLE] Expose the native execution mode to the node and proof consumers.
+pub use evm::{Eip8430ExecutionMode, OpEvm};
 pub use l1block::L1BlockInfo;
 pub use result::OpHaltReason;
 pub use spec::*;

@@ -3,6 +3,9 @@
 mod canonical;
 pub use canonical::decode_2718_canonical;
 
+// [MANTLE] Expose the EIP-8430 body, signature and validation module.
+pub mod eip8430;
+
 mod deposit;
 pub use deposit::{DepositTransaction, TxDeposit};
 

@@ -21,7 +21,8 @@ alloy-consensus = { workspace = true }
 alloy-primitives = { workspace = true }
 
 alloy-op-hardforks.workspace = true
-op-alloy = { workspace = true, features = ["consensus"] }
+# [MANTLE] Recover the payer from signed native input.
+op-alloy = { workspace = true, features = ["consensus", "k256"] }
 
 revm = { workspace = true }
 op-revm = { workspace = true }
@@ -32,6 +33,8 @@ auto_impl = { workspace = true }
 metrics = { workspace = true, optional = true }
 
 [dev-dependencies]
+# [MANTLE] Read the shared native reference vectors in converter tests.
+serde_json.workspace = true
 alloy-hardforks = { workspace = true }
 metrics-util = { workspace = true, features = ["debugging"] }
 revm-inspectors.workspace = true

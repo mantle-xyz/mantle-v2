@@ -54,6 +54,9 @@ pub enum OpTransactionError {
     MissingEnvelopedTx,
     /// Computed L1 cost cannot be represented in runtime gas arithmetic.
     TxL1CostOutOfRange,
+    // [MANTLE] Expose the fork-inactive error before native execution is enabled.
+    /// Native AA execution requires its activation fork.
+    NativeAaNotActive,
 }
 
 impl TransactionError for OpTransactionError {}
@@ -75,6 +78,7 @@ impl Display for OpTransactionError {
             Self::MissingEnvelopedTx => {
                 write!(f, "missing enveloped transaction bytes for non-deposit transaction")
             }
+            Self::NativeAaNotActive => f.write_str("native AA fork not active"),
             Self::TxL1CostOutOfRange => {
                 write!(f, "tx l1 cost is out of range for u64 gas arithmetic")
             }

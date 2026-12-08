@@ -16,6 +16,12 @@ use std::vec;
 /// Optimism Transaction trait.
 #[auto_impl(&, &mut, Box, Arc)]
 pub trait OpTxTr: Transaction {
+    // [MANTLE] Expose native material through the transaction trait.
+    /// Native AA execution input, if present.
+    fn eip8430_input(&self) -> Option<&Eip8430TxParts> {
+        None
+    }
+
     /// Enveloped transaction bytes.
     fn enveloped_tx(&self) -> Option<&Bytes>;
 
@@ -51,12 +57,59 @@ pub trait OpTxTr: Transaction {
     fn eth_tx_value(&self) -> Option<U256>;
 }
 
+// [MANTLE] Keep signed and RPC-only inputs distinct.
+/// Native AA inputs carried across execution-environment conversion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Eip8430TxParts {
+    /// Immutable signed transaction. The original bytes are in the enclosing transaction.
+    Signed(op_alloy_consensus::SignedEip8430),
+    /// RPC-only material with the sender and payer resolved for this request.
+    Simulation {
+        /// Unsigned request body.
+        body: op_alloy_consensus::TxEip8430,
+        /// Sender selected by the request converter.
+        sender: Address,
+        /// Payment identity, preserving whether it was determined by the request.
+        payer: Eip8430SimulationPayer,
+    },
+}
+
+/// Known or still-open payer in an unsigned simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Eip8430SimulationPayer {
+    /// Payer provided by the request or recovered from payer authentication.
+    Known(Address),
+    /// Open payer without a co-signature.
+    Unspecified,
+}
+
+impl Eip8430SimulationPayer {
+    /// Identity exposed to simulated calls. Unspecified payers skip the fee-balance check.
+    pub fn address(self) -> Address {
+        match self {
+            Self::Known(address) => address,
+            Self::Unspecified => {
+                revm::primitives::address!("0000000000000000000000000000000000008130")
+            }
+        }
+    }
+}
+
 /// Optimism transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct OpTransaction<T: Transaction> {
     /// Base transaction fields.
     pub base: T,
+    // [MANTLE] Share the optional native input and preserve the existing serialized key.
+    /// Native AA material; ordinary transactions omit this field.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, rename = "aa", skip_serializing_if = "Option::is_none")
+    )]
+    pub eip8430: Option<std::sync::Arc<Eip8430TxParts>>,
     /// An enveloped EIP-2718 typed transaction
     ///
     /// This is used to compute the L1 tx cost using the L1 block info, as
@@ -76,7 +129,12 @@ impl<T: Transaction> AsRef<T> for OpTransaction<T> {
 impl<T: Transaction> OpTransaction<T> {
     /// Create a new Optimism transaction.
     pub fn new(base: T) -> Self {
-        Self { base, enveloped_tx: None, deposit: DepositTransactionParts::default() }
+        Self {
+            base,
+            eip8430: None,
+            enveloped_tx: None,
+            deposit: DepositTransactionParts::default(),
+        }
     }
 }
 
@@ -91,6 +149,7 @@ impl Default for OpTransaction<TxEnv> {
     fn default() -> Self {
         Self {
             base: TxEnv::default(),
+            eip8430: None,
             enveloped_tx: Some(vec![0x00].into()),
             deposit: DepositTransactionParts::default(),
         }
@@ -210,6 +269,9 @@ impl<T: Transaction> Transaction for OpTransaction<T> {
 }
 
 impl<T: Transaction> OpTxTr for OpTransaction<T> {
+    fn eip8430_input(&self) -> Option<&Eip8430TxParts> {
+        self.eip8430.as_deref()
+    }
     fn enveloped_tx(&self) -> Option<&Bytes> {
         self.enveloped_tx.as_ref()
     }
@@ -334,7 +396,12 @@ impl OpTransactionBuilder {
 
         let base = self.base.build_fill();
 
-        OpTransaction { base, enveloped_tx: self.enveloped_tx, deposit: self.deposit }
+        OpTransaction {
+            base,
+            eip8430: None,
+            enveloped_tx: self.enveloped_tx,
+            deposit: self.deposit,
+        }
     }
 
     /// Build the [`OpTransaction`] instance, return error if the transaction is not valid.
@@ -360,7 +427,12 @@ impl OpTransactionBuilder {
 
         let base = self.base.build()?;
 
-        Ok(OpTransaction { base, enveloped_tx: self.enveloped_tx, deposit: self.deposit })
+        Ok(OpTransaction {
+            base,
+            eip8430: None,
+            enveloped_tx: self.enveloped_tx,
+            deposit: self.deposit,
+        })
     }
 }
 
@@ -390,9 +462,29 @@ mod tests {
         primitives::{Address, B256},
     };
 
+    #[cfg(feature = "serde")]
+    #[test]
+    fn eip8430_parts_preserve_the_serialized_aa_field() {
+        let mut tx = OpTransaction::<TxEnv>::default();
+        let ordinary = serde_json::to_value(&tx).unwrap();
+        assert!(ordinary.get("aa").is_none());
+        assert_eq!(tx, serde_json::from_value(ordinary).unwrap());
+
+        tx.eip8430 = Some(std::sync::Arc::new(Eip8430TxParts::Simulation {
+            body: op_alloy_consensus::TxEip8430::default(),
+            sender: Address::ZERO,
+            payer: Eip8430SimulationPayer::Unspecified,
+        }));
+        let encoded = serde_json::to_value(&tx).unwrap();
+        assert!(encoded["aa"]["Simulation"].is_object());
+        assert!(encoded.get("eip8430").is_none());
+        assert_eq!(tx, serde_json::from_value(encoded).unwrap());
+    }
+
     #[test]
     fn test_deposit_transaction_fields() {
         let op_tx = OpTransaction {
+            eip8430: None,
             base: TxEnv {
                 tx_type: DEPOSIT_TRANSACTION_TYPE,
                 gas_limit: 10,
@@ -423,6 +515,7 @@ mod tests {
     #[test]
     fn test_eth_value_filtering() {
         let op_tx = OpTransaction {
+            eip8430: None,
             base: TxEnv::default(),
             enveloped_tx: None,
             deposit: DepositTransactionParts {

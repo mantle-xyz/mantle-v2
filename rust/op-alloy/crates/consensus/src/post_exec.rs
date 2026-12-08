@@ -481,6 +481,11 @@ impl IsTyped2718 for TxPostExec {
 }
 
 impl RlpEcdsaEncodableTx for TxPostExec {
+    // [MANTLE] PostExec envelope hashes exclude the single-signature API's placeholder.
+    fn tx_hash_with_type(&self, _: &alloy_primitives::Signature, _: u8) -> TxHash {
+        self.tx_hash()
+    }
+
     fn rlp_encoded_fields_length(&self) -> usize {
         self.input.len()
     }

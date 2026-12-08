@@ -49,6 +49,27 @@ impl TryFrom<AnyRpcTransaction> for OpTxEnvelope {
             AnyTxEnvelope::Ethereum(tx) => Self::try_from_eth_envelope(tx).map_err(|_| {
                 ConversionError::Custom("unable to convert from ethereum type".to_string())
             }),
+            // [MANTLE] Recognize 0x79 in generic RPC envelopes and check the sender when recovery
+            // is enabled.
+            AnyTxEnvelope::Unknown(tx) if u8::from(tx.inner.ty) == crate::EIP8430_TX_TYPE_ID => {
+                let signed: crate::SignedEip8430 = tx
+                    .inner
+                    .fields
+                    .deserialize_into()
+                    .map_err(|err| ConversionError::Custom(err.to_string()))?;
+                #[cfg(feature = "k256")]
+                if signed
+                    .authorize()
+                    .map_err(|err| ConversionError::Custom(err.to_string()))?
+                    .sender() !=
+                    from
+                {
+                    return Err(ConversionError::Custom(
+                        "AA signer differs from RPC from".to_string(),
+                    ));
+                }
+                Ok(Self::Eip8430(signed))
+            }
             AnyTxEnvelope::Unknown(mut tx) => {
                 // Re-insert `from` field which was consumed by outer `Transaction`.
                 // Ref hack in op-alloy <https://github.com/alloy-rs/op-alloy/blob/7d50b698631dd73f8d20f9f60ee78cd0597dc278/crates/rpc-types/src/transaction.rs#L236-L237>

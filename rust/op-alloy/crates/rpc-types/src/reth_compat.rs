@@ -10,7 +10,6 @@
 //! The traits themselves moved from `reth-rpc-convert` to the published `reth-rpc-traits`
 //! crate, so the impls now target `reth-rpc-traits` types. The logic is identical to upstream.
 
-use alloy_consensus::SignableTransaction;
 use alloy_primitives::Address;
 use alloy_signer::Signature;
 use core::convert::Infallible;
@@ -36,6 +35,14 @@ impl<T: OpTransaction + alloy_consensus::Transaction> FromConsensusTx<T> for cra
 
 impl TryIntoSimTx<OpTxEnvelope> for OpTransactionRequest {
     fn try_into_sim_tx(self) -> Result<OpTxEnvelope, alloy_consensus::error::ValueError<Self>> {
+        // [MANTLE] Route unsigned simulations to the native converter and propagate
+        // single-signature build errors.
+        if self.is_eip8430() {
+            return Err(alloy_consensus::error::ValueError::new(
+                self,
+                "AA simulation requires the native request converter",
+            ));
+        }
         let tx = self.build_typed_tx().map_err(|request| {
             alloy_consensus::error::ValueError::new(request, "Required fields missing")
         })?;
@@ -43,7 +50,7 @@ impl TryIntoSimTx<OpTxEnvelope> for OpTransactionRequest {
         // Create an empty signature for the transaction.
         let signature = Signature::new(Default::default(), Default::default(), false);
 
-        Ok(tx.into_signed(signature).into())
+        tx.into_envelope(signature).map_err(|_| unreachable!("AA handled above"))
     }
 }
 
@@ -62,6 +69,8 @@ impl SignableTxRequest<OpTxEnvelope> for OpTransactionRequest {
 
         let signature = signer.sign_transaction(&mut tx).await?;
 
-        Ok(tx.into_signed(signature).into())
+        // [MANTLE] Route unsigned simulations to the native converter and propagate
+        // single-signature build errors.
+        tx.into_envelope(signature).map_err(|_| SignTxRequestError::InvalidTransactionRequest)
     }
 }

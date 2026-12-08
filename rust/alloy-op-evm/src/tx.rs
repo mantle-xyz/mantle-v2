@@ -1,5 +1,9 @@
 //! [`OpTx`] newtype wrapper around [`OpTransaction<TxEnv>`].
 
+// [MANTLE] Keep EIP-8430 conversion shared with the Kona proof client.
+mod eip8430;
+pub use eip8430::{Eip8430InputError, signed_eip8430_tx_env, simulation_eip8430_tx_env};
+
 use crate::block::OpTxEnv;
 use alloy_consensus::{
     Signed, Transaction, TxEip1559, TxEip2930, TxEip4844, TxEip4844Variant, TxEip7702, TxLegacy,
@@ -159,6 +163,9 @@ impl revm::handler::SystemCallTx for OpTx {
 }
 
 impl op_revm::transaction::OpTxTr for OpTx {
+    fn eip8430_input(&self) -> Option<&op_revm::transaction::Eip8430TxParts> {
+        self.0.eip8430.as_deref()
+    }
     fn enveloped_tx(&self) -> Option<&Bytes> {
         self.0.enveloped_tx()
     }
@@ -194,6 +201,9 @@ impl FromRecoveredTx<OpTxEnvelope> for OpTx {
 impl FromTxWithEncoded<OpTxEnvelope> for OpTx {
     fn from_encoded_tx(tx: &OpTxEnvelope, caller: Address, encoded: Bytes) -> Self {
         match tx {
+            // [MANTLE] Dispatch native transactions to the signed converter and omit native parts
+            // from other transaction types.
+            OpTxEnvelope::Eip8430(tx) => Self(signed_eip8430_tx_env(tx, caller, encoded)),
             OpTxEnvelope::Legacy(tx) => Self::from_encoded_tx(tx, caller, encoded),
             OpTxEnvelope::Eip1559(tx) => Self::from_encoded_tx(tx, caller, encoded),
             OpTxEnvelope::Eip2930(tx) => Self::from_encoded_tx(tx, caller, encoded),
@@ -228,6 +238,7 @@ macro_rules! impl_from_tx {
                     let base = TxEnv::from_recovered_tx(tx, caller);
                     Self(OpTransaction {
                         base,
+                        eip8430:None,
                         enveloped_tx: Some(encoded),
                         deposit: Default::default(),
                     })
@@ -260,7 +271,12 @@ impl<T> FromTxWithEncoded<Signed<TxEip4844Variant<T>>> for OpTx {
 impl<T> FromTxWithEncoded<TxEip4844Variant<T>> for OpTx {
     fn from_encoded_tx(tx: &TxEip4844Variant<T>, caller: Address, encoded: Bytes) -> Self {
         let base = TxEnv::from_recovered_tx(tx, caller);
-        Self(OpTransaction { base, enveloped_tx: Some(encoded), deposit: Default::default() })
+        Self(OpTransaction {
+            base,
+            eip8430: None,
+            enveloped_tx: Some(encoded),
+            deposit: Default::default(),
+        })
     }
 }
 
@@ -283,7 +299,7 @@ impl FromTxWithEncoded<TxDeposit> for OpTx {
             eth_value: (!tx.eth_value.is_zero()).then_some(tx.eth_value),
             eth_tx_value: tx.eth_tx_value,
         };
-        Self(OpTransaction { base, enveloped_tx: Some(encoded), deposit })
+        Self(OpTransaction { base, eip8430: None, enveloped_tx: Some(encoded), deposit })
     }
 }
 
@@ -297,7 +313,12 @@ impl FromRecoveredTx<TxPostExec> for OpTx {
 impl FromTxWithEncoded<TxPostExec> for OpTx {
     fn from_encoded_tx(tx: &TxPostExec, caller: Address, encoded: Bytes) -> Self {
         let base = post_exec_tx_env(tx, caller);
-        Self(OpTransaction { base, enveloped_tx: Some(encoded), deposit: Default::default() })
+        Self(OpTransaction {
+            base,
+            eip8430: None,
+            enveloped_tx: Some(encoded),
+            deposit: Default::default(),
+        })
     }
 }
 
