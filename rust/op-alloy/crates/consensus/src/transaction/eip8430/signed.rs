@@ -288,6 +288,15 @@ impl SignedEip8430 {
         )
     }
 
+    /// Resolves the payer of an already verified transaction using its recovered sender.
+    pub fn resolved_payer(&self, sender: Address) -> Result<Address, AuthorizationError> {
+        match self.tx.payer {
+            Payer::SelfPay => Ok(sender),
+            Payer::Named(named) => Ok(named.address()),
+            Payer::Open => Self::recover_open_payer(&self.tx, sender, &self.payer_auth),
+        }
+    }
+
     /// Checks both signatures using their respective signing domains.
     pub fn authorize(&self) -> Result<AuthorizedEip8430<'_>, AuthorizationError> {
         let sender = self.recover_sender(true)?;

@@ -1062,7 +1062,7 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `op-alloy/crates/consensus/src/transaction/tx_type.rs` | Include 0x79 in the type list and its display representation. |
 | `op-alloy/crates/consensus/src/transaction/typed.rs` | Build the native typed body and restrict conversions that assume one Ethereum signature. |
 | `op-alloy/crates/network/src/lib.rs` | Choose the EIP-8430 builder and validate its required request fields. |
-| `op-alloy/crates/rpc-types/src/receipt.rs` | Carry committed phases when converting an RPC receipt into a consensus envelope. |
+| `op-alloy/crates/rpc-types/src/receipt.rs` | Expose the resolved gas payer in native RPC receipts. Carry committed phases when converting to the consensus envelope. |
 | `op-alloy/crates/rpc-types/src/reth_compat.rs` | Route unsigned simulations to the native converter and propagate single-signature build errors. |
 | `op-alloy/crates/rpc-types/src/transaction.rs` | Bind the RPC sender to the authorized envelope and test the public JSON representation. |
 | `op-alloy/crates/rpc-types/src/transaction/request.rs` | Keep a flat RPC object, delegate native request construction, and preserve both authentication fields. |

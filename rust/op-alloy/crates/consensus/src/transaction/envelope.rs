@@ -60,6 +60,12 @@ pub trait OpTransaction {
 
     /// Returns `Some` if the transaction is a post-exec transaction.
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>>;
+
+    // [MANTLE] Expose both authorizations to native receipt formatters.
+    /// Returns the signed EIP-8430 transaction when supported by this envelope.
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        None
+    }
 }
 
 impl OpTransaction for OpTxEnvelope {
@@ -73,6 +79,13 @@ impl OpTransaction for OpTxEnvelope {
 
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>> {
         self.as_post_exec()
+    }
+
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        match self {
+            Self::Eip8430(tx) => Some(tx),
+            _ => None,
+        }
     }
 }
 
@@ -92,6 +105,10 @@ impl<T: OpTransaction> OpTransaction for alloy_consensus::transaction::Recovered
 
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>> {
         self.inner().as_post_exec()
+    }
+
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        self.inner().as_eip8430()
     }
 }
 
@@ -118,6 +135,13 @@ where
         match self {
             Self::BuiltIn(b) => b.as_post_exec(),
             Self::Other(t) => t.as_post_exec(),
+        }
+    }
+
+    fn as_eip8430(&self) -> Option<&SignedEip8430> {
+        match self {
+            Self::BuiltIn(b) => b.as_eip8430(),
+            Self::Other(t) => t.as_eip8430(),
         }
     }
 }

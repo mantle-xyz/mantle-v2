@@ -246,6 +246,11 @@ impl<T: OpTransaction> OpTransaction for Transaction<T> {
     fn as_post_exec(&self) -> Option<&Sealed<TxPostExec>> {
         self.inner.as_ref().as_post_exec()
     }
+
+    // [MANTLE] Forward access to the signed body through RPC transaction wrappers.
+    fn as_eip8430(&self) -> Option<&op_alloy_consensus::SignedEip8430> {
+        self.inner.as_ref().as_eip8430()
+    }
 }
 
 mod tx_serde {

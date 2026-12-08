@@ -22,6 +22,10 @@ pub struct OpTransactionReceipt {
     /// Per-transaction gas refund from post-exec block-level warming.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "alloy_serde::quantity::opt")]
     pub op_gas_refund: Option<u64>,
+    // [MANTLE] Publish the resolved payer alongside the native receipt's committed phase count.
+    /// Actual gas payer of an included EIP-8430 transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<alloy_primitives::Address>,
 }
 
 impl alloy_network_primitives::ReceiptResponse for OpTransactionReceipt {

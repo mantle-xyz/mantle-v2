@@ -45,6 +45,7 @@ fn p0_signed_transactions() {
             let verified = tx.authorize().unwrap();
             assert_eq!(verified.sender(), field::<Address>(row, "resolvedSender"), "{id}");
             assert_eq!(verified.payer(), field::<Address>(row, "resolvedPayer"), "{id}");
+            assert_eq!(tx.resolved_payer(verified.sender()).unwrap(), verified.payer(), "{id}");
             assert_eq!(tx.recover_signer().unwrap(), verified.sender(), "{id}");
             let expected_nonce = match body.nonce_key {
                 U256::ZERO => NonceMode::Account,
