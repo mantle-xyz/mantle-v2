@@ -2,7 +2,7 @@
 
 use core::fmt::Debug;
 
-use super::{AaReceipt, OpDepositReceipt, OpTxReceipt};
+use super::{Eip8430Receipt, OpDepositReceipt, OpTxReceipt};
 use crate::{OpReceiptEnvelope, OpTxType};
 use alloc::vec::Vec;
 use alloy_consensus::{
@@ -47,9 +47,10 @@ pub enum OpReceipt<T = Log> {
     /// Deposit receipt
     #[cfg_attr(feature = "serde", serde(rename = "0x7e", alias = "0x7E"))]
     Deposit(OpDepositReceipt<T>),
+    // [MANTLE] Keep the native phase count with its receipt.
     /// Native AA receipt with its committed phase count.
     #[cfg_attr(feature = "serde", serde(rename = "0x79"))]
-    Eip8430(AaReceipt<T>),
+    Eip8430(Eip8430Receipt<T>),
 }
 
 impl<T> OpReceipt<T> {
@@ -300,7 +301,7 @@ impl<T> OpReceipt<T> {
             OpTxType::Eip2930 => Ok(Self::Eip2930(Receipt { status, cumulative_gas_used, logs })),
             OpTxType::Eip1559 => Ok(Self::Eip1559(Receipt { status, cumulative_gas_used, logs })),
             OpTxType::Eip7702 => Ok(Self::Eip7702(Receipt { status, cumulative_gas_used, logs })),
-            OpTxType::Eip8430 => Ok(Self::Eip8430(AaReceipt::new(
+            OpTxType::Eip8430 => Ok(Self::Eip8430(Eip8430Receipt::new(
                 Receipt { status, cumulative_gas_used, logs },
                 u64::decode(buf)?,
             ))),
@@ -522,6 +523,7 @@ impl<T> From<ReceiptWithBloom<OpReceipt<T>>> for OpReceiptEnvelope<T> {
 
 /// Bincode-compatible serde implementations for opreceipt type.
 #[cfg(all(feature = "serde", feature = "serde-bincode-compat"))]
+// [MANTLE] Append the native bincode variant after the existing discriminants.
 pub(crate) mod serde_bincode_compat {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_with::{DeserializeAs, SerializeAs};
@@ -578,7 +580,7 @@ pub(crate) mod serde_bincode_compat {
     impl<'a> From<OpReceipt<'a>> for super::OpReceipt {
         fn from(value: OpReceipt<'a>) -> Self {
             match value {
-                OpReceipt::Eip8430(r, n) => Self::Eip8430(crate::AaReceipt::new(r.into(), n)),
+                OpReceipt::Eip8430(r, n) => Self::Eip8430(crate::Eip8430Receipt::new(r.into(), n)),
                 OpReceipt::Legacy(receipt) => Self::Legacy(receipt.into()),
                 OpReceipt::Eip2930(receipt) => Self::Eip2930(receipt.into()),
                 OpReceipt::Eip1559(receipt) => Self::Eip1559(receipt.into()),

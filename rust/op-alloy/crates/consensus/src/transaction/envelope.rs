@@ -40,6 +40,7 @@ pub enum OpTxEnvelope {
         deserialize_with = "crate::post_exec::serde_post_exec_tx_rpc_de"
     )]
     PostExec(Sealed<TxPostExec>),
+    // [MANTLE] Dispatch 0x79 to its dual-authorization envelope.
     /// Native AA transaction carrying sender and payer authentication.
     #[envelope(ty = 0x79, typed = TxEip8430)]
     #[serde(serialize_with = "crate::transaction::eip8430::serialize_envelope")]
@@ -258,6 +259,7 @@ impl TryFrom<OpTxEnvelope> for alloy_rpc_types_eth::TransactionRequest {
 }
 
 impl OpTxEnvelope {
+    // [MANTLE] Limit the single-signature constructor to representable native transactions.
     /// Creates a new enveloped transaction from the given transaction, signature and hash.
     ///
     /// Caution: This assumes the given hash is the correct transaction hash.
@@ -400,6 +402,7 @@ impl OpTxEnvelope {
     /// them out of sync with [`TxPostExec::payload`]. Rebuild the transaction with
     /// [`TxPostExec::new`] if you need to restore that invariant after mutating the input.
     #[doc(hidden)]
+    // [MANTLE] Native call data belongs to individual phases.
     pub const fn input_mut(&mut self) -> Option<&mut Bytes> {
         Some(match self {
             Self::Eip8430(_) => return None,
@@ -703,18 +706,19 @@ pub mod serde_bincode_compat {
         },
         /// Full canonical AA encoding.
         Eip8430(
-            #[serde(serialize_with = "encode_aa", deserialize_with = "decode_aa")]
+            #[serde(serialize_with = "encode_eip8430", deserialize_with = "decode_eip8430")]
             alloc::borrow::Cow<'a, crate::SignedEip8430>,
         ),
     }
 
-    fn encode_aa<S: Serializer>(
+    // [MANTLE] Persist canonical native bytes through bincode.
+    fn encode_eip8430<S: Serializer>(
         tx: &crate::SignedEip8430,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         serializer.serialize_bytes(&tx.encoded_2718())
     }
-    fn decode_aa<'a, 'de, D: Deserializer<'de>>(
+    fn decode_eip8430<'a, 'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<alloc::borrow::Cow<'a, crate::SignedEip8430>, D::Error> {
         let bytes = alloy_primitives::Bytes::deserialize(deserializer)?;

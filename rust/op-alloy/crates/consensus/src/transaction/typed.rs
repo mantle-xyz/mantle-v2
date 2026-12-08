@@ -40,6 +40,7 @@ impl From<TxDeposit> for OpTypedTransaction {
     }
 }
 
+// [MANTLE] Represent the native body in typed transactions.
 impl From<TxEip8430> for OpTypedTransaction {
     fn from(tx: TxEip8430) -> Self {
         Self::Eip8430(tx)
@@ -75,6 +76,7 @@ impl<Eip4844> TryFrom<OpTypedTransaction> for EthereumTypedTransaction<Eip4844> 
 }
 
 #[cfg(feature = "alloy-compat")]
+// [MANTLE] Reject native transactions when an Ethereum-only request is required.
 impl TryFrom<OpTypedTransaction> for alloy_rpc_types_eth::TransactionRequest {
     type Error = ValueError<OpTypedTransaction>;
     fn try_from(tx: OpTypedTransaction) -> Result<Self, Self::Error> {
@@ -166,6 +168,7 @@ impl OpTypedTransaction {
         matches!(self, Self::Deposit(_))
     }
 
+    // [MANTLE] Check which native transactions a single signature can represent.
     /// Builds an envelope for variants accepting a single signature.
     pub fn into_envelope(self, signature: Signature) -> Result<OpTxEnvelope, SingleSignatureError> {
         OpTxEnvelope::new_unhashed(self, signature)

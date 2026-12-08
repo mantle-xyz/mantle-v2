@@ -146,8 +146,9 @@ impl PostExecRefundInspector for FixedRefundPolicy {
     }
 }
 
+// [MANTLE] Exercise the pre-commit guard and reuse the sender nonce after rejection.
 #[test]
-fn aa_execution_without_a_phase_count_cannot_commit_a_receipt() {
+fn eip8430_execution_without_a_phase_count_cannot_commit_a_receipt() {
     use op_alloy::consensus::{SignedEip8430, TxEip8430};
     let mut db = prepare_observer_db();
     let builder = OpAlloyReceiptBuilder::default();
@@ -158,8 +159,8 @@ fn aa_execution_without_a_phase_count_cannot_commit_a_receipt() {
     let workload = observer_test_tx();
     let env = crate::OpTx::from_recovered_tx(workload.inner(), workload.signer());
     let body = TxEip8430 { gas_limit: env.base.gas_limit, ..Default::default() };
-    let aa = OpTxEnvelope::from(SignedEip8430::new(body, Bytes::new(), Bytes::new()));
-    let tx = Recovered::new_unchecked(aa, workload.signer());
+    let eip8430 = OpTxEnvelope::from(SignedEip8430::new(body, Bytes::new(), Bytes::new()));
+    let tx = Recovered::new_unchecked(eip8430, workload.signer());
     let err = executor.execute_transaction((env, tx)).unwrap_err();
     assert!(matches!(err, BlockExecutionError::Internal(InternalBlockExecutionError::Other(_))));
     assert!(err.to_string().contains("AA execution result lacks committed phase count"));

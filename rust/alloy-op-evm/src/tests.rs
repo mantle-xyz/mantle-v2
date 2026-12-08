@@ -174,7 +174,8 @@ fn transact_raw_rejects_mainnet_chain_id_on_other_chain() {
     let mut evm = lagoon_test_evm_on_chain_901(EmptyDB::default());
 
     let stale_chain_id_tx = OpTx(OpTransaction {
-        aa: None,
+        // [MANTLE] Construct legacy and deposit test environments without EIP-8430 material.
+        eip8430: None,
         base: TxEnv { gas_limit: 100_000, ..Default::default() },
         enveloped_tx: Some(Bytes::new()),
         deposit: Default::default(),
@@ -338,7 +339,8 @@ fn deposit_above_tx_gas_limit_cap_receives_the_full_gas_limit() {
         .create_evm(db, EvmEnv::new(cfg, BlockEnv { gas_limit: 60_000_000, ..Default::default() }));
 
     let deposit = OpTx(OpTransaction {
-        aa: None,
+        // [MANTLE] Construct legacy and deposit test environments without EIP-8430 material.
+        eip8430: None,
         base: TxEnv {
             gas_limit: DEPOSIT_GAS_LIMIT,
             kind: TxKind::Call(target),

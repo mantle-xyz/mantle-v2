@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
+# [MANTLE] Use consensus types in production to retain the signed input for authorization and
+# raw-byte binding.
 op-alloy-consensus.workspace = true
 # revm
 revm = { workspace = true, features = ["serde"] }

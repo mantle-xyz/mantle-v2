@@ -4,14 +4,17 @@ use alloy_consensus::{
 };
 use alloy_eips::eip7702::SignedAuthorization;
 use alloy_network_primitives::TransactionBuilder7702;
+use alloy_primitives::{Address, Signature, TxKind, U256};
 #[cfg(feature = "std")]
-use alloy_primitives::ChainId;
-use alloy_primitives::{Address, Bytes, Signature, TxKind, U256};
+use alloy_primitives::{Bytes, ChainId};
 use alloy_rpc_types_eth::{AccessList, TransactionInput, TransactionRequest};
 use op_alloy_consensus::{
     OpTxEnvelope, OpTypedTransaction, POST_EXEC_TX_TYPE_ID, TxDeposit, TxPostExec,
 };
 use serde::{Deserialize, Serialize};
+
+// [MANTLE] Keep EIP-8430 RPC fields flat on the wire and allocate them only when used.
+mod eip8430;
 
 /// Builder for [`OpTypedTransaction`].
 #[derive(
@@ -31,108 +34,21 @@ pub struct OpTransactionRequest {
     #[as_ref]
     #[as_mut]
     standard: TransactionRequest,
-    #[serde(flatten)]
-    aa: AaFields,
-}
-
-use op_alloy_consensus::{
-    EIP8430_TX_TYPE_ID, TxEip8430,
-    transaction::eip8430::{AccountChange, BoundedList, Call, Payer},
-};
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AaFields {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sender: Option<Address>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    nonce_key: Option<U256>,
-    #[serde(default, with = "alloy_serde::quantity::opt", skip_serializing_if = "Option::is_none")]
-    valid_after: Option<u64>,
-    #[serde(default, with = "alloy_serde::quantity::opt", skip_serializing_if = "Option::is_none")]
-    valid_before: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    account_changes: Option<BoundedList<AccountChange, 1>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    calls: Option<BoundedList<Vec<Call>, 1024>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    metadata: Option<Bytes>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    payer: Option<Payer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sender_auth: Option<Bytes>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    payer_auth: Option<Bytes>,
+    #[serde(
+        flatten,
+        deserialize_with = "eip8430::deserialize_fields",
+        skip_serializing_if = "Option::is_none"
+    )]
+    eip8430: Option<alloc::boxed::Box<eip8430::Eip8430Fields>>,
 }
 
 impl From<TransactionRequest> for OpTransactionRequest {
     fn from(standard: TransactionRequest) -> Self {
-        Self { standard, aa: AaFields::default() }
-    }
-}
-
-impl From<TxEip8430> for OpTransactionRequest {
-    fn from(body: TxEip8430) -> Self {
-        Self {
-            standard: TransactionRequest {
-                transaction_type: Some(EIP8430_TX_TYPE_ID),
-                chain_id: Some(body.chain_id),
-                nonce: Some(body.nonce_sequence),
-                gas: Some(body.gas_limit),
-                max_fee_per_gas: Some(body.max_fee_per_gas),
-                max_priority_fee_per_gas: Some(body.max_priority_fee_per_gas),
-                ..Default::default()
-            },
-            aa: AaFields {
-                sender: body.sender,
-                nonce_key: Some(body.nonce_key),
-                valid_after: Some(body.valid_after),
-                valid_before: Some(body.valid_before),
-                account_changes: Some(body.account_changes),
-                calls: Some(body.calls),
-                metadata: Some(body.metadata),
-                payer: Some(body.payer),
-                ..Default::default()
-            },
-        }
+        Self { standard, eip8430: None }
     }
 }
 
 impl OpTransactionRequest {
-    /// Wire authentication supplied by the caller, before simulation substitutes fee placeholders.
-    pub fn aa_authentication(&self) -> (Option<&Bytes>, Option<&Bytes>) {
-        (self.aa.sender_auth.as_ref(), self.aa.payer_auth.as_ref())
-    }
-
-    /// Whether the request selects an AA transaction or supplies AA-only fields.
-    pub fn is_aa(&self) -> bool {
-        self.standard.transaction_type == Some(EIP8430_TX_TYPE_ID) || self.aa != AaFields::default()
-    }
-
-    /// Returns missing or incompatible fields for building a signed AA body.
-    pub fn aa_missing_keys(&self) -> Vec<&'static str> {
-        let mut missing = Vec::new();
-        for (ok, name) in [
-            (self.standard.transaction_type.is_none_or(|t| t == EIP8430_TX_TYPE_ID), "type"),
-            (self.standard.chain_id.is_some(), "chainId"),
-            (self.standard.nonce.is_some(), "nonce"),
-            (self.standard.gas.is_some(), "gas"),
-            (self.standard.max_fee_per_gas.is_some(), "maxFeePerGas"),
-            (self.standard.max_priority_fee_per_gas.is_some(), "maxPriorityFeePerGas"),
-            (self.aa.nonce_key.is_some(), "nonceKey"),
-            (self.aa.valid_after.is_some(), "validAfter"),
-            (self.aa.valid_before.is_some(), "validBefore"),
-            (self.aa.calls.is_some(), "calls"),
-            (self.aa.account_changes.is_some(), "accountChanges"),
-            (self.aa.metadata.is_some(), "metadata"),
-        ] {
-            if !ok {
-                missing.push(name);
-            }
-        }
-        missing
-    }
-
     /// Sets the `from` field in the call to the provided address
     #[inline]
     pub const fn from(mut self, from: Address) -> Self {
@@ -202,26 +118,8 @@ impl OpTransactionRequest {
     /// Note that EIP-4844 transactions are not supported by Optimism and will be converted into
     /// EIP-1559 transactions.
     pub fn build_typed_tx(self) -> Result<OpTypedTransaction, Self> {
-        if self.is_aa() {
-            if !self.aa_missing_keys().is_empty() {
-                return Err(self);
-            }
-            let tx = TxEip8430 {
-                chain_id: self.standard.chain_id.unwrap(),
-                nonce_sequence: self.standard.nonce.unwrap(),
-                gas_limit: self.standard.gas.unwrap(),
-                max_fee_per_gas: self.standard.max_fee_per_gas.unwrap(),
-                max_priority_fee_per_gas: self.standard.max_priority_fee_per_gas.unwrap(),
-                sender: self.aa.sender,
-                nonce_key: self.aa.nonce_key.unwrap(),
-                valid_after: self.aa.valid_after.unwrap(),
-                valid_before: self.aa.valid_before.unwrap(),
-                account_changes: self.aa.account_changes.unwrap(),
-                calls: self.aa.calls.unwrap(),
-                metadata: self.aa.metadata.unwrap(),
-                payer: self.aa.payer.unwrap_or_default(),
-            };
-            return Ok(tx.into());
+        if self.is_eip8430() {
+            return self.build_eip8430();
         }
         let tx =
             self.standard.build_typed_tx().map_err(<Self as From<TransactionRequest>>::from)?;
@@ -251,7 +149,7 @@ impl OpTransactionRequest {
 impl TryFrom<OpTransactionRequest> for TransactionRequest {
     type Error = OpTransactionRequest;
     fn try_from(value: OpTransactionRequest) -> Result<Self, Self::Error> {
-        if value.is_aa() {
+        if value.is_eip8430() {
             return Err(value);
         }
         Ok(value.standard)
@@ -347,21 +245,9 @@ impl From<OpTxEnvelope> for OpTransactionRequest {
             OpTxEnvelope::Deposit(tx) => tx.into(),
             OpTxEnvelope::PostExec(tx) => tx.into_inner().into(),
             OpTxEnvelope::Legacy(tx) => tx.into(),
-            OpTxEnvelope::Eip8430(tx) => {
-                let sender_auth = tx.sender_auth().clone();
-                let payer_auth = tx.payer_auth().clone();
-                #[cfg(feature = "k256")]
-                let from =
-                    alloy_consensus::transaction::SignerRecoverable::recover_signer(&tx).ok();
-                let mut request: Self = tx.into_body().into();
-                request.aa.sender_auth = Some(sender_auth);
-                request.aa.payer_auth = Some(payer_auth);
-                #[cfg(feature = "k256")]
-                {
-                    request.standard.from = from;
-                }
-                request
-            }
+            // [MANTLE] Keep a flat RPC object, delegate native request construction, and preserve
+            // both authentication fields.
+            OpTxEnvelope::Eip8430(tx) => tx.into(),
         }
     }
 }

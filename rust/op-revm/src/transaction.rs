@@ -4,7 +4,8 @@ pub mod bvm_eth;
 pub mod deposit;
 pub mod error;
 
-pub use abstraction::{AaTxInput, OpTransaction, OpTxTr, SimulationPayer};
+// [MANTLE] Export native execution inputs and the resolved simulation payer type.
+pub use abstraction::{Eip8430SimulationPayer, Eip8430TxParts, OpTransaction, OpTxTr};
 pub use error::OpTransactionError;
 
 use crate::fast_lz::flz_compress_len;

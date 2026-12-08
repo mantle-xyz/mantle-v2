@@ -113,6 +113,7 @@ impl<DB: Database, I, P, Tx, R> OpEvm<DB, I, P, Tx, R> {
         self,
     ) -> op_revm::OpEvm<OpEvmContext<DB>, I, EthInstructions<EthInterpreter, OpEvmContext<DB>>, P>
     {
+        // [MANTLE] Preserve the execution mode when wrapping or removing inspectors.
         self.inner.map_inner(|inner| map_inspector(inner, |inspector| inspector.into_inner()))
     }
 
@@ -143,6 +144,7 @@ impl<DB: Database, I, P, Tx, R> OpEvm<DB, I, P, Tx, R> {
         refund_policy: R,
     ) -> Self {
         Self::from_inner(
+            // [MANTLE] Preserve the execution mode when wrapping or removing inspectors.
             evm.map_inner(|inner| {
                 map_inspector(inner, |inspector| {
                     post_exec::PostExecCompositeInspector::new_with_post_exec(

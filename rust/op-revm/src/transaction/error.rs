@@ -54,6 +54,7 @@ pub enum OpTransactionError {
     MissingEnvelopedTx,
     /// Computed L1 cost cannot be represented in runtime gas arithmetic.
     TxL1CostOutOfRange,
+    // [MANTLE] Expose the fork-inactive error before native execution is enabled.
     /// Native AA execution requires its activation fork.
     NativeAaNotActive,
 }

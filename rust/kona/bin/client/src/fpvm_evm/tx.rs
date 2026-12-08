@@ -145,8 +145,10 @@ impl FromTxWithEncoded<OpTxEnvelope> for FpvmOpTx {
             OpTxEnvelope::Eip2930(tx) => Self::from_encoded_tx(tx, caller, encoded),
             OpTxEnvelope::Eip7702(tx) => Self::from_encoded_tx(tx, caller, encoded),
             OpTxEnvelope::Deposit(tx) => Self::from_encoded_tx(tx.inner(), caller, encoded),
+            // [MANTLE] Use the node converter for proof-client inputs so the two execution
+            // environments agree.
             OpTxEnvelope::Eip8430(tx) => {
-                Self(alloy_op_evm::tx::signed_aa_tx_env(tx, caller, encoded))
+                Self(alloy_op_evm::tx::signed_eip8430_tx_env(tx, caller, encoded))
             }
             OpTxEnvelope::PostExec(tx) => Self::from_encoded_tx(tx.inner(), caller, encoded),
         }
@@ -176,7 +178,7 @@ macro_rules! impl_from_tx {
                     let base = TxEnv::from_recovered_tx(tx, caller);
                     Self(OpTransaction {
                         base,
-                        aa:None,
+                        eip8430:None,
                         enveloped_tx: Some(encoded),
                         deposit: Default::default(),
                     })
@@ -209,7 +211,7 @@ impl<T> FromTxWithEncoded<TxEip4844Variant<T>> for FpvmOpTx {
         let base = TxEnv::from_recovered_tx(tx, caller);
         Self(OpTransaction {
             base,
-            aa: None,
+            eip8430: None,
             enveloped_tx: Some(encoded),
             deposit: Default::default(),
         })
@@ -236,7 +238,7 @@ impl FromTxWithEncoded<TxDeposit> for FpvmOpTx {
             eth_value: if tx.eth_value == 0 { None } else { Some(tx.eth_value) },
             eth_tx_value: tx.eth_tx_value,
         };
-        Self(OpTransaction { base, aa: None, enveloped_tx: Some(encoded), deposit })
+        Self(OpTransaction { base, eip8430: None, enveloped_tx: Some(encoded), deposit })
     }
 }
 
@@ -252,7 +254,7 @@ impl FromTxWithEncoded<TxPostExec> for FpvmOpTx {
         let base = alloy_op_evm::tx::post_exec_tx_env(tx, caller);
         Self(OpTransaction {
             base,
-            aa: None,
+            eip8430: None,
             enveloped_tx: Some(encoded),
             deposit: Default::default(),
         })

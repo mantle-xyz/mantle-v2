@@ -21,6 +21,7 @@ impl Display for OpTxType {
             Self::Eip1559 => write!(f, "eip1559"),
             Self::Eip7702 => write!(f, "eip7702"),
             Self::Deposit => write!(f, "deposit"),
+            // [MANTLE] Include 0x79 in the type list and its display representation.
             Self::Eip8430 => write!(f, "eip8430"),
             Self::PostExec => write!(f, "post-exec"),
         }

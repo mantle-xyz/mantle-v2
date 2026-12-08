@@ -49,6 +49,8 @@ impl TryFrom<AnyRpcTransaction> for OpTxEnvelope {
             AnyTxEnvelope::Ethereum(tx) => Self::try_from_eth_envelope(tx).map_err(|_| {
                 ConversionError::Custom("unable to convert from ethereum type".to_string())
             }),
+            // [MANTLE] Recognize 0x79 in generic RPC envelopes and check the sender when recovery
+            // is enabled.
             AnyTxEnvelope::Unknown(tx) if u8::from(tx.inner.ty) == crate::EIP8430_TX_TYPE_ID => {
                 let signed: crate::SignedEip8430 = tx
                     .inner

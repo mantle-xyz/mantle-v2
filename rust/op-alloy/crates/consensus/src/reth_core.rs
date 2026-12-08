@@ -37,6 +37,7 @@ impl InMemorySize for OpDepositReceipt {
     }
 }
 
+// [MANTLE] Include native transaction allocations and receipt data in reth memory accounting.
 impl InMemorySize for OpReceipt {
     fn size(&self) -> usize {
         match self {
@@ -93,6 +94,7 @@ impl InMemorySize for OpTxEnvelope {
     }
 }
 
+// [MANTLE] Include native transaction allocations and receipt data in reth memory accounting.
 impl InMemorySize for crate::TxEip8430 {
     fn size(&self) -> usize {
         use crate::transaction::eip8430::{AccountChange, Call};

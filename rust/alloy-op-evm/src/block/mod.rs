@@ -1191,6 +1191,7 @@ where
 
         // An AA receipt needs the count from this execution. Until the handler supplies it,
         // fail here while the result is still uncommitted.
+        // [MANTLE] Reject a missing native phase count before committing state.
         if tx.tx().ty() == EIP8430_TX_TYPE_ID {
             return Err(BlockExecutionError::msg(
                 "AA execution result lacks committed phase count",
@@ -1321,6 +1322,7 @@ where
                 state: &state,
             }) {
                 Ok(receipt) => receipt,
+                // [MANTLE] Only deposits may take the deposit receipt fallback.
                 Err(ctx) if is_deposit => {
                     let receipt = alloy_consensus::Receipt {
                         // Success flag was added in `EIP-658: Embedding transaction status code

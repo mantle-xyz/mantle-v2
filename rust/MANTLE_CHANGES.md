@@ -1019,6 +1019,62 @@ Corresponds to mantle-xyz/evm commits `707922af`, `5f383c5`, `9fe2c85`, `760129f
 | `alloy-op-evm/src/block/canyon.rs` | Adds `#![allow(dead_code)]` because the function is now unreachable (origin: 707922af). |
 | same (Jovian DA-footprint enforcement) | Kept **active** locally (`block/mod.rs` `jovian_da_footprint_estimation` + the pre-execute check + post-execute accumulation). This matches the post-`9fe2c85` Mantle stance; `707922af`'s transient disable is therefore not ported. |
 
+### 3.7a.1 Native AA (EIP-8430, transaction type 0x79)
+
+The shared protocol definitions live in `op-alloy/crates/consensus/src/transaction/eip8430/` and
+`op-alloy/crates/consensus/src/receipts/eip8430.rs`. The node and Kona use
+`alloy-op-evm/src/tx/eip8430.rs` for execution-environment conversion. Native RPC request
+fields and their flat JSON representation live in
+`op-alloy/crates/rpc-types/src/transaction/request/eip8430.rs`.
+The cross-client fixtures in `op-alloy/testdata/eip8430/` and the integration tests in
+`op-alloy/crates/consensus/tests/eip8430.rs` cover these formats.
+
+`op-revm` depends on `op-alloy-consensus` with default features disabled. A signed
+execution input retains the consensus transaction. The converter can bind the original
+envelope bytes, sender, payer and effective gas limit to that same body. Keep the dependency
+in this direction when syncing, and forward the workspace's `std` and `serde` features.
+`Cargo.lock` records the resulting dependency graph.
+
+| Upstream file (relative to `rust/`) | Mantle change to preserve |
+|---|---|
+| `alloy-op-evm/Cargo.toml` | Enable signature recovery for the shared execution converter and JSON reference vectors in its tests. |
+| `alloy-op-evm/src/block/mod.rs` | Require a committed phase count before writing state or receipts and restrict the deposit fallback to deposits. |
+| `alloy-op-evm/src/block/receipt_builder.rs` | Reserve the deposit fallback for deposits. EIP-8430 requires a phase-aware receipt. |
+| `alloy-op-evm/src/block/tests/structural_tests.rs` | Exercise the pre-commit guard and reuse the sender nonce after rejection. |
+| `alloy-op-evm/src/lib.rs` | Preserve the execution mode when wrapping or removing inspectors. |
+| `alloy-op-evm/src/tests.rs` | Construct legacy and deposit test environments without EIP-8430 material. |
+| `alloy-op-evm/src/tx.rs` | Dispatch native transactions to the signed converter and omit native parts from other transaction types. |
+| `kona/bin/client/src/fpvm_evm/tx.rs` | Use the node converter for proof-client inputs so the two execution environments agree. |
+| `kona/crates/protocol/protocol/src/batch/transactions.rs` | Reject EIP-8430 until span batches can represent both authorizations. |
+| `kona/crates/protocol/protocol/src/batch/tx_data/wrapper.rs` | Reject the native type tag in the legacy span-batch payload decoder. |
+| `op-alloy/crates/consensus/src/alloy_compat.rs` | Recognize 0x79 in generic RPC envelopes and check the sender when recovery is enabled. |
+| `op-alloy/crates/consensus/src/lib.rs` | Export the native transaction, receipt and committed-phase error types. |
+| `op-alloy/crates/consensus/src/receipts/envelope.rs` | Preserve the phase count in typed receipt construction and EIP-2718 encoding and decoding. |
+| `op-alloy/crates/consensus/src/receipts/mod.rs` | Export the EIP-8430 receipt and its phase-count error. |
+| `op-alloy/crates/consensus/src/receipts/receipt.rs` | Keep the phase count through receipt conversions and append the bincode variant after existing variants. |
+| `op-alloy/crates/consensus/src/reth_codec.rs` | Encode the extended type and both authorizations. Reuse the rc2 optional nonce slot for phase counts and reject inconsistent records. |
+| `op-alloy/crates/consensus/src/reth_core.rs` | Include native transaction allocations and receipt data in reth memory accounting. |
+| `op-alloy/crates/consensus/src/transaction/deposit.rs` | Supply the intrinsic deposit hash for the shared transaction envelope trait. |
+| `op-alloy/crates/consensus/src/transaction/envelope.rs` | Preserve the signed native envelope across OP conversions. Make single-signature and Ethereum conversions fallible and store canonical bytes in bincode. |
+| `op-alloy/crates/consensus/src/transaction/mod.rs` | Expose the EIP-8430 body, signature and validation module. |
+| `op-alloy/crates/consensus/src/transaction/pooled.rs` | Carry both authorizations in the transaction pool and reject conversion to an Ethereum pooled transaction. |
+| `op-alloy/crates/consensus/src/transaction/tx_type.rs` | Include 0x79 in the type list and its display representation. |
+| `op-alloy/crates/consensus/src/transaction/typed.rs` | Build the native typed body and restrict conversions that assume one Ethereum signature. |
+| `op-alloy/crates/network/src/lib.rs` | Choose the EIP-8430 builder and validate its required request fields. |
+| `op-alloy/crates/rpc-types/src/receipt.rs` | Carry committed phases when converting an RPC receipt into a consensus envelope. |
+| `op-alloy/crates/rpc-types/src/reth_compat.rs` | Route unsigned simulations to the native converter and propagate single-signature build errors. |
+| `op-alloy/crates/rpc-types/src/transaction.rs` | Bind the RPC sender to the authorized envelope and test the public JSON representation. |
+| `op-alloy/crates/rpc-types/src/transaction/request.rs` | Keep a flat RPC object, delegate native request construction, and preserve both authentication fields. |
+| `op-revm/Cargo.toml` | Use consensus types in production to retain the signed input for authorization and raw-byte binding. |
+| `op-revm/examples/block-replay/src/main.rs` | Reject native execution until replay can supply its phase count. |
+| `op-revm/src/evm.rs` | Keep the consensus or RPC simulation mode private to each EVM and preserve it across configuration changes. |
+| `op-revm/src/handler.rs` | Gate 0x79 before legacy transaction validation and state changes. |
+| `op-revm/src/lib.rs` | Expose the native execution mode to the node and proof consumers. |
+| `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |
+| `op-revm/src/transaction/abstraction.rs` | Carry optional shared native material, distinguish signed and simulated inputs, and retain the serialized aa key. |
+| `op-revm/src/transaction/bvm_eth.rs` | Exercise Mantle token transfers with ordinary transaction environments. |
+| `op-revm/src/transaction/error.rs` | Expose the fork-inactive error before native execution is enabled. |
+
 #### Native AA handoff for the Rust batcher and op-succinct
 
 Pin op-alloy to the mantle-v2 revision in reth’s lockfile. Keep the OP envelope when passing

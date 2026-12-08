@@ -37,8 +37,10 @@ pub struct Transaction<T = OpTxEnvelope> {
 
 #[cfg(feature = "k256")]
 impl Transaction<OpTxEnvelope> {
+    // [MANTLE] Bind the RPC sender to the authorized envelope and test the public JSON
+    // representation.
     /// Verifies a native AA response before its externally supplied `from` is used.
-    pub fn verified_aa(
+    pub fn verified_eip8430(
         &self,
     ) -> Result<
         Option<op_alloy_consensus::transaction::eip8430::AuthorizedEip8430<'_>>,
@@ -521,7 +523,7 @@ mod tests {
     }
     #[cfg(feature = "k256")]
     #[test]
-    fn native_aa_rpc_roundtrip_and_sender_binding() {
+    fn native_eip8430_rpc_roundtrip_and_sender_binding() {
         use alloy_eips::Encodable2718;
         use op_alloy_consensus::{OpTypedTransaction, decode_2718_canonical};
         let vectors: serde_json::Value =
@@ -543,16 +545,23 @@ mod tests {
             let request_json = serde_json::to_value(&request).unwrap();
             assert_eq!(request_json["senderAuth"], row["senderAuth"]);
             assert_eq!(request_json["payerAuth"], row["payerAuth"]);
+            let decoded_request: crate::OpTransactionRequest =
+                serde_json::from_value(request_json).unwrap();
+            assert_eq!(decoded_request.eip8430_authentication(), request.eip8430_authentication());
+            assert_eq!(
+                decoded_request.build_typed_tx().unwrap(),
+                request.clone().build_typed_tx().unwrap()
+            );
             assert_eq!(
                 request.build_typed_tx().unwrap(),
                 OpTypedTransaction::Eip8430(serde_json::from_value(row["body"].clone()).unwrap())
             );
             let decoded: Transaction = serde_json::from_value(json.clone()).unwrap();
-            assert_eq!(decoded.verified_aa().unwrap().unwrap().sender(), sender);
+            assert_eq!(decoded.verified_eip8430().unwrap().unwrap().sender(), sender);
             json["from"] = serde_json::json!(Address::ZERO);
             let decoded: Transaction = serde_json::from_value(json).unwrap();
             assert_eq!(decoded.as_ref().encoded_2718(), raw.as_ref());
-            assert!(decoded.verified_aa().is_err());
+            assert!(decoded.verified_eip8430().is_err());
         }
     }
 }

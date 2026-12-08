@@ -35,7 +35,9 @@ impl<T: OpTransaction + alloy_consensus::Transaction> FromConsensusTx<T> for cra
 
 impl TryIntoSimTx<OpTxEnvelope> for OpTransactionRequest {
     fn try_into_sim_tx(self) -> Result<OpTxEnvelope, alloy_consensus::error::ValueError<Self>> {
-        if self.is_aa() {
+        // [MANTLE] Route unsigned simulations to the native converter and propagate
+        // single-signature build errors.
+        if self.is_eip8430() {
             return Err(alloy_consensus::error::ValueError::new(
                 self,
                 "AA simulation requires the native request converter",
@@ -67,6 +69,8 @@ impl SignableTxRequest<OpTxEnvelope> for OpTransactionRequest {
 
         let signature = signer.sign_transaction(&mut tx).await?;
 
+        // [MANTLE] Route unsigned simulations to the native converter and propagate
+        // single-signature build errors.
         tx.into_envelope(signature).map_err(|_| SignTxRequestError::InvalidTransactionRequest)
     }
 }

@@ -13,9 +13,10 @@ use revm::{
     interpreter::{InterpreterResult, interpreter::EthInterpreter},
 };
 
+// [MANTLE] Keep RPC simulation separate from block execution.
 /// Origin of execution inputs accepted by this EVM instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AaExecutionMode {
+pub enum Eip8430ExecutionMode {
     /// Block execution, including import and replay.
     Consensus,
     /// An EVM created by an RPC request simulation factory.
@@ -33,7 +34,7 @@ pub struct OpEvm<
 >(
     /// Inner EVM type.
     pub Evm<CTX, INSP, I, P, F>,
-    AaExecutionMode,
+    Eip8430ExecutionMode,
 );
 
 impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
@@ -41,15 +42,16 @@ impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
 {
     /// Create a new Optimism EVM.
     pub fn new(ctx: CTX, inspector: INSP) -> Self {
-        Self::new_for_mode(ctx, inspector, AaExecutionMode::Consensus)
+        Self::new_for_mode(ctx, inspector, Eip8430ExecutionMode::Consensus)
     }
 
+    // [MANTLE] Select simulation mode only from the RPC entry point.
     /// Creates an isolated EVM for the request-based RPC simulation factory.
     pub fn new_rpc_simulation(ctx: CTX, inspector: INSP) -> Self {
-        Self::new_for_mode(ctx, inspector, AaExecutionMode::RpcSimulation)
+        Self::new_for_mode(ctx, inspector, Eip8430ExecutionMode::RpcSimulation)
     }
 
-    fn new_for_mode(ctx: CTX, inspector: INSP, mode: AaExecutionMode) -> Self {
+    fn new_for_mode(ctx: CTX, inspector: INSP, mode: Eip8430ExecutionMode) -> Self {
         let spec: OpSpecId = ctx.cfg().spec().into();
         Self(
             Evm::new_with_inspector(
@@ -70,10 +72,11 @@ impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
 
 impl<CTX, INSP, I, P, F> OpEvm<CTX, INSP, I, P, F> {
     /// Mode selected at construction and retained when wrapping inspectors.
-    pub const fn aa_execution_mode(&self) -> AaExecutionMode {
+    pub const fn eip8430_execution_mode(&self) -> Eip8430ExecutionMode {
         self.1
     }
 
+    // [MANTLE] Preserve the native execution mode when replacing EVM components.
     /// Changes the inner EVM representation while retaining its execution mode.
     pub fn map_inner<OINSP, OP>(
         self,
@@ -206,7 +209,7 @@ where
 }
 
 #[cfg(test)]
-mod native_aa_tests {
+mod native_eip8430_tests {
     use super::*;
     use crate::{DefaultOp, OpBuilder};
     use revm::Context;
@@ -214,11 +217,11 @@ mod native_aa_tests {
     #[test]
     fn execution_mode_follows_the_instance_and_its_inspector() {
         let consensus = Context::op().build_op();
-        assert_eq!(consensus.aa_execution_mode(), AaExecutionMode::Consensus);
+        assert_eq!(consensus.eip8430_execution_mode(), Eip8430ExecutionMode::Consensus);
         let inspected = Context::op().build_op_with_inspector(());
-        assert_eq!(inspected.aa_execution_mode(), AaExecutionMode::Consensus);
+        assert_eq!(inspected.eip8430_execution_mode(), Eip8430ExecutionMode::Consensus);
         let simulated = OpEvm::new_rpc_simulation(Context::op(), ()).with_inspector(());
-        assert_eq!(simulated.aa_execution_mode(), AaExecutionMode::RpcSimulation);
-        assert_eq!(consensus.aa_execution_mode(), AaExecutionMode::Consensus);
+        assert_eq!(simulated.eip8430_execution_mode(), Eip8430ExecutionMode::RpcSimulation);
+        assert_eq!(consensus.eip8430_execution_mode(), Eip8430ExecutionMode::Consensus);
     }
 }

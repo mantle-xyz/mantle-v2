@@ -32,6 +32,7 @@ pub enum OpPooledTransaction {
     /// A [`TxEip7702`] transaction tagged with type 4.
     #[envelope(ty = 4)]
     Eip7702(Signed<TxEip7702>),
+    // [MANTLE] Retain both native authorizations in the pool.
     /// Native AA transaction with both authentication fields.
     #[envelope(ty = 0x79)]
     Eip8430(SignedEip8430),
@@ -61,6 +62,7 @@ impl OpPooledTransaction {
         }
     }
 
+    // [MANTLE] Native envelopes can carry multiple authorizations.
     /// Returns the signature of the transaction.
     pub const fn signature(&self) -> Option<&Signature> {
         Some(match self {
@@ -173,6 +175,7 @@ impl TryFrom<OpPooledTransaction> for alloy_consensus::transaction::PooledTransa
             OpPooledTransaction::Eip2930(tx) => tx.into(),
             OpPooledTransaction::Eip1559(tx) => tx.into(),
             OpPooledTransaction::Eip7702(tx) => tx.into(),
+            // [MANTLE] Reject conversion of a native transaction to the Ethereum pool format.
             tx @ OpPooledTransaction::Eip8430(_) => {
                 return Err(ValueError::new(tx, "native AA has no Ethereum pooled representation"));
             }

@@ -30,6 +30,7 @@ use reth_codecs::{
 
 // --- OpTxType ---
 
+// [MANTLE] Store 0x79 with the extended type identifier.
 impl Compact for OpTxType {
     fn to_compact<B>(&self, buf: &mut B) -> usize
     where
@@ -439,6 +440,7 @@ impl Compact for TxPostExec {
 
 // --- OpTypedTransaction ---
 
+// [MANTLE] Persist the full native body in Compact.
 impl Compact for OpTypedTransaction {
     fn to_compact<B>(&self, buf: &mut B) -> usize
     where
@@ -527,6 +529,7 @@ impl Envelope for OpTxEnvelope {
     }
 }
 
+// [MANTLE] Store both native authorizations.
 impl ToTxCompact for OpTxEnvelope {
     fn to_tx_compact(&self, buf: &mut (impl bytes::BufMut + AsMut<[u8]>)) {
         // Only write the tx body without the type prefix. The type is serialized separately
@@ -555,6 +558,7 @@ impl ToTxCompact for OpTxEnvelope {
     }
 }
 
+// [MANTLE] Decode the two authorizations from the native envelope.
 impl FromTxCompact for OpTxEnvelope {
     type TxType = OpTxType;
 
@@ -643,6 +647,7 @@ struct CompactOpReceipt {
     cumulative_gas_used: u64,
     logs: Vec<Log>,
     // Deposit nonce for deposits, committed phase count for native AA.
+    // [MANTLE] Share the existing optional slot to preserve rc2 flag positions.
     nonce_or_phases: Option<u64>,
     deposit_receipt_version: Option<u64>,
 }
@@ -652,7 +657,7 @@ impl From<&OpReceipt> for CompactOpReceipt {
         use alloy_consensus::TxReceipt;
         let (nonce_or_phases, deposit_receipt_version) = match receipt {
             OpReceipt::Deposit(deposit) => (deposit.deposit_nonce, deposit.deposit_receipt_version),
-            OpReceipt::Eip8430(aa) => (Some(aa.committed_phases), None),
+            OpReceipt::Eip8430(eip8430) => (Some(eip8430.committed_phases), None),
             _ => (None, None),
         };
         Self {
@@ -666,6 +671,7 @@ impl From<&OpReceipt> for CompactOpReceipt {
     }
 }
 
+// [MANTLE] Reject inconsistent type and phase-count pairs during decompression.
 impl TryFrom<CompactOpReceipt> for OpReceipt {
     type Error = reth_codecs::DecompressError;
     fn try_from(compact: CompactOpReceipt) -> Result<Self, Self::Error> {
@@ -683,7 +689,7 @@ impl TryFrom<CompactOpReceipt> for OpReceipt {
             logs: compact.logs,
         };
         Ok(match compact.tx_type {
-            OpTxType::Eip8430 => Self::Eip8430(crate::AaReceipt::new(
+            OpTxType::Eip8430 => Self::Eip8430(crate::Eip8430Receipt::new(
                 receipt,
                 compact.nonce_or_phases.expect("checked above"),
             )),
@@ -750,6 +756,7 @@ mod tests {
         deposit_receipt_version: Option<u64>,
     }
 
+    // [MANTLE] Exercise the frozen pre-EIP-8430 receipt layout.
     #[test]
     fn rc2_receipt_database_bytes() {
         use reth_codecs::{Compress, Decompress};

@@ -105,6 +105,7 @@ where
         let ctx = evm.ctx();
         let tx = ctx.tx();
         let tx_type = tx.tx_type();
+        // [MANTLE] Gate 0x79 before legacy transaction validation and state changes.
         if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID {
             return Err(OpTransactionError::NativeAaNotActive.into());
         }
@@ -2619,7 +2620,7 @@ mod tests {
 
         // Create a non-deposit transaction without enveloped_tx
         let ctx = Context::op().with_tx(OpTransaction {
-            aa: None,
+            eip8430: None,
             base: TxEnv::builder().build_fill(),
             enveloped_tx: None, // Missing enveloped_tx for non-deposit transaction
             deposit: DepositTransactionParts::default(), // No source_hash means non-deposit

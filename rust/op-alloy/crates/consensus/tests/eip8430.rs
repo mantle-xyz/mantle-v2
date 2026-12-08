@@ -435,12 +435,15 @@ fn p0_receipt_encodings() {
         let raw: Bytes = field(row, "raw");
         let envelope = OpReceiptEnvelope::decode_2718_exact(&raw).unwrap();
         assert_eq!(envelope.encoded_2718(), raw.as_ref());
-        let OpReceiptEnvelope::Eip8430(aa) = &envelope else { panic!("expected AA receipt") };
-        assert_eq!(aa.receipt.committed_phases, field::<u64>(row, "committedPhases"));
-        assert_eq!(aa.logs_bloom, field::<alloy_primitives::Bloom>(row, "logsBloom"));
-        assert_eq!(aa.receipt.inner.logs, field::<Vec<alloy_primitives::Log>>(row, "logs"));
-        assert_eq!(aa.receipt.inner.cumulative_gas_used, field::<u64>(row, "cumulativeGasUsed"));
-        assert_eq!(aa.receipt.inner.status.coerce_status(), field::<bool>(row, "status"));
+        let OpReceiptEnvelope::Eip8430(eip8430) = &envelope else { panic!("expected AA receipt") };
+        assert_eq!(eip8430.receipt.committed_phases, field::<u64>(row, "committedPhases"));
+        assert_eq!(eip8430.logs_bloom, field::<alloy_primitives::Bloom>(row, "logsBloom"));
+        assert_eq!(eip8430.receipt.inner.logs, field::<Vec<alloy_primitives::Log>>(row, "logs"));
+        assert_eq!(
+            eip8430.receipt.inner.cumulative_gas_used,
+            field::<u64>(row, "cumulativeGasUsed")
+        );
+        assert_eq!(eip8430.receipt.inner.status.coerce_status(), field::<bool>(row, "status"));
         let body: TxEip8430 = field(
             fixtures["transactions"]
                 .as_array()
@@ -450,12 +453,12 @@ fn p0_receipt_encodings() {
                 .unwrap(),
             "body",
         );
-        aa.receipt.validate_committed_phases(body.calls.len()).unwrap();
-        assert_eq!(aa.receipt.inner.bloom_slow(), aa.logs_bloom);
+        eip8430.receipt.validate_committed_phases(body.calls.len()).unwrap();
+        assert_eq!(eip8430.receipt.inner.bloom_slow(), eip8430.logs_bloom);
         #[cfg(feature = "reth-codec")]
         {
             use reth_codecs::{Compress, Decompress};
-            let receipt = op_alloy_consensus::OpReceipt::Eip8430(aa.receipt.clone());
+            let receipt = op_alloy_consensus::OpReceipt::Eip8430(eip8430.receipt.clone());
             assert_eq!(
                 op_alloy_consensus::OpReceipt::decompress(&receipt.clone().compress()).unwrap(),
                 receipt

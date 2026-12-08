@@ -660,7 +660,8 @@ mod tests {
         let eth_value = U256::from(1_000_000_000_000_000u128); // 0.001 ETH
 
         let op_tx = OpTransaction {
-            aa: None,
+            // [MANTLE] Exercise Mantle token transfers with ordinary transaction environments.
+            eip8430: None,
             base: TxEnv {
                 caller,
                 kind: TxKind::Call(caller),
@@ -1057,7 +1058,8 @@ mod tests {
 
         // Build complete OpTransaction
         let op_tx = OpTransaction {
-            aa: None,
+            // [MANTLE] Exercise Mantle token transfers with ordinary transaction environments.
+            eip8430: None,
             base: TxEnv {
                 caller: from,
                 kind: revm::primitives::TxKind::Call(to),

@@ -59,9 +59,10 @@ pub enum OpReceiptEnvelope<T = Log> {
     /// [deposit]: https://specs.optimism.io/protocol/deposits.html
     #[cfg_attr(feature = "serde", serde(rename = "0x7e", alias = "0x7E"))]
     Deposit(ReceiptWithBloom<OpDepositReceipt<T>>),
+    // [MANTLE] Keep the phase count with the typed receipt.
     /// Typed native AA receipt.
     #[cfg_attr(feature = "serde", serde(rename = "0x79"))]
-    Eip8430(ReceiptWithBloom<crate::AaReceipt<T>>),
+    Eip8430(ReceiptWithBloom<crate::Eip8430Receipt<T>>),
 }
 
 impl OpReceiptEnvelope<Log> {
@@ -73,6 +74,7 @@ impl OpReceiptEnvelope<Log> {
         tx_type: OpTxType,
         deposit_nonce: Option<u64>,
         deposit_receipt_version: Option<u64>,
+        // [MANTLE] Require a phase count when building a native receipt.
         committed_phases: Option<u64>,
     ) -> Option<Self> {
         let logs = logs.into_iter().cloned().collect::<Vec<_>>();
@@ -80,8 +82,9 @@ impl OpReceiptEnvelope<Log> {
         let inner_receipt =
             Receipt { status: Eip658Value::Eip658(status), cumulative_gas_used, logs };
         Some(match tx_type {
+            // [MANTLE] Build the native receipt with its consensus phase count.
             OpTxType::Eip8430 => Self::Eip8430(ReceiptWithBloom::new(
-                crate::AaReceipt::new(inner_receipt, committed_phases?),
+                crate::Eip8430Receipt::new(inner_receipt, committed_phases?),
                 logs_bloom,
             )),
             OpTxType::Legacy => {

@@ -44,8 +44,9 @@ impl Network for Optimism {
 impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     fn complete_type(&self, ty: OpTxType) -> Result<(), Vec<&'static str>> {
         match ty {
+            // [MANTLE] Choose the EIP-8430 builder and validate its required request fields.
             OpTxType::Eip8430 => {
-                let missing = self.aa_missing_keys();
+                let missing = self.eip8430_missing_keys();
                 if missing.is_empty() { Ok(()) } else { Err(missing) }
             }
             OpTxType::Deposit => Err(vec!["not implemented for deposit tx"]),
@@ -62,15 +63,15 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     }
 
     fn can_build(&self) -> bool {
-        if self.is_aa() {
-            return self.aa_missing_keys().is_empty();
+        if self.is_eip8430() {
+            return self.eip8430_missing_keys().is_empty();
         }
         NetworkTransactionBuilder::<Ethereum>::can_build(self.as_ref())
     }
 
     #[doc(alias = "output_transaction_type")]
     fn output_tx_type(&self) -> OpTxType {
-        if self.is_aa() {
+        if self.is_eip8430() {
             return OpTxType::Eip8430;
         }
         match NetworkTransactionBuilder::<Ethereum>::output_tx_type(self.as_ref()) {
@@ -83,8 +84,8 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
 
     #[doc(alias = "output_transaction_type_checked")]
     fn output_tx_type_checked(&self) -> Option<OpTxType> {
-        if self.is_aa() {
-            return self.aa_missing_keys().is_empty().then_some(OpTxType::Eip8430);
+        if self.is_eip8430() {
+            return self.eip8430_missing_keys().is_empty().then_some(OpTxType::Eip8430);
         }
         NetworkTransactionBuilder::<Ethereum>::output_tx_type_checked(self.as_ref()).map(|tx_ty| {
             match tx_ty {
@@ -97,18 +98,18 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     }
 
     fn prep_for_submission(&mut self) {
-        if self.is_aa() {
+        if self.is_eip8430() {
             return;
         }
         NetworkTransactionBuilder::<Ethereum>::prep_for_submission(self.as_mut());
     }
 
     fn build_unsigned(self) -> BuildResult<OpTypedTransaction, Optimism> {
-        if self.is_aa() {
+        if self.is_eip8430() {
             return self.build_typed_tx().map_err(|req| {
                 TransactionBuilderError::InvalidTransactionRequest(
                     OpTxType::Eip8430,
-                    req.aa_missing_keys(),
+                    req.eip8430_missing_keys(),
                 )
                 .into_unbuilt(req)
             });

@@ -1,6 +1,6 @@
 //! EIP-8430 transaction receipt type for Mantle.
 //!
-//! [`AaReceipt`] is a standard [`Receipt`] plus `committedPhases`, the
+//! [`Eip8430Receipt`] is a standard [`Receipt`] plus `committedPhases`, the
 //! number of leading call phases that committed. The count is part of the
 //! consensus receipt: it is the last field of the RLP encoding, so it is covered
 //! by the receipts root and by receipt proofs.
@@ -13,9 +13,9 @@ use alloy_consensus::{
 use alloy_primitives::{Bloom, Log};
 use alloy_rlp::{Buf, BufMut, Decodable, Encodable, Header};
 
-/// Reason an [`AaReceipt`]'s `committed_phases` violates the receipt invariant.
+/// Reason an [`Eip8430Receipt`]'s `committed_phases` violates the receipt invariant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CommittedPhasesError {
+pub enum Eip8430CommittedPhasesError {
     /// More phases are reported committed than the transaction has.
     #[error("{committed} committed phases for a transaction with {phase_count} call phases")]
     ExceedsPhaseCount {
@@ -52,7 +52,7 @@ pub enum CommittedPhasesError {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
-pub struct AaReceipt<T = Log> {
+pub struct Eip8430Receipt<T = Log> {
     /// The inner (standard) receipt: status, cumulative gas used, and logs.
     #[cfg_attr(feature = "serde", serde(flatten))]
     pub inner: Receipt<T>,
@@ -61,7 +61,7 @@ pub struct AaReceipt<T = Log> {
     pub committed_phases: u64,
 }
 
-impl<T> AaReceipt<T> {
+impl<T> Eip8430Receipt<T> {
     /// Status byte reported for a phase that committed.
     pub const PHASE_COMMITTED: u8 = 0x01;
 
@@ -73,11 +73,11 @@ impl<T> AaReceipt<T> {
     pub fn validate_committed_phases(
         &self,
         phase_count: usize,
-    ) -> Result<(), CommittedPhasesError> {
+    ) -> Result<(), Eip8430CommittedPhasesError> {
         let all_committed = match usize::try_from(self.committed_phases) {
             Ok(committed) if committed <= phase_count => committed == phase_count,
             _ => {
-                return Err(CommittedPhasesError::ExceedsPhaseCount {
+                return Err(Eip8430CommittedPhasesError::ExceedsPhaseCount {
                     committed: self.committed_phases,
                     phase_count,
                 });
@@ -85,7 +85,7 @@ impl<T> AaReceipt<T> {
         };
         let status = self.inner.status.coerce_status();
         if status != all_committed {
-            return Err(CommittedPhasesError::StatusMismatch { status });
+            return Err(Eip8430CommittedPhasesError::StatusMismatch { status });
         }
         Ok(())
     }
@@ -93,7 +93,10 @@ impl<T> AaReceipt<T> {
     /// Returns the per-phase statuses for a transaction with `phase_count` call
     /// phases: [`Self::PHASE_COMMITTED`] for each committed phase, then
     /// [`Self::PHASE_REVERTED`] for the reverted phase and every skipped one.
-    pub fn phase_statuses(&self, phase_count: usize) -> Result<Vec<u8>, CommittedPhasesError> {
+    pub fn phase_statuses(
+        &self,
+        phase_count: usize,
+    ) -> Result<Vec<u8>, Eip8430CommittedPhasesError> {
         self.validate_committed_phases(phase_count)?;
         let committed = self.committed_phases as usize;
         let mut statuses = Vec::with_capacity(phase_count);
@@ -107,7 +110,7 @@ impl<T> AaReceipt<T> {
         u64::try_from(index).is_ok_and(|index| index < self.committed_phases)
     }
 
-    /// Creates a new [`AaReceipt`] from an inner receipt and its committed
+    /// Creates a new [`Eip8430Receipt`] from an inner receipt and its committed
     /// phase count.
     pub const fn new(inner: Receipt<T>, committed_phases: u64) -> Self {
         Self { inner, committed_phases }
@@ -119,21 +122,21 @@ impl<T> AaReceipt<T> {
     }
 
     /// Maps the inner receipt, preserving the committed phase count.
-    pub fn map_inner<U, F>(self, f: F) -> AaReceipt<U>
+    pub fn map_inner<U, F>(self, f: F) -> Eip8430Receipt<U>
     where
         F: FnOnce(Receipt<T>) -> Receipt<U>,
     {
-        AaReceipt { inner: f(self.inner), committed_phases: self.committed_phases }
+        Eip8430Receipt { inner: f(self.inner), committed_phases: self.committed_phases }
     }
 
     /// Converts the receipt's log type by applying a function to each log,
     /// preserving the committed phase count.
-    pub fn map_logs<U>(self, f: impl FnMut(T) -> U) -> AaReceipt<U> {
+    pub fn map_logs<U>(self, f: impl FnMut(T) -> U) -> Eip8430Receipt<U> {
         self.map_inner(|r| r.map_logs(f))
     }
 }
 
-impl<T: Encodable> AaReceipt<T> {
+impl<T: Encodable> Eip8430Receipt<T> {
     /// Returns length of RLP-encoded receipt fields with the given [`Bloom`] without an RLP header.
     pub fn rlp_encoded_fields_length_with_bloom(&self, bloom: &Bloom) -> usize {
         self.inner.rlp_encoded_fields_length_with_bloom(bloom) + self.committed_phases.length()
@@ -167,7 +170,7 @@ impl<T: Encodable> AaReceipt<T> {
     }
 }
 
-impl<T: Decodable> AaReceipt<T> {
+impl<T: Decodable> Eip8430Receipt<T> {
     /// RLP-decodes receipt fields with a [`Bloom`].
     ///
     /// Does not expect an RLP header.
@@ -192,19 +195,19 @@ impl<T: Decodable> AaReceipt<T> {
     }
 }
 
-impl<T> AsRef<Receipt<T>> for AaReceipt<T> {
+impl<T> AsRef<Receipt<T>> for Eip8430Receipt<T> {
     fn as_ref(&self) -> &Receipt<T> {
         &self.inner
     }
 }
 
-impl<T> From<AaReceipt<T>> for Receipt<T> {
-    fn from(value: AaReceipt<T>) -> Self {
+impl<T> From<Eip8430Receipt<T>> for Receipt<T> {
+    fn from(value: Eip8430Receipt<T>) -> Self {
         value.into_inner()
     }
 }
 
-impl<T: Encodable> RlpEncodableReceipt for AaReceipt<T> {
+impl<T: Encodable> RlpEncodableReceipt for Eip8430Receipt<T> {
     fn rlp_encoded_length_with_bloom(&self, bloom: &Bloom) -> usize {
         self.rlp_header_with_bloom(bloom).length_with_payload()
     }
@@ -215,7 +218,7 @@ impl<T: Encodable> RlpEncodableReceipt for AaReceipt<T> {
     }
 }
 
-impl<T: Decodable> RlpDecodableReceipt for AaReceipt<T> {
+impl<T: Decodable> RlpDecodableReceipt for Eip8430Receipt<T> {
     fn rlp_decode_with_bloom(buf: &mut &[u8]) -> alloy_rlp::Result<ReceiptWithBloom<Self>> {
         let header = Header::decode(buf)?;
         if !header.list {
@@ -236,7 +239,7 @@ impl<T: Decodable> RlpDecodableReceipt for AaReceipt<T> {
     }
 }
 
-impl<T: Encodable> Encodable for AaReceipt<T> {
+impl<T: Encodable> Encodable for Eip8430Receipt<T> {
     fn encode(&self, out: &mut dyn BufMut) {
         Header { list: true, payload_length: self.rlp_encoded_fields_length_without_bloom() }
             .encode(out);
@@ -249,7 +252,7 @@ impl<T: Encodable> Encodable for AaReceipt<T> {
     }
 }
 
-impl<T: Decodable> Decodable for AaReceipt<T> {
+impl<T: Decodable> Decodable for Eip8430Receipt<T> {
     fn decode(buf: &mut &[u8]) -> alloy_rlp::Result<Self> {
         let header = Header::decode(buf)?;
         if !header.list {
@@ -270,7 +273,7 @@ impl<T: Decodable> Decodable for AaReceipt<T> {
     }
 }
 
-impl<T> InMemorySize for AaReceipt<T>
+impl<T> InMemorySize for Eip8430Receipt<T>
 where
     Receipt<T>: InMemorySize,
 {
@@ -280,7 +283,7 @@ where
 }
 
 #[cfg(feature = "arbitrary")]
-impl<'a, T> arbitrary::Arbitrary<'a> for AaReceipt<T>
+impl<'a, T> arbitrary::Arbitrary<'a> for Eip8430Receipt<T>
 where
     T: arbitrary::Arbitrary<'a>,
 {

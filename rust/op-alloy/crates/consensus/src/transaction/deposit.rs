@@ -373,6 +373,7 @@ impl Decodable for TxDeposit {
     }
 }
 
+// [MANTLE] Supply the intrinsic deposit hash for the shared transaction envelope trait.
 impl alloy_consensus::transaction::TxHashable<alloy_primitives::Signature> for TxDeposit {
     fn tx_hash_with_type(&self, _: &alloy_primitives::Signature, _: u8) -> TxHash {
         self.tx_hash()
