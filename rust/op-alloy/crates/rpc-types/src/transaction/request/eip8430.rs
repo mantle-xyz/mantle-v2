@@ -1,7 +1,7 @@
 //! EIP-8430 request normalization and authentication fields.
 use super::OpTransactionRequest;
-use alloc::{boxed::Box, vec::Vec};
-use alloy_primitives::{Address, Bytes, U256};
+use alloc::{boxed::Box, vec, vec::Vec};
+use alloy_primitives::{Address, Bytes, TxKind, U256};
 use alloy_rpc_types_eth::TransactionRequest;
 use op_alloy_consensus::{OpTypedTransaction, SignedEip8430};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -83,29 +83,42 @@ impl OpTransactionRequest {
         self.standard.transaction_type == Some(EIP8430_TX_TYPE_ID) || self.eip8430.is_some()
     }
 
-    /// Returns missing or incompatible fields for building a signed AA body.
+    /// Reports a conflict in a native request independently of any missing signing fields.
+    pub fn eip8430_input_error(&self) -> Option<&'static str> {
+        self.eip8430_single_call().err()
+    }
+
+    fn eip8430_single_call(&self) -> Result<Option<Call>, &'static str> {
+        if self.standard.transaction_type.is_some_and(|ty| ty != EIP8430_TX_TYPE_ID) {
+            return Err("explicit transaction type conflicts with EIP-8430 fields");
+        }
+        let input = self.standard.input.unique_input().map_err(|_| "data and input disagree")?;
+        let value = self.standard.value.unwrap_or_default();
+        if self.standard.to.is_none() && value.is_zero() && input.is_none_or(|data| data.is_empty())
+        {
+            return Ok(None);
+        }
+        if self.eip8430.as_ref().is_some_and(|fields| fields.calls.is_some()) {
+            return Err("calls conflicts with top-level to, value or calldata");
+        }
+        match self.standard.to {
+            Some(TxKind::Call(to)) => {
+                Ok(Some(Call { to, value, data: input.cloned().unwrap_or_default() }))
+            }
+            Some(TxKind::Create) => Err("EIP-8430 does not support top-level contract creation"),
+            None => Err("a top-level EIP-8430 call with value or calldata requires to"),
+        }
+    }
+
+    /// Returns the standard signing fields that still need to be supplied.
     pub fn eip8430_missing_keys(&self) -> Vec<&'static str> {
-        let empty = Eip8430Fields::default();
-        let fields = self.eip8430.as_deref().unwrap_or(&empty);
         let mut missing = Vec::new();
         for (ok, name) in [
-            (self.standard.transaction_type.is_none_or(|t| t == EIP8430_TX_TYPE_ID), "type"),
             (self.standard.chain_id.is_some(), "chainId"),
             (self.standard.nonce.is_some(), "nonce"),
             (self.standard.gas.is_some(), "gas"),
             (self.standard.max_fee_per_gas.is_some(), "maxFeePerGas"),
             (self.standard.max_priority_fee_per_gas.is_some(), "maxPriorityFeePerGas"),
-            (fields.nonce_key.is_some(), "nonceKey"),
-            (fields.valid_after.is_some(), "validAfter"),
-            (fields.valid_before.is_some(), "validBefore"),
-            (fields.calls.is_some(), "calls"),
-            // The signed body has no top-level call. Accept the empty RPC projection.
-            (self.standard.to.is_none(), "to"),
-            (self.standard.value.is_none_or(|v| v.is_zero()), "value"),
-            (self.standard.input.input.as_ref().is_none_or(|bytes| bytes.is_empty()), "input"),
-            (self.standard.input.data.as_ref().is_none_or(|bytes| bytes.is_empty()), "data"),
-            (fields.account_changes.is_some(), "accountChanges"),
-            (fields.metadata.is_some(), "metadata"),
         ] {
             if !ok {
                 missing.push(name);
@@ -115,10 +128,15 @@ impl OpTransactionRequest {
     }
 
     pub(super) fn build_eip8430(self) -> Result<OpTypedTransaction, Self> {
+        let Ok(single_call) = self.eip8430_single_call() else { return Err(self) };
         if !self.eip8430_missing_keys().is_empty() {
             return Err(self);
         }
-        let fields = self.eip8430.expect("required EIP-8430 fields were checked");
+        let fields = self.eip8430.map(|fields| *fields).unwrap_or_default();
+        let calls = match single_call {
+            Some(call) => vec![vec![call]].try_into().expect("one phase fits the EIP-8430 bound"),
+            None => fields.calls.unwrap_or_default(),
+        };
         let tx = TxEip8430 {
             chain_id: self.standard.chain_id.unwrap(),
             nonce_sequence: self.standard.nonce.unwrap(),
@@ -126,12 +144,12 @@ impl OpTransactionRequest {
             max_fee_per_gas: self.standard.max_fee_per_gas.unwrap(),
             max_priority_fee_per_gas: self.standard.max_priority_fee_per_gas.unwrap(),
             sender: fields.sender,
-            nonce_key: fields.nonce_key.unwrap(),
-            valid_after: fields.valid_after.unwrap(),
-            valid_before: fields.valid_before.unwrap(),
-            account_changes: fields.account_changes.unwrap(),
-            calls: fields.calls.unwrap(),
-            metadata: fields.metadata.unwrap(),
+            nonce_key: fields.nonce_key.unwrap_or_default(),
+            valid_after: fields.valid_after.unwrap_or_default(),
+            valid_before: fields.valid_before.unwrap_or_default(),
+            account_changes: fields.account_changes.unwrap_or_default(),
+            calls,
+            metadata: fields.metadata.unwrap_or_default(),
             payer: fields.payer.unwrap_or_default(),
         };
         Ok(tx.into())
@@ -162,6 +180,55 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn optional_fields_and_single_call_build_the_canonical_body() {
+        let body = TxEip8430 {
+            chain_id: 1337,
+            nonce_sequence: 7,
+            gas_limit: 50_000,
+            max_fee_per_gas: 2,
+            max_priority_fee_per_gas: 1,
+            ..Default::default()
+        };
+        let mut request = json!({
+            "type": "0x79", "chainId": "0x539", "nonce": "0x7", "gas": "0xc350",
+            "maxFeePerGas": "0x2", "maxPriorityFeePerGas": "0x1",
+        });
+        let parse =
+            |json: &Value| serde_json::from_value::<OpTransactionRequest>(json.clone()).unwrap();
+        assert_eq!(
+            parse(&request).build_typed_tx().unwrap(),
+            OpTypedTransaction::Eip8430(body.clone())
+        );
+
+        request["to"] = json!(Address::ZERO);
+        request["value"] = json!("0x3");
+        request["data"] = json!("0xab");
+        let call =
+            Call { to: Address::ZERO, value: U256::from(3), data: Bytes::from_static(&[0xab]) };
+        let expected = TxEip8430 { calls: vec![vec![call]].try_into().unwrap(), ..body };
+        assert_eq!(
+            parse(&request).build_typed_tx().unwrap(),
+            OpTypedTransaction::Eip8430(expected)
+        );
+
+        request["input"] = json!("0xac");
+        assert_eq!(parse(&request).eip8430_input_error(), Some("data and input disagree"));
+        request.as_object_mut().unwrap().remove("input");
+        request["to"] = Value::Null;
+        assert!(parse(&request).build_typed_tx().is_err());
+        let mut creation = parse(&request);
+        creation.standard.to = Some(TxKind::Create);
+        assert!(creation.build_typed_tx().is_err());
+        let mixed = parse(&json!({"type": "0x2", "metadata": "0x"}));
+        assert!(mixed.is_eip8430());
+        assert_eq!(
+            mixed.eip8430_input_error(),
+            Some("explicit transaction type conflicts with EIP-8430 fields")
+        );
+        assert!(mixed.build_typed_tx().is_err());
+    }
+
+    #[test]
     fn explicit_calls_reject_conflicting_top_level_fields() {
         let body = TxEip8430::default();
         let request: OpTransactionRequest = body.clone().into();
@@ -181,7 +248,8 @@ mod tests {
             let mut conflict = json.clone();
             conflict[key] = value;
             let request: OpTransactionRequest = serde_json::from_value(conflict).unwrap();
-            assert_eq!(request.eip8430_missing_keys(), [key]);
+            assert!(request.eip8430_missing_keys().is_empty());
+            assert!(request.eip8430_input_error().is_some());
             assert!(request.build_typed_tx().is_err());
         }
     }
