@@ -555,10 +555,10 @@ pub(crate) mod serde_bincode_compat {
         Eip7702(alloy_consensus::serde_bincode_compat::Receipt<'a, alloy_primitives::Log>),
         /// Post-exec receipt
         PostExec(alloy_consensus::serde_bincode_compat::Receipt<'a, alloy_primitives::Log>),
-        /// Native AA receipt and committed phase count.
-        Eip8430(alloy_consensus::serde_bincode_compat::Receipt<'a, alloy_primitives::Log>, u64),
         /// Deposit receipt
         Deposit(crate::serde_bincode_compat::OpDepositReceipt<'a, alloy_primitives::Log>),
+        /// Native AA receipt and committed phase count.
+        Eip8430(alloy_consensus::serde_bincode_compat::Receipt<'a, alloy_primitives::Log>, u64),
     }
 
     impl<'a> From<&'a super::OpReceipt> for OpReceipt<'a> {
@@ -616,6 +616,56 @@ pub(crate) mod serde_bincode_compat {
         use rand::Rng;
         use serde::{Deserialize, Serialize};
         use serde_with::serde_as;
+
+        #[test]
+        fn receipt_bincode_discriminants_match_rc2() {
+            use crate::{Eip8430Receipt, OpDepositReceipt};
+            use alloy_consensus::Receipt;
+
+            let inner = Receipt { status: true.into(), cumulative_gas_used: 42, logs: vec![] };
+            // The six historical variants were encoded by v1.8.0-rc2 with bincode's legacy config.
+            let fixtures = [
+                (OpReceipt::Legacy(inner.clone()), "000000000000000000000000012a00000000000000"),
+                (OpReceipt::Eip2930(inner.clone()), "010000000000000000000000012a00000000000000"),
+                (OpReceipt::Eip1559(inner.clone()), "020000000000000000000000012a00000000000000"),
+                (OpReceipt::Eip7702(inner.clone()), "030000000000000000000000012a00000000000000"),
+                (OpReceipt::PostExec(inner.clone()), "040000000000000000000000012a00000000000000"),
+                (
+                    OpReceipt::Deposit(OpDepositReceipt {
+                        inner: inner.clone(),
+                        deposit_nonce: None,
+                        deposit_receipt_version: None,
+                    }),
+                    "050000000000000000000000012a000000000000000000",
+                ),
+                (
+                    OpReceipt::Deposit(OpDepositReceipt {
+                        inner: inner.clone(),
+                        deposit_nonce: Some(7),
+                        deposit_receipt_version: Some(1),
+                    }),
+                    "050000000000000000000000012a00000000000000010700000000000000010100000000000000",
+                ),
+                (
+                    OpReceipt::Eip8430(Eip8430Receipt::new(inner, 2)),
+                    "060000000000000000000000012a000000000000000200000000000000",
+                ),
+            ];
+            for (expected, fixture) in fixtures {
+                let bytes = alloy_primitives::hex::decode(fixture).unwrap();
+                let config = bincode::config::legacy();
+                let (decoded, consumed) =
+                    bincode::serde::decode_from_slice::<super::OpReceipt<'_>, _>(&bytes, config)
+                        .unwrap();
+                assert_eq!(consumed, bytes.len());
+                assert_eq!(OpReceipt::from(decoded), expected);
+                assert_eq!(
+                    bincode::serde::encode_to_vec(super::OpReceipt::from(&expected), config)
+                        .unwrap(),
+                    bytes
+                );
+            }
+        }
 
         #[test]
         fn test_tx_bincode_roundtrip() {

@@ -23,6 +23,9 @@ pub enum ProtocolError {
     /// A nonce-free transaction must sign sequence zero.
     #[error("nonzero nonce-free AA sequence")]
     NonceFreeSequence,
+    /// An account or lane sequence must be incrementable upon inclusion.
+    #[error("AA nonce sequence is saturated")]
+    SequenceSaturated,
     /// A nonce-free transaction must specify its expiry.
     #[error("missing nonce-free AA expiry")]
     MissingExpiry,
@@ -59,12 +62,13 @@ pub enum PoolFeeError {
     ZeroMaxFee,
 }
 
-/// Classifies the full-width lane key and enforces the nonce-free sequence.
+/// Classifies the full-width key and checks the sequence for the selected nonce mode.
 pub const fn classify_nonce(key: U256, sequence: u64) -> Result<NonceMode, ProtocolError> {
     match key {
-        U256::ZERO => Ok(NonceMode::Account),
         U256::MAX if sequence != 0 => Err(ProtocolError::NonceFreeSequence),
         U256::MAX => Ok(NonceMode::NonceFree),
+        _ if sequence == u64::MAX => Err(ProtocolError::SequenceSaturated),
+        U256::ZERO => Ok(NonceMode::Account),
         lane => Ok(NonceMode::Lane(lane)),
     }
 }
@@ -160,5 +164,28 @@ impl Payer {
             Self::SelfPay => 0,
             Self::Open | Self::Named(_) => 5_100,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sequence_upper_bound_depends_on_nonce_mode() {
+        for (key, mode) in
+            [(U256::ZERO, NonceMode::Account), (U256::from(7), NonceMode::Lane(U256::from(7)))]
+        {
+            let mut tx =
+                TxEip8430 { nonce_key: key, nonce_sequence: u64::MAX - 1, ..Default::default() };
+            assert_eq!(tx.validate_chain_and_nonce(tx.chain_id), Ok(mode));
+            tx.nonce_sequence = u64::MAX;
+            assert_eq!(
+                tx.validate_chain_and_nonce(tx.chain_id),
+                Err(ProtocolError::SequenceSaturated)
+            );
+        }
+        assert_eq!(classify_nonce(U256::MAX, u64::MAX), Err(ProtocolError::NonceFreeSequence));
+        assert_eq!(classify_nonce(U256::MAX, 0), Ok(NonceMode::NonceFree));
     }
 }

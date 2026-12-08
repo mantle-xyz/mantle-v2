@@ -99,6 +99,11 @@ impl OpTransactionRequest {
             (fields.valid_after.is_some(), "validAfter"),
             (fields.valid_before.is_some(), "validBefore"),
             (fields.calls.is_some(), "calls"),
+            // The signed body has no top-level call. Accept the empty RPC projection.
+            (self.standard.to.is_none(), "to"),
+            (self.standard.value.is_none_or(|v| v.is_zero()), "value"),
+            (self.standard.input.input.as_ref().is_none_or(|bytes| bytes.is_empty()), "input"),
+            (self.standard.input.data.as_ref().is_none_or(|bytes| bytes.is_empty()), "data"),
             (fields.account_changes.is_some(), "accountChanges"),
             (fields.metadata.is_some(), "metadata"),
         ] {
@@ -155,6 +160,31 @@ impl From<SignedEip8430> for OpTransactionRequest {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn explicit_calls_reject_conflicting_top_level_fields() {
+        let body = TxEip8430::default();
+        let request: OpTransactionRequest = body.clone().into();
+        let mut json = serde_json::to_value(request).unwrap();
+        json["to"] = Value::Null;
+        json["value"] = json!("0x0");
+        json["input"] = json!("0x");
+        let request = serde_json::from_value::<OpTransactionRequest>(json.clone()).unwrap();
+        assert_eq!(request.build_typed_tx().unwrap(), OpTypedTransaction::Eip8430(body));
+
+        for (key, value) in [
+            ("to", json!(Address::ZERO)),
+            ("value", json!("0x1")),
+            ("input", json!("0x01")),
+            ("data", json!("0x01")),
+        ] {
+            let mut conflict = json.clone();
+            conflict[key] = value;
+            let request: OpTransactionRequest = serde_json::from_value(conflict).unwrap();
+            assert_eq!(request.eip8430_missing_keys(), [key]);
+            assert!(request.build_typed_tx().is_err());
+        }
+    }
 
     #[test]
     fn flat_requests_allocate_only_for_eip8430_fields() {

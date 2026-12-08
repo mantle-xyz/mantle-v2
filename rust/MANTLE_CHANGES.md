@@ -1049,6 +1049,7 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `kona/crates/protocol/protocol/src/batch/tx_data/wrapper.rs` | Reject the native type tag in the legacy span-batch payload decoder. |
 | `op-alloy/crates/consensus/src/alloy_compat.rs` | Recognize 0x79 in generic RPC envelopes and check the sender when recovery is enabled. |
 | `op-alloy/crates/consensus/src/lib.rs` | Export the native transaction, receipt and committed-phase error types. |
+| `op-alloy/crates/consensus/src/post_exec.rs` | Use the canonical PostExec hash in generic signed envelope constructors. |
 | `op-alloy/crates/consensus/src/receipts/envelope.rs` | Preserve the phase count in typed receipt construction and EIP-2718 encoding and decoding. |
 | `op-alloy/crates/consensus/src/receipts/mod.rs` | Export the EIP-8430 receipt and its phase-count error. |
 | `op-alloy/crates/consensus/src/receipts/receipt.rs` | Keep the phase count through receipt conversions and append the bincode variant after existing variants. |
