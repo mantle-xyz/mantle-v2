@@ -147,6 +147,29 @@ impl PostExecRefundInspector for FixedRefundPolicy {
 }
 
 #[test]
+fn aa_execution_without_a_phase_count_cannot_commit_a_receipt() {
+    use op_alloy::consensus::{SignedEip8430, TxEip8430};
+    let mut db = prepare_observer_db();
+    let builder = OpAlloyReceiptBuilder::default();
+    let forks = hardforks(OpHardfork::Isthmus, &[]);
+    let mut executor = build_policy_executor::<NullRefundPolicy>(&mut db, &builder, &forks);
+
+    // Model an EVM that can execute the transaction but still returns the old result format.
+    let workload = observer_test_tx();
+    let env = crate::OpTx::from_recovered_tx(workload.inner(), workload.signer());
+    let body = TxEip8430 { gas_limit: env.base.gas_limit, ..Default::default() };
+    let aa = OpTxEnvelope::from(SignedEip8430::new(body, Bytes::new(), Bytes::new()));
+    let tx = Recovered::new_unchecked(aa, workload.signer());
+    let err = executor.execute_transaction((env, tx)).unwrap_err();
+    assert!(matches!(err, BlockExecutionError::Internal(InternalBlockExecutionError::Other(_))));
+    assert!(err.to_string().contains("AA execution result lacks committed phase count"));
+    assert!(executor.receipts.is_empty());
+    assert_eq!(executor.gas_used, 0);
+
+    executor.execute_transaction(&workload).expect("same account nonce remains available");
+}
+
+#[test]
 fn canonicalized_result_gas_applies_refund_exactly_once() {
     let mut db = prepare_observer_db();
     let receipt_builder = OpAlloyReceiptBuilder::default();

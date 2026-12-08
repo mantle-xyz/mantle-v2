@@ -304,7 +304,8 @@ pub fn simulation_aa_tx_env(
     if body.sender.zip(from).is_some_and(|(sender, from)| sender != from) {
         return Err(AaInputError::CallerMismatch);
     }
-    let sender = body.sender.or(from).unwrap_or_default();
+    let requested_sender = body.sender.or(from);
+    let sender = requested_sender.unwrap_or_default();
     let sender_fee_auth = fee_auth(sender_auth, body.sender.is_some())?;
     let (payer, payer_fee_auth) = match body.payer {
         Payer::SelfPay => {
@@ -318,8 +319,9 @@ pub fn simulation_aa_tx_env(
         }
         Payer::Open => {
             let encoded = fee_auth(payer_auth, false)?;
-            let recovered = payer_auth
-                .and_then(|auth| SignedEip8430::recover_open_payer(&body, sender, auth).ok());
+            let recovered = requested_sender.zip(payer_auth).and_then(|(sender, auth)| {
+                SignedEip8430::recover_open_payer(&body, sender, auth).ok()
+            });
             (recovered.map_or(SimulationPayer::Unspecified, SimulationPayer::Known), encoded)
         }
     };
@@ -599,6 +601,30 @@ mod tests {
                 }
             );
             let payer_auth: Bytes = serde_json::from_value(row["payerAuth"].clone()).unwrap();
+            if body.payer == Payer::Open && body.sender.is_none() {
+                let omitted =
+                    simulation_aa_tx_env(body.clone(), None, None, Some(&payer_auth)).unwrap();
+                assert_eq!(
+                    omitted.validate_aa_input(RpcSimulation).unwrap(),
+                    (Address::ZERO, SimulationPayer::Unspecified)
+                );
+                let encoded: SignedEip8430 =
+                    decode_2718_canonical(omitted.enveloped_tx.as_ref().unwrap()).unwrap();
+                assert_eq!(encoded.payer_auth(), &payer_auth);
+                let explicit = simulation_aa_tx_env(
+                    body.clone(),
+                    Some(Address::ZERO),
+                    None,
+                    Some(&payer_auth),
+                )
+                .unwrap();
+                let recovered =
+                    SignedEip8430::recover_open_payer(&body, Address::ZERO, &payer_auth).unwrap();
+                assert_eq!(
+                    explicit.validate_aa_input(RpcSimulation).unwrap(),
+                    (Address::ZERO, SimulationPayer::Known(recovered))
+                );
+            }
             let signed_payer =
                 simulation_aa_tx_env(body.clone(), Some(sender), None, Some(&payer_auth)).unwrap();
             assert_eq!(

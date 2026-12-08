@@ -157,7 +157,7 @@ impl Compact for TxDeposit {
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
         let (compact, buf) = CompactTxDeposit::from_compact(buf, len);
-        (compact.try_into().expect("valid compact OP receipt"), buf)
+        (compact.into(), buf)
     }
 }
 

@@ -1019,6 +1019,21 @@ Corresponds to mantle-xyz/evm commits `707922af`, `5f383c5`, `9fe2c85`, `760129f
 | `alloy-op-evm/src/block/canyon.rs` | Adds `#![allow(dead_code)]` because the function is now unreachable (origin: 707922af). |
 | same (Jovian DA-footprint enforcement) | Kept **active** locally (`block/mod.rs` `jovian_da_footprint_estimation` + the pre-execute check + post-execute accumulation). This matches the post-`9fe2c85` Mantle stance; `707922af`'s transient disable is therefore not ported. |
 
+#### Native AA handoff for the Rust batcher and op-succinct
+
+Pin op-alloy to the mantle-v2 revision in reth’s lockfile. Keep the OP envelope when passing
+a signed `0x79` through a batch or into the proof guest so both authentication fields survive.
+
+| Caller API | Required handling |
+|---|---|
+| OP envelope or pooled transaction to its Ethereum counterpart | Use `TryFrom` or the corresponding `try_into_eth_*` method. A native AA transaction has no Ethereum representation. |
+| `OpTxEnvelope::new_unhashed`, `new_unchecked`, typed `into_envelope` | Handle `Result`. The single-signature AA form requires a recovered sender and implicit self-payment. |
+| `OpPooledTransaction::signature()`, `OpTxEnvelope::input_mut()` | Handle `Option`. Read AA authentication and per-call data from the signed AA body and its authentication fields. |
+
+The block executor requires the committed phase count from the execution of each AA transaction.
+Until the handler supplies this result, successful AA execution returns an internal error before
+commit. Only a deposit can enter deposit receipt construction.
+
 ### 3.7b alloy-op-hardforks — Mantle fork enum + `OpHardforks` predicates
 
 ⚠️ **This file carries 37 Mantle references and, until the v1.7.0 sync, had zero `[MANTLE]`

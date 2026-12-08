@@ -63,7 +63,7 @@ impl OpReceiptBuilder for OpAlloyReceiptBuilder {
         ctx: ReceiptBuilderCtx<'a, OpTxType, E>,
     ) -> Result<Self::Receipt, ReceiptBuilderCtx<'a, OpTxType, E>> {
         match ctx.tx_type {
-            OpTxType::Deposit | OpTxType::Eip8430 => Err(ctx),
+            OpTxType::Deposit => Err(ctx),
             ty => {
                 let receipt = alloy_consensus::Receipt {
                     status: Eip658Value::Eip658(ctx.result.is_success()),
@@ -78,7 +78,10 @@ impl OpReceiptBuilder for OpAlloyReceiptBuilder {
                     OpTxType::Eip1559 => OpReceiptEnvelope::Eip1559(receipt),
                     OpTxType::Eip7702 => OpReceiptEnvelope::Eip7702(receipt),
                     OpTxType::PostExec => OpReceiptEnvelope::PostExec(receipt),
-                    OpTxType::Deposit | OpTxType::Eip8430 => unreachable!(),
+                    OpTxType::Eip8430 => {
+                        unreachable!("AA receipts require a committed phase count")
+                    }
+                    OpTxType::Deposit => unreachable!(),
                 })
             }
         }

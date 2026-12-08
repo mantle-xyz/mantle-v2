@@ -18,8 +18,8 @@ use alloy_primitives::{Address, B256, Bytes, U256};
 // [MANTLE] Disabled — see comment near the (commented-out) call site below
 // use canyon::ensure_create2_deployer;
 use op_alloy::consensus::{
-    OpDepositReceipt, OpTransaction as OpConsensusTransaction, POST_EXEC_TX_TYPE_ID,
-    PostExecPayload, SDMGasEntry,
+    EIP8430_TX_TYPE_ID, OpDepositReceipt, OpTransaction as OpConsensusTransaction,
+    POST_EXEC_TX_TYPE_ID, PostExecPayload, SDMGasEntry,
 };
 // [MANTLE] Upstream imports `encoded_tx_da_footprint` / `tx_da_footprint` from op-revm here.
 // Mantle's op-revm does not export them, and the pre-refactor `estimate_tx_compressed_size` form
@@ -1189,6 +1189,14 @@ where
             BlockExecutionError::evm(err, hash)
         })?;
 
+        // An AA receipt needs the count from this execution. Until the handler supplies it,
+        // fail here while the result is still uncommitted.
+        if tx.tx().ty() == EIP8430_TX_TYPE_ID {
+            return Err(BlockExecutionError::msg(
+                "AA execution result lacks committed phase count",
+            ));
+        }
+
         let evm_gas_used = result.result.tx_gas_used();
         let (post_exec_refund, refund_events) = if self.post_exec.is_producing() {
             let PostExecExecutedTx { refund_total: refund, refund_events } =
@@ -1313,7 +1321,7 @@ where
                 state: &state,
             }) {
                 Ok(receipt) => receipt,
-                Err(ctx) => {
+                Err(ctx) if is_deposit => {
                     let receipt = alloy_consensus::Receipt {
                         // Success flag was added in `EIP-658: Embedding transaction status code
                         // in receipts`.
@@ -1336,6 +1344,7 @@ where
                         deposit_receipt_version: None,
                     })
                 }
+                Err(_) => unreachable!("only deposits can defer receipt construction"),
             },
         );
 
