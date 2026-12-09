@@ -2,6 +2,8 @@
 pub mod abstraction;
 pub mod bvm_eth;
 pub mod deposit;
+/// [MANTLE] Shared EIP-8430 validation and execution environment.
+pub mod eip8430;
 pub mod error;
 
 // [MANTLE] Export native execution inputs and the resolved simulation payer type.

@@ -72,7 +72,8 @@ where
 
     fn transact_one(&mut self, tx: Self::Tx) -> Result<Self::ExecutionResult, Self::Error> {
         self.0.ctx.set_tx(tx);
-        let mut h = OpHandler::<_, _, EthFrame<EthInterpreter>>::new();
+        let mut h =
+            OpHandler::<_, _, EthFrame<EthInterpreter>>::for_mode(self.eip8430_execution_mode());
         h.run(self)
     }
 
@@ -129,7 +130,8 @@ where
 
     fn inspect_one_tx(&mut self, tx: Self::Tx) -> Result<Self::ExecutionResult, Self::Error> {
         self.0.ctx.set_tx(tx);
-        let mut h = OpHandler::<_, _, EthFrame<EthInterpreter>>::new();
+        let mut h =
+            OpHandler::<_, _, EthFrame<EthInterpreter>>::for_mode(self.eip8430_execution_mode());
         h.inspect_run(self)
     }
 }

@@ -1030,7 +1030,8 @@ The cross-client fixtures in `op-alloy/testdata/eip8430/` and the integration te
 `op-alloy/crates/consensus/tests/eip8430.rs` cover these formats.
 
 `op-revm` depends on `op-alloy-consensus` with default features disabled. A signed
-execution input retains the consensus transaction. The converter can bind the original
+execution input retains the consensus transaction. The handler uses the explicit `k256` feature
+for strict sender and payer recovery. The converter can bind the original
 envelope bytes, sender, payer and effective gas limit to that same body. Keep the dependency
 in this direction when syncing, and forward the workspace's `std` and `serde` features.
 `Cargo.lock` records the resulting dependency graph.
@@ -1066,6 +1067,9 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `op-alloy/crates/rpc-types/src/reth_compat.rs` | Route unsigned simulations to the native converter and propagate single-signature build errors. |
 | `op-alloy/crates/rpc-types/src/transaction.rs` | Bind the RPC sender to the authorized envelope and test the public JSON representation. |
 | `op-alloy/crates/rpc-types/src/transaction/request.rs` | Keep a flat RPC object, delegate native request construction, and preserve both authentication fields. |
+| `alloy-op-evm/src/env.rs`, `alloy-op-hardforks/src/lib.rs` | Resolve the optional MantleAA timestamp only on Mantle chains. |
+| `op-revm/src/spec.rs`, `op-revm/src/precompiles.rs`, `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | Give MantleAA the Arsia base instruction and precompile sets and preserve the Mantle gas cap override. |
+| `op-revm/src/transaction/eip8430.rs`, `op-revm/src/api/exec.rs` | Bind the raw transaction and execution fields in the handler and restrict unsigned inputs to simulation. Replay uses consensus mode. |
 | `op-revm/Cargo.toml` | Use consensus types in production to retain the signed input for authorization and raw-byte binding. |
 | `op-revm/examples/block-replay/src/main.rs` | Reject native execution until replay can supply its phase count. |
 | `op-revm/src/evm.rs` | Keep the consensus or RPC simulation mode private to each EVM and preserve it across configuration changes. |

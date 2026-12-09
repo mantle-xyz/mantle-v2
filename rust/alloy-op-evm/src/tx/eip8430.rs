@@ -1,52 +1,13 @@
 //! EIP-8430 execution inputs and their binding to the transaction environment.
 use super::OpTx;
 use alloc::sync::Arc;
-use alloy_eips::{Encodable2718, Typed2718};
-use alloy_primitives::{Address, Bytes, TxKind, U256};
+use alloy_eips::Encodable2718;
+use alloy_primitives::{Address, Bytes};
 use op_revm::{OpTransaction, transaction::Eip8430TxParts};
 use revm::context::TxEnv;
 
-/// Errors from binding native AA material to an execution environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Eip8430InputError {
-    /// A signed environment is missing its original envelope or signed material.
-    #[error("missing signed AA material")]
-    MissingSignedInput,
-    /// The bytes to be charged for L1 data differ from the signed transaction.
-    #[error("AA envelope bytes do not match the signed transaction")]
-    RawMismatch,
-    /// Sender or payer authentication failed.
-    #[error(transparent)]
-    Authorization(#[from] op_alloy::consensus::transaction::eip8430::AuthorizationError),
-    /// Effective gas is unrepresentable.
-    #[error(transparent)]
-    Protocol(#[from] op_alloy::consensus::transaction::eip8430::ProtocolError),
-    /// The recovered sender differs from the EVM caller.
-    #[error("AA caller does not match the authenticated sender")]
-    CallerMismatch,
-    /// Simulation material reached a consensus execution context.
-    #[error("AA simulation requires an RPC simulation context")]
-    SimulationOnly,
-    /// The execution fields differ from the signed body.
-    #[error("AA execution fields differ from the signed transaction")]
-    EnvironmentMismatch,
-}
-
-fn eip8430_base_env(body: &op_alloy::consensus::TxEip8430, caller: Address) -> TxEnv {
-    TxEnv {
-        tx_type: body.ty(),
-        caller,
-        chain_id: Some(body.chain_id),
-        nonce: body.nonce_sequence,
-        gas_limit: body.gas_limit.saturating_add(body.payer.auth_cost()),
-        gas_price: body.max_fee_per_gas,
-        gas_priority_fee: Some(body.max_priority_fee_per_gas),
-        kind: TxKind::Call(Address::ZERO),
-        value: U256::ZERO,
-        data: Bytes::new(),
-        ..Default::default()
-    }
-}
+pub use op_revm::transaction::eip8430::Eip8430InputError;
+use op_revm::transaction::eip8430::{self, eip8430_base_env};
 
 /// Builds the signed native AA environment and retains the caller-supplied wire bytes.
 pub fn signed_eip8430_tx_env(
@@ -68,25 +29,7 @@ impl OpTx {
         &self,
     ) -> Result<op_alloy::consensus::transaction::eip8430::AuthorizedEip8430<'_>, Eip8430InputError>
     {
-        let (Some(Eip8430TxParts::Signed(signed)), Some(raw)) =
-            (self.eip8430.as_deref(), &self.enveloped_tx)
-        else {
-            return Err(Eip8430InputError::MissingSignedInput);
-        };
-        if signed.encoded_2718().as_slice() != raw.as_ref() {
-            return Err(Eip8430InputError::RawMismatch);
-        }
-        let authorized = signed.authorize()?;
-        if self.base.caller != authorized.sender() {
-            return Err(Eip8430InputError::CallerMismatch);
-        }
-        signed.body().effective_gas_limit()?;
-        if self.base != eip8430_base_env(signed.body(), authorized.sender()) ||
-            self.deposit != Default::default()
-        {
-            return Err(Eip8430InputError::EnvironmentMismatch);
-        }
-        Ok(authorized)
+        eip8430::validate_signed_eip8430(self)
     }
 }
 
@@ -170,23 +113,7 @@ impl OpTx {
         &self,
         mode: op_revm::Eip8430ExecutionMode,
     ) -> Result<(Address, op_revm::transaction::Eip8430SimulationPayer), Eip8430InputError> {
-        use op_revm::transaction::Eip8430SimulationPayer;
-        match self.eip8430.as_deref() {
-            Some(Eip8430TxParts::Simulation { body, sender, payer }) => {
-                if mode != op_revm::Eip8430ExecutionMode::RpcSimulation {
-                    return Err(Eip8430InputError::SimulationOnly);
-                }
-                body.effective_gas_limit()?;
-                if self.enveloped_tx.is_none() || self.base != eip8430_base_env(body, *sender) {
-                    return Err(Eip8430InputError::EnvironmentMismatch);
-                }
-                Ok((*sender, *payer))
-            }
-            _ => {
-                let auth = self.validate_signed_eip8430()?;
-                Ok((auth.sender(), Eip8430SimulationPayer::Known(auth.payer())))
-            }
-        }
+        eip8430::validate_eip8430_input(self, mode)
     }
 }
 

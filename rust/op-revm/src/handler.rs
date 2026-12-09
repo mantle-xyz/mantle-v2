@@ -43,12 +43,18 @@ pub struct OpHandler<EVM, ERROR, FRAME> {
     /// Mainnet handler allows us to use functions from the mainnet handler inside optimism
     /// handler. So we dont duplicate the logic
     pub mainnet: MainnetHandler<EVM, ERROR, FRAME>,
+    // [MANTLE] Set by the EVM entry point, never by the transaction.
+    eip8430_mode: crate::Eip8430ExecutionMode,
 }
 
 impl<EVM, ERROR, FRAME> OpHandler<EVM, ERROR, FRAME> {
     /// Create a new Optimism handler.
     pub fn new() -> Self {
-        Self { mainnet: MainnetHandler::default() }
+        Self::for_mode(crate::Eip8430ExecutionMode::Consensus)
+    }
+
+    pub(crate) fn for_mode(mode: crate::Eip8430ExecutionMode) -> Self {
+        Self { mainnet: MainnetHandler::default(), eip8430_mode: mode }
     }
 }
 
@@ -106,8 +112,17 @@ where
         let tx = ctx.tx();
         let tx_type = tx.tx_type();
         // [MANTLE] Gate 0x79 before legacy transaction validation and state changes.
-        if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID {
-            return Err(OpTransactionError::NativeAaNotActive.into());
+        if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID || tx.eip8430_input().is_some() {
+            if ctx.cfg().spec() != OpSpecId::MANTLE_AA {
+                return Err(OpTransactionError::NativeAaNotActive.into());
+            }
+            crate::transaction::eip8430::validate_eip8430_input(tx, self.eip8430_mode).map_err(
+                |err| {
+                    OpTransactionError::InvalidEip8430Input(std::string::ToString::to_string(&err))
+                },
+            )?;
+            // AA must never fall through to the single-call handler.
+            return Err(ERROR::from_string("EIP-8430 phase execution is not installed".into()));
         }
         if tx_type == DEPOSIT_TRANSACTION_TYPE {
             // Do not allow for a system transaction to be processed if Regolith is enabled.
@@ -724,7 +739,12 @@ where
         evm: &mut Self::Evm,
         error: Self::Error,
     ) -> Result<ExecutionResult<Self::HaltReason>, Self::Error> {
-        let is_deposit = evm.ctx().tx().tx_type() == DEPOSIT_TRANSACTION_TYPE;
+        // [MANTLE] A rejected native input cannot use deposit failure recovery.
+        let is_deposit = {
+            let ctx = evm.ctx();
+            let tx = ctx.tx();
+            tx.tx_type() == DEPOSIT_TRANSACTION_TYPE && tx.eip8430_input().is_none()
+        };
         let is_tx_error = error.is_tx_error();
 
         // Deposit transaction can't fail so we manually handle it here.

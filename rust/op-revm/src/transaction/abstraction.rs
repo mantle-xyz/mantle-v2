@@ -22,6 +22,11 @@ pub trait OpTxTr: Transaction {
         None
     }
 
+    /// [MANTLE] Confirms all raw deposit fields are absent for an AA input.
+    fn has_empty_eip8430_deposit_fields(&self) -> bool {
+        false
+    }
+
     /// Enveloped transaction bytes.
     fn enveloped_tx(&self) -> Option<&Bytes>;
 
@@ -271,6 +276,9 @@ impl<T: Transaction> Transaction for OpTransaction<T> {
 impl<T: Transaction> OpTxTr for OpTransaction<T> {
     fn eip8430_input(&self) -> Option<&Eip8430TxParts> {
         self.eip8430.as_deref()
+    }
+    fn has_empty_eip8430_deposit_fields(&self) -> bool {
+        self.deposit == DepositTransactionParts::default()
     }
     fn enveloped_tx(&self) -> Option<&Bytes> {
         self.enveloped_tx.as_ref()

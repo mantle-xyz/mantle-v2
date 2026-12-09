@@ -57,6 +57,8 @@ pub enum OpTransactionError {
     // [MANTLE] Expose the fork-inactive error before native execution is enabled.
     /// Native AA execution requires its activation fork.
     NativeAaNotActive,
+    /// [MANTLE] Native input failed execution-environment binding.
+    InvalidEip8430Input(String),
 }
 
 impl TransactionError for OpTransactionError {}
@@ -78,6 +80,7 @@ impl Display for OpTransactionError {
             Self::MissingEnvelopedTx => {
                 write!(f, "missing enveloped transaction bytes for non-deposit transaction")
             }
+            Self::InvalidEip8430Input(reason) => f.write_str(reason),
             Self::NativeAaNotActive => f.write_str("native AA fork not active"),
             Self::TxL1CostOutOfRange => {
                 write!(f, "tx l1 cost is out of range for u64 gas arithmetic")

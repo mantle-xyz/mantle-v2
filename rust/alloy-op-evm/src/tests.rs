@@ -280,7 +280,7 @@ fn non_deposit_above_tx_gas_limit_cap_executes_on_mantle() {
         alloy_consensus::Header { timestamp: 1, gas_limit: 60_000_000, ..Default::default() };
     let env = crate::env::evm_env_for_op_block(
         &header,
-        crate::env::FakeMantle { arsia: true, limb: true },
+        crate::env::FakeMantle { aa_time: None, arsia: true, limb: true },
         5000,
     );
     assert_eq!(env.cfg_env.spec, OpSpecId::ARSIA, "the fixture must land on Arsia");

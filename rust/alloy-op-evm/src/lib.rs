@@ -401,7 +401,8 @@ where
         // Post-exec transactions never execute, and revm would reject their tx env outright, so
         // one that arrives here without the block executor's short-circuit gets the
         // consensus-defined no-op result.
-        if tx.tx_type() == POST_EXEC_TX_TYPE_ID {
+        // [MANTLE] Native material must pass handler validation.
+        if tx.tx_type() == POST_EXEC_TX_TYPE_ID && tx.eip8430.is_none() {
             return Ok(post_exec::noop_post_exec_result());
         }
 
