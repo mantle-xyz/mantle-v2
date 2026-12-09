@@ -58,6 +58,8 @@ pub struct L1BlockInfo {
     pub empty_ecotone_scalars: bool,
     /// Last calculated l1 fee cost. Uses as a cache between validation and pre execution stages.
     pub tx_l1_cost: Option<U256>,
+    /// [MANTLE] Native authorization and nonce transition scoped to this transaction.
+    pub eip8430: Option<crate::handler::eip8430::Eip8430TxState>,
 }
 
 impl L1BlockInfo {
@@ -253,6 +255,7 @@ impl L1BlockInfo {
     /// Clears the cached L1 cost of the transaction.
     pub const fn clear_tx_l1_cost(&mut self) {
         self.tx_l1_cost = None;
+        self.eip8430 = None;
     }
 
     /// Calculate additional transaction cost with `OpTxTr`.

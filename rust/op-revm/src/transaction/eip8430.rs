@@ -91,6 +91,8 @@ pub fn validate_signed_eip8430(
     if signed.encoded_2718().as_slice() != raw.as_ref() {
         return Err(Eip8430InputError::RawMismatch);
     }
+    #[cfg(test)]
+    authorization_count::STRICT.with(|count| count.set(count.get() + 1));
     let authorized = signed.authorize()?;
     if tx.caller() != authorized.sender() {
         return Err(Eip8430InputError::CallerMismatch);
@@ -123,6 +125,14 @@ pub fn validate_eip8430_input(
 }
 
 #[cfg(test)]
+pub(crate) mod authorization_count {
+    extern crate std as test_std;
+    test_std::thread_local! {
+        pub(crate) static STRICT: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{DefaultOp, OpBuilder, OpEvm, OpSpecId, OpTransaction, OpTransactionError};
@@ -135,7 +145,12 @@ mod tests {
 
     #[test]
     fn simulation_is_bound_to_the_entry_point_and_the_mantle_fork() {
-        let body = op_alloy_consensus::TxEip8430::default();
+        let body = op_alloy_consensus::TxEip8430 {
+            chain_id: 1,
+            gas_limit: 100_000,
+            payer: op_alloy_consensus::transaction::eip8430::Payer::Open,
+            ..Default::default()
+        };
         let tx = OpTransaction {
             base: eip8430_base_env(&body, Address::ZERO),
             eip8430: Some(Arc::new(Eip8430TxParts::Simulation {
@@ -162,10 +177,12 @@ mod tests {
         ));
         assert_eq!(evm.transact_one(tx.clone()).unwrap_err(), expected);
         assert_eq!(evm.inspect_one_tx(tx.clone()).unwrap_err(), expected);
+        authorization_count::STRICT.with(|count| count.set(0));
         let mut sim = OpEvm::new_rpc_simulation(context(OpSpecId::MANTLE_AA), NoOpInspector {});
         // Valid simulation material reaches the phase executor guard in both modes.
         assert!(matches!(sim.transact_one(tx.clone()), Err(EVMError::Custom(_))));
         assert!(matches!(sim.inspect_one_tx(tx), Err(EVMError::Custom(_))));
         assert_eq!(sim.replay().unwrap_err(), expected);
+        authorization_count::STRICT.with(|count| assert_eq!(count.get(), 0));
     }
 }

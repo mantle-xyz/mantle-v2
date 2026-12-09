@@ -1042,7 +1042,7 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `alloy-op-evm/src/block/mod.rs` | Require a committed phase count before writing state or receipts and restrict the deposit fallback to deposits. |
 | `alloy-op-evm/src/block/receipt_builder.rs` | Reserve the deposit fallback for deposits. EIP-8430 requires a phase-aware receipt. |
 | `alloy-op-evm/src/block/tests/structural_tests.rs` | Exercise the pre-commit guard and reuse the sender nonce after rejection. |
-| `alloy-op-evm/src/lib.rs` | Preserve the execution mode when wrapping or removing inspectors. |
+| `alloy-op-evm/src/lib.rs` | Preserve the execution mode when wrapping or removing inspectors and clear transaction-local state on the PostExec shortcut. |
 | `alloy-op-evm/src/tests.rs` | Construct legacy and deposit test environments without EIP-8430 material. |
 | `alloy-op-evm/src/tx.rs` | Dispatch native transactions to the signed converter and omit native parts from other transaction types. |
 | `kona/bin/client/src/fpvm_evm/tx.rs` | Use the node converter for proof-client inputs so the two execution environments agree. |
@@ -1073,7 +1073,8 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `op-revm/Cargo.toml` | Use consensus types in production to retain the signed input for authorization and raw-byte binding. |
 | `op-revm/examples/block-replay/src/main.rs` | Reject native execution until replay can supply its phase count. |
 | `op-revm/src/evm.rs` | Keep the consensus or RPC simulation mode private to each EVM and preserve it across configuration changes. |
-| `op-revm/src/handler.rs` | Gate 0x79 before legacy transaction validation and state changes. |
+| `op-revm/src/handler.rs` | Dispatch 0x79 validation, payer precharge and pre-phase state transitions through the native handler. |
+| `op-revm/src/handler/eip8430.rs`, `op-revm/src/l1block.rs` | Keep native authorization transaction-local and journal the payer, nonce, delegation and transient identities before phase execution. |
 | `op-revm/src/lib.rs` | Expose the native execution mode to the node and proof consumers. |
 | `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |
 | `op-revm/src/transaction/abstraction.rs` | Carry optional shared native material, distinguish signed and simulated inputs, and retain the serialized aa key. |

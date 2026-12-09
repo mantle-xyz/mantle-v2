@@ -1,4 +1,6 @@
 //!Handler related to Optimism chain
+// [MANTLE] Native transaction protocol transitions.
+pub mod eip8430;
 use crate::{
     BvmEth, L1BlockInfo, OpHaltReason, OpSpecId,
     api::exec::OpContextTr,
@@ -109,6 +111,8 @@ where
         // Do not perform any extra validation for deposit transactions, they are pre-verified on
         // L1.
         let ctx = evm.ctx();
+        // [MANTLE] A new execution owns its own authorization and fee cache.
+        ctx.chain_mut().clear_tx_l1_cost();
         let tx = ctx.tx();
         let tx_type = tx.tx_type();
         // [MANTLE] Gate 0x79 before legacy transaction validation and state changes.
@@ -116,13 +120,7 @@ where
             if ctx.cfg().spec() != OpSpecId::MANTLE_AA {
                 return Err(OpTransactionError::NativeAaNotActive.into());
             }
-            crate::transaction::eip8430::validate_eip8430_input(tx, self.eip8430_mode).map_err(
-                |err| {
-                    OpTransactionError::InvalidEip8430Input(std::string::ToString::to_string(&err))
-                },
-            )?;
-            // AA must never fall through to the single-call handler.
-            return Err(ERROR::from_string("EIP-8430 phase execution is not installed".into()));
+            return eip8430::validate_env(ctx, self.eip8430_mode);
         }
         if tx_type == DEPOSIT_TRANSACTION_TYPE {
             // Do not allow for a system transaction to be processed if Regolith is enabled.
@@ -174,6 +172,10 @@ where
         &self,
         evm: &mut Self::Evm,
     ) -> Result<InitialAndFloorGas, Self::Error> {
+        // [MANTLE] Native intrinsic and floor include payer authentication.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::initial_gas(evm.ctx());
+        }
         let mut initial_gas = self.mainnet.validate_initial_tx_gas(evm)?;
 
         let (block, tx, cfg, journal, chain, _) = evm.ctx().all_mut();
@@ -238,6 +240,10 @@ where
         _init_and_floor_gas: &mut InitialAndFloorGas,
     ) -> Result<(), Self::Error> {
         let ctx = evm.ctx();
+        // [MANTLE] Validate the selected nonce and charge the authenticated payer.
+        if ctx.tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::precharge(ctx, self.eip8430_mode);
+        }
         let is_deposit = ctx.tx().tx_type() == DEPOSIT_TRANSACTION_TYPE;
 
         if is_deposit {
@@ -346,6 +352,20 @@ where
         }
 
         Ok(())
+    }
+
+    // [MANTLE] Both execution paths initialize AA state inside the runtime checkpoint.
+    fn apply_eip7702_auth_list(
+        &self,
+        evm: &mut Self::Evm,
+        gas: &mut GasTracker,
+    ) -> Result<Option<u64>, Self::Error> {
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            eip8430::apply::<_, ERROR>(evm.ctx())?;
+            // The phase dispatcher will take over here before any ordinary frame can run.
+            return Err(ERROR::from_string("EIP-8430 phase execution is not installed".into()));
+        }
+        self.mainnet.apply_eip7702_auth_list(evm, gas)
     }
 
     /// UPSTREAM-MIRROR(override): revm-handler@43.0.3 `revm_handler::Handler::tx_gas`
@@ -1627,6 +1647,7 @@ mod tests {
                 operator_fee_scalar: Some(U256::from(OPERATOR_FEE_SCALAR)),
                 operator_fee_constant: Some(U256::from(OPERATOR_FEE_CONST)),
                 tx_l1_cost: Some(U256::ZERO),
+                eip8430: None,
                 da_footprint_gas_scalar: Some(DA_FOOTPRINT_GAS_SCALAR as u16),
                 token_ratio: U256::ZERO,
             }

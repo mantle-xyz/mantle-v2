@@ -403,6 +403,7 @@ where
         // consensus-defined no-op result.
         // [MANTLE] Native material must pass handler validation.
         if tx.tx_type() == POST_EXEC_TX_TYPE_ID && tx.eip8430.is_none() {
+            self.inner.0.ctx.chain.clear_tx_l1_cost();
             return Ok(post_exec::noop_post_exec_result());
         }
 

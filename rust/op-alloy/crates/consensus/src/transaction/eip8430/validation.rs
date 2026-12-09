@@ -94,9 +94,14 @@ impl TxEip8430 {
         Ok(mode)
     }
 
+    /// Normalized expiration stored in the nonce-free replay ring.
+    pub const fn valid_before_ms(&self) -> u64 {
+        milliseconds(self.valid_before)
+    }
+
     /// Checks the consensus window at a millisecond timestamp.
     pub fn valid_at_ms(&self, now_ms: u64) -> bool {
-        let end = milliseconds(self.valid_before);
+        let end = self.valid_before_ms();
         if now_ms < milliseconds(self.valid_after) {
             return false;
         }
