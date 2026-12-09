@@ -1,4 +1,6 @@
 //! Native AA pre-block state roots for activation, replay and repeated empty blocks.
+mod acceptance;
+
 use super::*;
 use alloy_consensus::{
     TrieAccount,
@@ -50,7 +52,7 @@ fn nonce_manager_genesis_activation_transition_replay_and_existing_code() {
         let mut parent = InMemoryDB::default();
         parent.insert_account_info(NONCE_MANAGER, info.clone());
         parent.insert_account_storage(NONCE_MANAGER, slot, entry).unwrap();
-        let mut roots = Vec::new();
+
         for (activation, times) in [(0, vec![1, 2]), (100, vec![99, 100, 102]), (100, vec![100])] {
             let mut db =
                 State::builder().with_database(parent.clone()).with_bundle_update().build();
@@ -82,17 +84,29 @@ fn nonce_manager_genesis_activation_transition_replay_and_existing_code() {
                         code,
                         if changed { Bytes::from_static(&[0xef]) } else { existing.clone() }
                     );
-                    let leaf = TrieAccount {
-                        nonce: account.nonce,
-                        balance: account.balance,
-                        code_hash: account.code_hash,
-                        storage_root: storage_root_unhashed([(slot.into(), state_value)]),
-                    };
-                    roots.push(state_root_unhashed([(NONCE_MANAGER, leaf)]));
                 }
+                let leaf = TrieAccount {
+                    nonce: account.nonce,
+                    balance: account.balance,
+                    code_hash: account.code_hash,
+                    storage_root: storage_root_unhashed([(slot.into(), state_value)]),
+                };
+                let expected = if !existing.is_empty() {
+                    alloy_primitives::b256!(
+                        "faf03a65af1ac4bfb095fd604b34a8b0de93b094ebc365bc22268038afdf014f"
+                    )
+                } else if changed {
+                    alloy_primitives::b256!(
+                        "330670e6881c51a86ece0ab542b91f00233429ad7a51b4110aa4a95f18dec75c"
+                    )
+                } else {
+                    alloy_primitives::b256!(
+                        "474ffa222fda2ae1529672ef0a57e8e33cb9bbe8b4ecc25e473e82c85e0a8f36"
+                    )
+                };
+                assert_eq!(state_root_unhashed([(NONCE_MANAGER, leaf)]), expected);
             }
         }
-        assert!(roots.windows(2).all(|pair| pair[0] == pair[1]));
     }
     let mut db = State::builder().with_database(InMemoryDB::default()).build();
     empty_block(&mut db, ActivateAt(0), 1);
@@ -128,33 +142,35 @@ fn fixture_tx(row: &Value) -> Recovered<OpTxEnvelope> {
     Recovered::new_unchecked(tx, sender)
 }
 
+type FixtureExecutor<'a> = OpBlockExecutor<
+    OpEvm<&'a mut State<InMemoryDB>, NoOpInspector, alloy_evm::precompiles::PrecompilesMap>,
+    OpAlloyReceiptBuilder,
+    ActivateAt,
+>;
+
 fn fixture_executor<'a>(
     db: &'a mut State<InMemoryDB>,
     f: &Value,
     limit: u64,
     inspect: bool,
-) -> OpBlockExecutor<
-    OpEvm<&'a mut State<InMemoryDB>, NoOpInspector, alloy_evm::precompiles::PrecompilesMap>,
-    OpAlloyReceiptBuilder,
-    ActivateAt,
-> {
-    let mut cfg = CfgEnv::new_with_spec(OpSpecId::MANTLE_EIP8430_UPGRADE);
-    cfg.chain_id = f["chainId"].as_u64().unwrap();
-    let block = BlockEnv {
-        number: U256::from(f["blockNumber"].as_u64().unwrap()),
-        gas_limit: limit,
-        timestamp: U256::from(f["timestamp"].as_u64().unwrap()),
-        basefee: f["baseFee"].as_u64().unwrap(),
-        beneficiary: f["beneficiary"].as_str().unwrap().parse().unwrap(),
-        ..Default::default()
-    };
-    let mut evm = OpEvmFactory::<crate::OpTx>::default()
-        .create_evm(db, EvmEnv { cfg_env: cfg, block_env: block });
+) -> FixtureExecutor<'a> {
+    fixture_executor_at(db, f, limit, inspect, ActivateAt(0))
+}
+
+fn fixture_executor_at<'a>(
+    db: &'a mut State<InMemoryDB>,
+    f: &Value,
+    limit: u64,
+    inspect: bool,
+    fork: ActivateAt,
+) -> FixtureExecutor<'a> {
+    let env = fixture_env(f, limit, fork);
+    let mut evm = OpEvmFactory::<crate::OpTx>::default().create_evm(db, env);
     evm.set_inspector_enabled(inspect);
     OpBlockExecutor::new(
         evm,
         OpBlockExecutionCtx::default(),
-        ActivateAt(0),
+        fork,
         OpAlloyReceiptBuilder::default(),
     )
 }
@@ -192,9 +208,20 @@ fn block_admission_reserves_effective_limit_and_charges_only_actual_gas() {
 fn signed_native_block_build_import_and_declined_candidate() {
     let f = fixture();
     let rows = f["transactions"].as_array().unwrap();
-    for build in [true, false] {
+    for (build, activation) in [
+        (true, 0),
+        (false, 0),
+        (true, f["timestamp"].as_u64().unwrap()),
+        (false, f["timestamp"].as_u64().unwrap()),
+    ] {
         let mut db = fixture_db(&f);
-        let mut block = fixture_executor(&mut db, &f, f["gasLimit"].as_u64().unwrap(), build);
+        let mut block = fixture_executor_at(
+            &mut db,
+            &f,
+            f["gasLimit"].as_u64().unwrap(),
+            build,
+            ActivateAt(activation),
+        );
         block.apply_pre_execution_changes().unwrap();
         if build {
             let candidate = fixture_tx(&rows[1]);
@@ -235,27 +262,7 @@ fn signed_native_block_build_import_and_declined_candidate() {
         }
         let (_, output) = block.finish().unwrap();
         let receipts_root = alloy_consensus::proofs::calculate_receipt_root(&output.receipts);
-        let state_root =
-            state_root_unhashed(db.cache.accounts.iter().filter_map(|(address, cached)| {
-                let account = cached.account.as_ref()?;
-                let info = &account.info;
-                let storage_root = storage_root_unhashed(
-                    account
-                        .storage
-                        .iter()
-                        .filter(|(_, v)| !v.is_zero())
-                        .map(|(k, v)| ((*k).into(), *v)),
-                );
-                Some((
-                    *address,
-                    TrieAccount {
-                        nonce: info.nonce,
-                        balance: info.balance,
-                        code_hash: info.code_hash,
-                        storage_root,
-                    },
-                ))
-            }));
+        let state_root = fixture_state_root(&db);
         assert_eq!(receipts_root, f["receiptsRoot"].as_str().unwrap().parse::<B256>().unwrap());
         assert_eq!(state_root, f["stateRoot"].as_str().unwrap().parse::<B256>().unwrap());
     }
@@ -285,4 +292,43 @@ fn native_post_exec_refund_follows_the_verified_payer() {
         after[&payer].info.balance - before[&payer].info.balance,
         U256::from(100) * U256::from(tx.inner().effective_gas_price(Some(123)))
     );
+}
+
+// The fixture uses a complete, in-memory parent state with no backing trie.
+fn fixture_state_root(db: &State<InMemoryDB>) -> B256 {
+    state_root_unhashed(db.cache.accounts.iter().filter_map(|(address, cached)| {
+        let account = cached.account.as_ref()?;
+        let info = &account.info;
+        let storage_root = storage_root_unhashed(
+            account.storage.iter().filter(|(_, v)| !v.is_zero()).map(|(k, v)| ((*k).into(), *v)),
+        );
+        Some((
+            *address,
+            TrieAccount {
+                nonce: info.nonce,
+                balance: info.balance,
+                code_hash: info.code_hash,
+                storage_root,
+            },
+        ))
+    }))
+}
+
+fn fixture_env(f: &Value, limit: u64, fork: ActivateAt) -> EvmEnv<OpSpecId, BlockEnv> {
+    let spec = if f["timestamp"].as_u64().unwrap() >= fork.0 {
+        OpSpecId::MANTLE_EIP8430_UPGRADE
+    } else {
+        OpSpecId::ARSIA
+    };
+    let mut cfg = CfgEnv::new_with_spec(spec);
+    cfg.chain_id = f["chainId"].as_u64().unwrap();
+    let block = BlockEnv {
+        number: U256::from(f["blockNumber"].as_u64().unwrap()),
+        gas_limit: limit,
+        timestamp: U256::from(f["timestamp"].as_u64().unwrap()),
+        basefee: f["baseFee"].as_u64().unwrap(),
+        beneficiary: f["beneficiary"].as_str().unwrap().parse().unwrap(),
+        ..Default::default()
+    };
+    EvmEnv { cfg_env: cfg, block_env: block }
 }

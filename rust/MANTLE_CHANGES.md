@@ -1042,7 +1042,8 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `alloy-op-evm/src/block/mod.rs` | Install the Nonce Manager stub before transactions on active blocks. Reserve the checked effective gas limit and bind the phase count and refund payer to each uncommitted result. |
 | `alloy-op-evm/src/block/receipt_builder.rs` | Build a typed native receipt from the committed phase count and surviving logs. |
 | `alloy-op-evm/src/post_exec/mod.rs`, `kona/bin/client/src/fpvm_evm/factory.rs` | Forward the native receipt metadata and journal changes as a single candidate result. |
-| `alloy-op-evm/testdata/eip8430/block-v1.json` | Replay the signed block through both receipt builders and compare receipt bytes, receipts root and state root. |
+| `alloy-op-evm/testdata/eip8430/block-v1.json` | Replay the signed block through both receipt builders and compare receipt bytes, receipts root, state root and root call traces. |
+| `alloy-op-evm/src/block/tests/eip8430.rs`, `alloy-op-evm/src/block/tests/eip8430/acceptance.rs` | Pin activation roots, run block-level P0 rejections and time windows, reconcile sponsored token compensation and compare historical typed receipts across the fork. The fixture inputs and replay commands live in `alloy-op-evm/testdata/eip8430/`. |
 | `alloy-op-evm/src/block/tests/structural_tests.rs` | Exercise the pre-commit guard and reuse the sender nonce after rejection. |
 | `alloy-op-evm/src/lib.rs` | Install the stateful MantleEIP8430Upgrade precompiles in both factories, preserve the execution mode across inspectors, and clear transaction-local state on the PostExec shortcut. |
 | `alloy-op-evm/src/tests.rs` | Construct legacy and deposit test environments without EIP-8430 material. |

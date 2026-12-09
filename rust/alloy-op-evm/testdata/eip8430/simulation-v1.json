@@ -1,0 +1,187 @@
+{
+  "parent": "block-v1.json",
+  "cases": [
+    {
+      "id": "implicit",
+      "request": {
+        "accountChanges": [],
+        "calls": [],
+        "chainId": "0x539",
+        "gas": "0x249f0",
+        "maxFeePerGas": "0x77359400",
+        "maxPriorityFeePerGas": "0xf4240",
+        "metadata": "0x",
+        "nonce": "0x0",
+        "nonceKey": "0x0",
+        "payer": null,
+        "validAfter": "0x6b49d1ff",
+        "validBefore": "0x6b49d20f",
+        "type": "0x79",
+        "from": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
+      },
+      "sender": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "chargePayer": true
+    },
+    {
+      "id": "explicit-self",
+      "request": {
+        "accountChanges": [
+          {
+            "target": "0x5555555555555555555555555555555555555555",
+            "type": "0x1"
+          }
+        ],
+        "calls": [
+          [
+            {
+              "data": "0x000102",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x2a"
+            }
+          ],
+          [
+            {
+              "data": "0x",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x0"
+            }
+          ]
+        ],
+        "chainId": "0x539",
+        "gas": "0x249f0",
+        "maxFeePerGas": "0x77359400",
+        "maxPriorityFeePerGas": "0xf4240",
+        "metadata": "0x010079",
+        "nonce": "0x0",
+        "nonceKey": "0x0",
+        "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+        "validAfter": "0x6b49d1ff",
+        "validBefore": "0x6b49d20f",
+        "type": "0x79",
+        "from": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
+      },
+      "sender": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "chargePayer": true
+    },
+    {
+      "id": "named-sponsor",
+      "request": {
+        "accountChanges": [
+          {
+            "target": "0x0000000000000000000000000000000000000000",
+            "type": "0x1"
+          }
+        ],
+        "calls": [
+          [
+            {
+              "data": "0x000102",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x2a"
+            }
+          ],
+          [
+            {
+              "data": "0x",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x0"
+            }
+          ]
+        ],
+        "chainId": "0x539",
+        "gas": "0x249f0",
+        "maxFeePerGas": "0x77359400",
+        "maxPriorityFeePerGas": "0xf4240",
+        "metadata": "0x010079",
+        "nonce": "0x0",
+        "nonceKey": "0x0",
+        "payer": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
+        "sender": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+        "validAfter": "0x6b49d1ff",
+        "validBefore": "0x6b49d20f",
+        "type": "0x79",
+        "from": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
+      },
+      "sender": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "payer": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
+      "chargePayer": true
+    },
+    {
+      "id": "open-signed",
+      "request": {
+        "accountChanges": [],
+        "calls": [
+          [
+            {
+              "data": "0x000102",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x2a"
+            }
+          ],
+          [
+            {
+              "data": "0x",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x0"
+            }
+          ]
+        ],
+        "chainId": "0x539",
+        "gas": "0x249f0",
+        "maxFeePerGas": "0x77359400",
+        "maxPriorityFeePerGas": "0xf4240",
+        "metadata": "0x010079",
+        "nonce": "0x0",
+        "nonceKey": "0x7",
+        "payer": "0x00",
+        "validAfter": "0x6b49d1ff",
+        "validBefore": "0x6b49d20f",
+        "type": "0x79",
+        "from": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+        "payerAuth": "0x09bf0e0bd82d2929d2fce6b957f5bd0d9185495786d36c2f682770294c993128014bf938f785215090739a7516985a9b175ae6ceb8a218211460236758a8e04b1c"
+      },
+      "sender": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "payer": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
+      "chargePayer": true
+    },
+    {
+      "id": "open-unsigned",
+      "request": {
+        "accountChanges": [],
+        "calls": [
+          [
+            {
+              "data": "0x000102",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x2a"
+            }
+          ],
+          [
+            {
+              "data": "0x",
+              "to": "0x4444444444444444444444444444444444444444",
+              "value": "0x0"
+            }
+          ]
+        ],
+        "chainId": "0x539",
+        "gas": "0x249f0",
+        "maxFeePerGas": "0x77359400",
+        "maxPriorityFeePerGas": "0xf4240",
+        "metadata": "0x010079",
+        "nonce": "0x0",
+        "nonceKey": "0x7",
+        "payer": "0x00",
+        "validAfter": "0x6b49d1ff",
+        "validBefore": "0x6b49d20f",
+        "type": "0x79",
+        "from": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
+      },
+      "sender": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+      "payer": "0x0000000000000000000000000000000000008130",
+      "chargePayer": false
+    }
+  ]
+}
