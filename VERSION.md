@@ -2,27 +2,28 @@
 
 ## Current Versions
 
-Current round: **`mantle-v1.6` (Elysium)**
+Current round: **`mantle-v1.7`** (no network upgrade, so no code name)
 
 | Component | Version          | Released | Previous version |
 |---|------------------|---|------------------|
-| op-geth | `v1.6.3`         | — | —                |
-| mantle-v2 | `v1.6.3`         | — | —                |
-| reth | `mantle-v1.6.1`  | — | —                |
-| op-succinct | `mantle-v1.6.1`  | — | —                |
+| op-geth | [`v1.6.4`](https://github.com/mantlenetworkio/op-geth/releases/tag/v1.6.4) | 2026-11-06 | — |
+| mantle-v2 | [`v1.7.0`](https://github.com/mantle-xyz/mantle-v2/releases/tag/v1.7.0) | 2026-12-09 | — |
+| reth | [`mantle-v1.7.0`](https://github.com/mantle-xyz/reth/releases/tag/mantle-v1.7.0) | RETH_DATE | — |
+| op-succinct | [`mantle-v1.6.5`](https://github.com/mantle-xyz/op-succinct/releases/tag/mantle-v1.6.5) | 2026-11-26 | — |
 | mantle-da-indexer | `v1.6.3`         | — | —                |
 | lithosphere | `mantle-v1.6.3`  | — | —                |
 
 `—` means the component has not yet adopted unified numbering; **Previous version** is its newest tag under the old scheme, cleared once it adopts. `PATCH` advances independently per component, so two components can hold the same version number — the pair *(version, component)* is the unique key.
 
-## Release Index — `mantle-v1.6` (Elysium)
+## Release Index — `mantle-v1.7`
 
 - **Upgrade** — whether an operator has to act: `required` / `recommended` / `optional`.
 - **Consensus** — whether the release changes consensus or state transition. `none` is a commitment, not a default.
 
 | Version | Component | Date | Upgrade | Consensus | Summary |
 |---|---|---|---|---|---|
-| [`mantle-v1.6.0`](https://github.com/mantle-xyz/op-succinct/releases/tag/mantle-v1.6.0) | op-succinct | 2026-09-02 | recommended | none | Merge upstream op-succinct v3.12.0; first release under unified numbering |
+| [`mantle-v1.7.0`](https://github.com/mantle-xyz/reth/releases/tag/mantle-v1.7.0) | reth | RETH_DATE | recommended | none | reth takes over the RPC duties served by op-geth: historical RPC forwarding, proofs-history `eth_getProof`, tracer fixes; the preconf whitelist is read from the PreconfWhitelist contract (`--preconf.whitelist-contract` replaces `--preconf.from` / `--preconf.to`); txpool fixes. Pins revm `v113-mantle.1`, revm-inspectors `v0.41.4-mantle.1`, mantle-v2 `v1.7.0`. Historical replay of Sepolia and mainnet blocks shows no state differences |
+| [`v1.7.0`](https://github.com/mantle-xyz/mantle-v2/releases/tag/v1.7.0) | mantle-v2 | 2026-12-09 | optional | none | Rust crates for reth `mantle-v1.7.0` (op-revm, alloy-op-evm with the access-list gas fix for RPC-built transactions, op-alloy; revm pinned to `v113-mantle.1`), PreconfWhitelist proxy deployment script, gas-oracle token ratio update bounds. op-node, op-batcher and op-proposer code is unchanged |
 
 <!-- Insert new rows directly below the header, newest first. One line per release;
      group by user-visible change, not per PR. Detail belongs in the release note. -->
@@ -31,6 +32,6 @@ Current round: **`mantle-v1.6` (Elysium)**
 
 | Round | Code name | Releases |
 |---|---|---|
-| — | — | *(none archived yet)* |
+| `mantle-v1.6` | Elysium | [docs/versions/mantle-v1.6.md](docs/versions/mantle-v1.6.md) |
 
 When a round closes, the index above moves verbatim to `docs/versions/<mantle-vX.Y>.md` and gains a row here — so this file only ever carries the current round, at a fixed size no matter how many rounds pass.
