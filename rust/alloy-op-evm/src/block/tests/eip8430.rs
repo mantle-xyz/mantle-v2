@@ -1,5 +1,6 @@
 //! Native AA pre-block state roots for activation, replay and repeated empty blocks.
 mod acceptance;
+mod call_trace;
 
 use super::*;
 use alloy_consensus::{

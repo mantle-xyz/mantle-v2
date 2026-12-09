@@ -47,6 +47,10 @@ use revm::{
 pub mod tx;
 pub use tx::OpTx;
 
+// [MANTLE] Transaction-scoped call trees for native AA replay and simulation.
+#[cfg(any(test, feature = "call-tracing"))]
+pub mod call_trace;
+
 /// Shared signed block and expected roots for cross-client native AA execution tests.
 #[cfg(any(test, feature = "test-utils"))]
 pub const EIP8430_BLOCK_FIXTURE: &str = include_str!("../testdata/eip8430/block-v1.json");

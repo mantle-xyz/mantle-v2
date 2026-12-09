@@ -1054,6 +1054,10 @@ When upgrading revm from `a61f9352`, verify that a phase checkpoint can be commi
 immediately to restore the root call depth and still reverted to its saved journal
 position. Run the phase rollback and inspector regressions and check that earlier
 committed phases, nonce consumption and delegation survive a later phase failure.
+Rerun `call_tree_preserves_nested_calls_and_discards_failed_execution` after
+each revm upgrade. The tracer reads journal depth in `Inspector::call_end`,
+after revm closes the frame checkpoint. Only a completed top-level call reads
+depth zero and can be attached directly to the synthetic root.
 
 Preserve the block execution result returned by `transact_for_block`. During execution
 `L1BlockInfo.eip8430` holds the current transaction's phase count. The handler takes
@@ -1106,6 +1110,7 @@ Recheck the discarded-candidate and PostExec interleaving tests when changing th
 | `alloy-op-evm/src/block/eip8430.rs` | Install the Nonce Manager code on an empty code hash, preserving the parent account and storage. |
 | `op-revm/src/handler/eip8430/fees.rs` | Apply the sender-only refund cap, refund the charged payer and distribute all four fee components using the pre-execution rates. |
 | `op-revm/src/handler/eip8430/phases.rs` | Run root calls with a shared gas pool, phase savepoints, signed refunds and a transaction-local committed phase count. |
+| `alloy-op-evm/Cargo.toml`, `alloy-op-evm/src/lib.rs`, `alloy-op-evm/src/call_trace.rs` | The optional `call-tracing` feature assembles native top-level call subtrees for Geth and Parity during inspected execution. Keep execution depth independent of trace depth. Use the final transaction result for root status, output and gas used. |
 | `op-revm/src/handler/eip8430.rs`, `op-revm/src/l1block.rs` | Keep native authorization transaction-local and journal the payer, nonce, delegation and transient identities before phase execution. Refresh the oracle ratio from visible journal state between transactions. |
 | `op-revm/src/lib.rs` | Expose the native execution mode to the node and proof consumers. |
 | `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |

@@ -18,7 +18,7 @@ fn row<'a>(rows: &'a Value, id: &str) -> &'a Value {
 }
 
 // Keys 1 and 2 are the public Alice and Bob fixture keys used by P0.
-fn sign_body(body: TxEip8430) -> Recovered<OpTxEnvelope> {
+pub(super) fn sign_body(body: TxEip8430) -> Recovered<OpTxEnvelope> {
     let sender = alloy_primitives::address!("7e5f4552091a69125d5dfcb7b8c2659029395bdf");
     let auth = |key, digest, named| {
         let mut data = Vec::new();
