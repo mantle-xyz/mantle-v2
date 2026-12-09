@@ -117,13 +117,15 @@ impl NetworkTransactionBuilder<Optimism> for OpTransactionRequest {
     fn build_unsigned(self) -> BuildResult<OpTypedTransaction, Optimism> {
         if self.is_eip8430() {
             return self.build_typed_tx().map_err(|req| {
-                let error = match req.eip8430_input_error() {
-                    Some(reason) => TransactionBuilderError::Custom(reason.into()),
-                    None => TransactionBuilderError::InvalidTransactionRequest(
-                        OpTxType::Eip8430,
-                        req.eip8430_missing_keys(),
-                    ),
-                };
+                let error = req.eip8430_input_error().map_or_else(
+                    || {
+                        TransactionBuilderError::InvalidTransactionRequest(
+                            OpTxType::Eip8430,
+                            req.eip8430_missing_keys(),
+                        )
+                    },
+                    |reason| TransactionBuilderError::Custom(reason.into()),
+                );
                 error.into_unbuilt(req)
             });
         }
