@@ -146,7 +146,7 @@ impl L1BlockInfo {
     ) -> Result<Self, <J::Database as Database>::Error> {
         let (db, state) = journal.db_and_state_mut();
         let mut info = Self::try_fetch(db, number, spec)?;
-        if spec == OpSpecId::MANTLE_AA &&
+        if spec == OpSpecId::MANTLE_EIP8430_UPGRADE &&
             let Some(oracle) = state.get(&GAS_ORACLE_CONTRACT)
         {
             if oracle.is_selfdestructed() {

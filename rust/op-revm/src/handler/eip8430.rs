@@ -27,6 +27,48 @@ use std::{boxed::Box, string::ToString};
 
 use crate::precompiles::eip8430::{PAYER_SLOT, SENDER_SLOT, TX_CONTEXT};
 
+/// Metadata produced by a single completed native execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Eip8430ExecutionOutcome {
+    /// Leading call phases that committed.
+    pub committed_phases: u64,
+    /// Resolved gas payer, including the RPC placeholder for an unspecified payer.
+    pub payer: Address,
+    /// Hash of the verified envelope. Unsigned RPC simulations have no transaction hash.
+    pub transaction_hash: Option<B256>,
+}
+
+pub(super) fn finish<CTX: OpContextTr>(
+    ctx: &mut CTX,
+    success: bool,
+) -> Result<Option<Eip8430ExecutionOutcome>, &'static str> {
+    use alloy_eips::Encodable2718;
+    let (_, tx, _, _, chain, _) = ctx.all_mut();
+    let state = chain.eip8430.take();
+    if tx.tx_type() != EIP8430_TX_TYPE_ID {
+        return Ok(None);
+    }
+    let state = state.ok_or("missing EIP-8430 execution state")?;
+    let committed_phases =
+        state.committed_phases.ok_or("missing EIP-8430 committed phase count")?;
+    let (body, transaction_hash) = match tx.eip8430_input() {
+        Some(Eip8430TxParts::Signed(signed)) => (signed.body(), Some(signed.trie_hash())),
+        Some(Eip8430TxParts::Simulation { body, .. }) => (body, None),
+        None => return Err("missing EIP-8430 input at execution finish"),
+    };
+    op_alloy_consensus::Eip8430CommittedPhasesError::check(
+        committed_phases,
+        body.calls.len(),
+        success,
+    )
+    .map_err(|_| "inconsistent EIP-8430 phase count and execution status")?;
+    Ok(Some(Eip8430ExecutionOutcome {
+        committed_phases,
+        payer: state.payer.address(),
+        transaction_hash,
+    }))
+}
+
 /// Transaction-local values shared by the EIP-8430 handler hooks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Eip8430TxState {
@@ -63,7 +105,7 @@ pub(super) fn validate_env<CTX: OpContextTr, E: From<OpTransactionError> + From<
     execution: Eip8430ExecutionMode,
 ) -> Result<(), E> {
     let (block, tx, cfg, _, chain, _) = ctx.all_mut();
-    // MantleAA inherits the post-Merge and Cancun block environment requirements.
+    // MantleEIP8430Upgrade inherits the post-Merge and Cancun block environment requirements.
     if block.prevrandao().is_none() {
         return Err(InvalidHeader::PrevrandaoNotSet.into());
     }

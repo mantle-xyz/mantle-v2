@@ -171,14 +171,16 @@ mod tests {
                 EVMError::Transaction(OpTransactionError::NativeAaNotActive)
             );
         }
-        let mut evm = context(OpSpecId::MANTLE_AA).build_op_with_inspector(NoOpInspector {});
+        let mut evm =
+            context(OpSpecId::MANTLE_EIP8430_UPGRADE).build_op_with_inspector(NoOpInspector {});
         let expected = EVMError::Transaction(OpTransactionError::InvalidEip8430Input(
             std::string::ToString::to_string(&Eip8430InputError::SimulationOnly),
         ));
         assert_eq!(evm.transact_one(tx.clone()).unwrap_err(), expected);
         assert_eq!(evm.inspect_one_tx(tx.clone()).unwrap_err(), expected);
         authorization_count::STRICT.with(|count| count.set(0));
-        let mut sim = OpEvm::new_rpc_simulation(context(OpSpecId::MANTLE_AA), NoOpInspector {});
+        let mut sim =
+            OpEvm::new_rpc_simulation(context(OpSpecId::MANTLE_EIP8430_UPGRADE), NoOpInspector {});
         // Both RPC simulation paths accept the unsigned input.
         assert!(sim.transact_one(tx.clone()).unwrap().is_success());
         let _ = sim.finalize();

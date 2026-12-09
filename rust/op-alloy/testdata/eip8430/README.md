@@ -34,7 +34,7 @@ The chain ID 1337 has canonical RLP field `82 05 39`. The leading-zero case uses
 
 ## Native precompile gas vectors
 
-`precompile-gas-v1.json` contains 25 independent direct call frames under MantleAA. The 15 Nonce Manager cases cover TD §3.6. The 10 transaction-context cases cover TD §3.5. The generator runs both Base dispatchers at the revision in `baseCommit`, using a fresh Cobalt storage provider and journal for each case. The Python verifier independently reconstructs the selectors, ABI inputs, return data, gas and slot warmth.
+`precompile-gas-v1.json` contains 25 independent direct call frames under MantleEIP8430Upgrade. The 15 Nonce Manager cases cover TD §3.6. The 10 transaction-context cases cover TD §3.5. The generator runs both Base dispatchers at the revision in `baseCommit`, using a fresh Cobalt storage provider and journal for each case. The Python verifier independently reconstructs the selectors, ABI inputs, return data, gas and slot warmth.
 
 | Field | Interpretation |
 | --- | --- |

@@ -47,6 +47,8 @@ pub struct OpHandler<EVM, ERROR, FRAME> {
     pub mainnet: MainnetHandler<EVM, ERROR, FRAME>,
     // [MANTLE] Set by the EVM entry point, never by the transaction.
     eip8430_mode: crate::Eip8430ExecutionMode,
+    // [MANTLE] Owned by the handler for this execution and consumed with its result.
+    pub(crate) eip8430_outcome: Option<eip8430::Eip8430ExecutionOutcome>,
 }
 
 impl<EVM, ERROR, FRAME> OpHandler<EVM, ERROR, FRAME> {
@@ -56,7 +58,7 @@ impl<EVM, ERROR, FRAME> OpHandler<EVM, ERROR, FRAME> {
     }
 
     pub(crate) fn for_mode(mode: crate::Eip8430ExecutionMode) -> Self {
-        Self { mainnet: MainnetHandler::default(), eip8430_mode: mode }
+        Self { mainnet: MainnetHandler::default(), eip8430_mode: mode, eip8430_outcome: None }
     }
 }
 
@@ -117,7 +119,7 @@ where
         let tx_type = tx.tx_type();
         // [MANTLE] Gate 0x79 before legacy transaction validation and state changes.
         if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID || tx.eip8430_input().is_some() {
-            if ctx.cfg().spec() != OpSpecId::MANTLE_AA {
+            if ctx.cfg().spec() != OpSpecId::MANTLE_EIP8430_UPGRADE {
                 return Err(OpTransactionError::NativeAaNotActive.into());
             }
             return eip8430::validate_env(ctx, self.eip8430_mode);
@@ -756,6 +758,10 @@ where
         } else {
             exec_result
         };
+
+        // [MANTLE] A malformed native outcome must fail before the journal is committed.
+        self.eip8430_outcome = eip8430::finish(evm.ctx(), exec_result.is_success())
+            .map_err(|message| ERROR::from_string(message.into()))?;
 
         // Single cleanup for both the failed-deposit re-label and the normal path.
         evm.ctx().journal_mut().commit_tx();

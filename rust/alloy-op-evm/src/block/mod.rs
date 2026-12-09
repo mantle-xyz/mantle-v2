@@ -18,8 +18,8 @@ use alloy_primitives::{Address, B256, Bytes, U256};
 // [MANTLE] Disabled — see comment near the (commented-out) call site below
 // use canyon::ensure_create2_deployer;
 use op_alloy::consensus::{
-    EIP8430_TX_TYPE_ID, OpDepositReceipt, OpTransaction as OpConsensusTransaction,
-    POST_EXEC_TX_TYPE_ID, PostExecPayload, SDMGasEntry,
+    OpDepositReceipt, OpTransaction as OpConsensusTransaction, POST_EXEC_TX_TYPE_ID,
+    PostExecPayload, SDMGasEntry,
 };
 // [MANTLE] Upstream imports `encoded_tx_da_footprint` / `tx_da_footprint` from op-revm here.
 // Mantle's op-revm does not export them, and the pre-refactor `estimate_tx_compressed_size` form
@@ -417,6 +417,8 @@ pub struct OpTxResult<H, T> {
     /// Cached depositor nonce — looked up during execute so commit can be infallible.
     /// `Some` only for regolith deposit transactions.
     pub depositor_nonce: Option<u64>,
+    /// [MANTLE] Verified native metadata carried by this uncommitted candidate.
+    pub eip8430: Option<op_revm::handler::eip8430::Eip8430ExecutionOutcome>,
 }
 
 /// Read access to a transaction's pre-refund EVM gas usage.
@@ -605,6 +607,7 @@ pub fn is_invalid_payload_error(err: &BlockExecutionError) -> bool {
             BlockValidationError::Other(err) => {
                 err.downcast_ref::<OpBlockExecutionError>().is_some_and(|err| match err {
                     OpBlockExecutionError::TransactionDaFootprintAboveGasLimit { .. } |
+                    OpBlockExecutionError::NativeGasLimitOverflow |
                     OpBlockExecutionError::UnexpectedNonDepositTxInForkActivationBlock |
                     OpBlockExecutionError::InvalidPostExecPayload(_) |
                     OpBlockExecutionError::PostExecSettlementUnderflow { .. } => true,
@@ -634,6 +637,9 @@ pub fn is_invalid_payload_error(err: &BlockExecutionError) -> bool {
 /// of the node, such as a database read, must use [`BlockExecutionError::other`] instead.
 #[derive(Debug, thiserror::Error)]
 pub enum OpBlockExecutionError {
+    /// [MANTLE] The sum of wire gas and payer authentication gas exceeds u64.
+    #[error("EIP-8430 effective gas limit overflow")]
+    NativeGasLimitOverflow,
     /// Transaction DA footprint exceeds available block DA footprint.
     #[error(
         "transaction DA footprint exceeds available block DA footprint. transaction_da_footprint: {transaction_da_footprint}, available_block_da_footprint: {available_block_da_footprint}"
@@ -1032,8 +1038,9 @@ where
         }
 
         // [MANTLE] Check every active block, including the first block after genesis.
-        if self.spec.is_mantle_aa_active_at_timestamp(self.evm.block().timestamp().saturating_to())
-        {
+        if self.spec.is_mantle_eip8430_upgrade_active_at_timestamp(
+            self.evm.block().timestamp().saturating_to(),
+        ) {
             eip8430::ensure_nonce_manager(self.evm.db_mut()).map_err(BlockExecutionError::other)?;
         }
         self.system_caller.apply_blockhashes_contract_call(self.ctx.parent_hash, &mut self.evm)?;
@@ -1122,7 +1129,15 @@ where
             ));
         }
 
-        let transaction_gas_limit = tx.tx().gas_limit();
+        // [MANTLE] Reserve payer authentication gas in addition to the signed wire limit.
+        let native = tx.tx().as_eip8430();
+        let transaction_gas_limit = match native {
+            Some(signed) => signed
+                .body()
+                .effective_gas_limit()
+                .map_err(|_| validation_error(OpBlockExecutionError::NativeGasLimitOverflow))?,
+            None => tx.tx().gas_limit(),
+        };
 
         // Bound the block's *pre-refund* `evm_gas_used` (real compute) rather than canonical
         // `gas_used`, so SDM refunds can't admit more compute than the block gas limit allows.
@@ -1156,6 +1171,7 @@ where
                 canonical_gas_used: 0,
                 post_exec: None,
                 depositor_nonce: None,
+                eip8430: None,
             });
         }
 
@@ -1191,19 +1207,17 @@ where
         }
 
         // Execute transaction and return the result
-        let mut result = self.evm.transact(tx_env).map_err(|err| {
-            let hash = tx.tx().trie_hash();
-            BlockExecutionError::evm(err, hash)
-        })?;
-
-        // An AA receipt needs the count from this execution. Until the handler supplies it,
-        // fail here while the result is still uncommitted.
-        // [MANTLE] Reject a missing native phase count before committing state.
-        if tx.tx().ty() == EIP8430_TX_TYPE_ID {
-            return Err(BlockExecutionError::msg(
-                "AA execution result lacks committed phase count",
-            ));
-        }
+        let (mut result, eip8430) = self
+            .evm
+            .transact_for_block(tx_env)
+            .map_err(|err| BlockExecutionError::evm(err, tx.tx().trie_hash()))?;
+        // [MANTLE] Bind the execution metadata to the candidate before any state is committed.
+        eip8430::validate_candidate(
+            tx.tx().ty(),
+            native,
+            eip8430.as_ref(),
+            result.result.is_success(),
+        )?;
 
         let evm_gas_used = result.result.tx_gas_used();
         let (post_exec_refund, refund_events) = if self.post_exec.is_producing() {
@@ -1258,7 +1272,9 @@ where
         // operations must run before commit so commit_transaction stays infallible.
         Self::canonicalize_result_gas(&mut result.result, post_exec_refund);
         if let Some(deltas) = post_exec.as_ref() {
-            self.apply_post_exec_refund_to_state(&mut result.state, sender, deltas)?;
+            // [MANTLE] Refund the account that paid for this execution.
+            let payer = eip8430.as_ref().map_or(sender, |outcome| outcome.payer);
+            self.apply_post_exec_refund_to_state(&mut result.state, payer, deltas)?;
         }
 
         Ok(OpTxResult {
@@ -1273,6 +1289,7 @@ where
             canonical_gas_used,
             post_exec,
             depositor_nonce,
+            eip8430,
         })
     }
 
@@ -1286,6 +1303,7 @@ where
             canonical_gas_used,
             post_exec,
             depositor_nonce,
+            eip8430,
         } = output;
 
         let (post_exec_refund, refund_events) = match post_exec {
@@ -1320,7 +1338,17 @@ where
             self.da_footprint_used = self.da_footprint_used.saturating_add(blob_gas_used);
         }
 
-        self.receipts.push(
+        let receipt = if let Some(outcome) = eip8430 {
+            let inner = alloy_consensus::Receipt {
+                status: Eip658Value::Eip658(result.is_success()),
+                cumulative_gas_used: self.gas_used,
+                logs: result.into_logs(),
+            };
+            self.receipt_builder.build_eip8430_receipt(op_alloy::consensus::Eip8430Receipt::new(
+                inner,
+                outcome.committed_phases,
+            ))
+        } else {
             match self.receipt_builder.build_receipt(ReceiptBuilderCtx {
                 tx_type,
                 result,
@@ -1354,8 +1382,9 @@ where
                     })
                 }
                 Err(_) => unreachable!("only deposits can defer receipt construction"),
-            },
-        );
+            }
+        };
+        self.receipts.push(receipt);
 
         self.evm.db_mut().commit(state);
 

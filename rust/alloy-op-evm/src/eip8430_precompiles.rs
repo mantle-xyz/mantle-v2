@@ -1,4 +1,4 @@
-//! Stateful `MantleAA` registrations for the alloy EVM factory.
+//! Stateful `MantleEIP8430Upgrade` registrations for the alloy EVM factory.
 use alloc::string::ToString;
 use alloy_evm::precompiles::{DynPrecompile, PrecompilesMap};
 use op_revm::{
@@ -12,7 +12,7 @@ use revm::precompile::{PrecompileError, PrecompileId};
 
 pub(crate) fn for_spec(spec: OpSpecId) -> PrecompilesMap {
     let mut map = PrecompilesMap::from_static(OpPrecompiles::new_with_spec(spec).precompiles());
-    if spec == OpSpecId::MANTLE_AA {
+    if spec == OpSpecId::MANTLE_EIP8430_UPGRADE {
         map.extend_precompiles(
             [(NONCE_MANAGER, "getNonce"), (TX_CONTEXT, "transactionContext")].map(
                 |(address, name)| {
@@ -160,20 +160,22 @@ mod tests {
     }
     #[test]
     fn both_providers_match_frozen_dispatch_vectors() {
-        run_vectors(for_spec(OpSpecId::MANTLE_AA));
-        run_vectors(OpPrecompiles::new_with_spec(OpSpecId::MANTLE_AA));
+        run_vectors(for_spec(OpSpecId::MANTLE_EIP8430_UPGRADE));
+        run_vectors(OpPrecompiles::new_with_spec(OpSpecId::MANTLE_EIP8430_UPGRADE));
     }
     #[test]
-    fn native_addresses_are_registered_and_warm_only_on_mantle_aa() {
+    fn native_addresses_are_registered_and_warm_only_on_mantle_eip8430_upgrade() {
         fn check<P: PrecompileProvider<OpContext<InMemoryDB>>>(p: P, active: bool) {
             for addr in [TX_CONTEXT, NONCE_MANAGER] {
                 assert_eq!(p.contains(&addr), active);
                 assert_eq!(p.warm_addresses().contains(&addr), active);
             }
         }
-        for spec in [OpSpecId::ARSIA, OpSpecId::MANTLE_AA, OpSpecId::KARST, OpSpecId::LAGOON] {
-            check(for_spec(spec), spec == OpSpecId::MANTLE_AA);
-            check(OpPrecompiles::new_with_spec(spec), spec == OpSpecId::MANTLE_AA);
+        for spec in
+            [OpSpecId::ARSIA, OpSpecId::MANTLE_EIP8430_UPGRADE, OpSpecId::KARST, OpSpecId::LAGOON]
+        {
+            check(for_spec(spec), spec == OpSpecId::MANTLE_EIP8430_UPGRADE);
+            check(OpPrecompiles::new_with_spec(spec), spec == OpSpecId::MANTLE_EIP8430_UPGRADE);
         }
     }
 }

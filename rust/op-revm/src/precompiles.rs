@@ -37,7 +37,7 @@ impl OpPrecompiles {
             OpSpecId::ECOTONE |
             OpSpecId::OSAKA |
             OpSpecId::ARSIA |
-            OpSpecId::MANTLE_AA) => Precompiles::new(spec.into_eth_spec().into()),
+            OpSpecId::MANTLE_EIP8430_UPGRADE) => Precompiles::new(spec.into_eth_spec().into()),
             OpSpecId::FJORD => fjord(),
             OpSpecId::GRANITE | OpSpecId::HOLOCENE => granite(),
             OpSpecId::ISTHMUS => isthmus(),
@@ -49,7 +49,7 @@ impl OpPrecompiles {
         Self { inner: EthPrecompiles { precompiles, spec: SpecId::default() }, spec }
     }
 
-    /// Static precompiles, excluding the journal-backed `MantleAA` getters.
+    /// Static precompiles, excluding the journal-backed `MantleEIP8430Upgrade` getters.
     #[inline]
     pub const fn precompiles(&self) -> &'static Precompiles {
         self.inner.precompiles
@@ -200,8 +200,8 @@ where
         context: &mut CTX,
         inputs: &CallInputs,
     ) -> Result<Option<Self::Output>, String> {
-        // [MANTLE] Include the native getters only while MantleAA is active.
-        if self.spec == OpSpecId::MANTLE_AA &&
+        // [MANTLE] Include the native getters only while MantleEIP8430Upgrade is active.
+        if self.spec == OpSpecId::MANTLE_EIP8430_UPGRADE &&
             matches!(inputs.bytecode_address, eip8430::NONCE_MANAGER | eip8430::TX_CONTEXT)
         {
             return eip8430::run(context, inputs).map(Some);
@@ -211,10 +211,10 @@ where
 
     #[inline]
     fn warm_addresses(&self) -> &AddressSet {
-        // [MANTLE] Include the native getters only while MantleAA is active.
-        if self.spec == OpSpecId::MANTLE_AA {
-            static MANTLE_AA: OnceLock<AddressSet> = OnceLock::new();
-            return MANTLE_AA.get_or_init(|| {
+        // [MANTLE] Include the native getters only while MantleEIP8430Upgrade is active.
+        if self.spec == OpSpecId::MANTLE_EIP8430_UPGRADE {
+            static MANTLE_EIP8430_UPGRADE: OnceLock<AddressSet> = OnceLock::new();
+            return MANTLE_EIP8430_UPGRADE.get_or_init(|| {
                 let mut warm = self.precompiles().addresses_set().clone();
                 warm.extend([eip8430::NONCE_MANAGER, eip8430::TX_CONTEXT]);
                 warm

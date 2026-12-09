@@ -1039,10 +1039,12 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | Upstream file (relative to `rust/`) | Mantle change to preserve |
 |---|---|
 | `alloy-op-evm/Cargo.toml` | Enable signature recovery for the shared execution converter and JSON reference vectors in its tests. |
-| `alloy-op-evm/src/block/mod.rs` | Install the Nonce Manager stub before transactions on active blocks. Require a committed phase count before writing state or receipts and restrict the deposit fallback to deposits. |
-| `alloy-op-evm/src/block/receipt_builder.rs` | Reserve the deposit fallback for deposits. EIP-8430 requires a phase-aware receipt. |
+| `alloy-op-evm/src/block/mod.rs` | Install the Nonce Manager stub before transactions on active blocks. Reserve the checked effective gas limit and bind the phase count and refund payer to each uncommitted result. |
+| `alloy-op-evm/src/block/receipt_builder.rs` | Build a typed native receipt from the committed phase count and surviving logs. |
+| `alloy-op-evm/src/post_exec/mod.rs`, `kona/bin/client/src/fpvm_evm/factory.rs` | Forward the native receipt metadata and journal changes as a single candidate result. |
+| `alloy-op-evm/testdata/eip8430/block-v1.json` | Replay the signed block through both receipt builders and compare receipt bytes, receipts root and state root. |
 | `alloy-op-evm/src/block/tests/structural_tests.rs` | Exercise the pre-commit guard and reuse the sender nonce after rejection. |
-| `alloy-op-evm/src/lib.rs` | Install the stateful MantleAA precompiles in both factories, preserve the execution mode across inspectors, and clear transaction-local state on the PostExec shortcut. |
+| `alloy-op-evm/src/lib.rs` | Install the stateful MantleEIP8430Upgrade precompiles in both factories, preserve the execution mode across inspectors, and clear transaction-local state on the PostExec shortcut. |
 | `alloy-op-evm/src/tests.rs` | Construct legacy and deposit test environments without EIP-8430 material. |
 | `alloy-op-evm/src/tx.rs` | Dispatch native transactions to the signed converter and omit native parts from other transaction types. |
 | `kona/bin/client/src/fpvm_evm/tx.rs` | Use the node converter for proof-client inputs so the two execution environments agree. |
@@ -1067,8 +1069,8 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `op-alloy/crates/rpc-types/src/reth_compat.rs` | Route unsigned simulations to the native converter and propagate single-signature build errors. |
 | `op-alloy/crates/rpc-types/src/transaction.rs` | Bind the RPC sender to the authorized envelope and test the public JSON representation. |
 | `op-alloy/crates/rpc-types/src/transaction/request.rs` | Keep a flat RPC object, delegate native request construction, and preserve both authentication fields. |
-| `alloy-op-evm/src/env.rs`, `alloy-op-hardforks/src/lib.rs` | Resolve the optional MantleAA timestamp only on Mantle chains. |
-| `op-revm/src/spec.rs`, `op-revm/src/precompiles.rs`, `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | Give MantleAA the Arsia base instruction and precompile sets and preserve the Mantle gas cap override. |
+| `alloy-op-evm/src/env.rs`, `alloy-op-hardforks/src/lib.rs` | Resolve the optional MantleEIP8430Upgrade timestamp only on Mantle chains. |
+| `op-revm/src/spec.rs`, `op-revm/src/precompiles.rs`, `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | Give MantleEIP8430Upgrade the Arsia base instruction and precompile sets and preserve the Mantle gas cap override. |
 | `op-revm/src/transaction/eip8430.rs`, `op-revm/src/api/exec.rs` | Bind the raw transaction and execution fields in the handler and restrict unsigned inputs to simulation. Replay uses consensus mode. |
 | `op-revm/Cargo.toml` | Use consensus types in production to retain the signed input for authorization and raw-byte binding. |
 | `op-revm/examples/block-replay/src/main.rs` | Reject native execution until replay can supply its phase count. |

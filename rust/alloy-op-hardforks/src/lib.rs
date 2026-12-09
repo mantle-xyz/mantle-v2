@@ -138,7 +138,7 @@ hardfork!(
         /// Sepolia.
         HoodiBvmUpgrade,
         /// [MANTLE] Native account abstraction on explicitly configured networks.
-        MantleAA,
+        MantleEIP8430Upgrade,
     }
 );
 
@@ -316,7 +316,7 @@ pub trait OpHardforks: EthereumHardforks {
     }
 
     /// [MANTLE] Native AA activation from the configured genesis timestamp.
-    fn is_mantle_aa_active_at_timestamp(&self, _timestamp: u64) -> bool {
+    fn is_mantle_eip8430_upgrade_active_at_timestamp(&self, _timestamp: u64) -> bool {
         false
     }
 

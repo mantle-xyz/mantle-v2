@@ -41,6 +41,8 @@ revm-inspectors.workspace = true
 test-case.workspace = true
 
 [features]
+# [MANTLE] Expose the signed block fixture to downstream executor tests.
+test-utils = []
 default = ["std"]
 std = [
 	"alloy-primitives/std",

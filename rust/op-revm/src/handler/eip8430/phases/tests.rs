@@ -56,10 +56,9 @@ fn fixture(phases: Vec<Vec<Call>>, contracts: &[(Address, Bytes)]) -> TestCtx {
             AccountInfo::default().with_code(Bytecode::new_raw(code.clone())),
         );
     }
-    Context::op()
-        .with_db(db)
-        .with_tx(tx)
-        .modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(OpSpecId::MANTLE_AA))
+    Context::op().with_db(db).with_tx(tx).modify_cfg_chained(|cfg| {
+        cfg.set_spec_and_mainnet_gas_params(OpSpecId::MANTLE_EIP8430_UPGRADE)
+    })
 }
 
 #[derive(Default)]
@@ -361,7 +360,7 @@ fn oracle_refresh_uses_committed_phases_and_prices_each_transaction_at_entry() {
     let stop = call(C);
     let first_raw = bytes!("79010203");
     let second_raw: Bytes = (0..=255).collect::<Vec<u8>>().into();
-    let spec = OpSpecId::MANTLE_AA;
+    let spec = OpSpecId::MANTLE_EIP8430_UPGRADE;
     for (phases, completes, discard, hits_oracle, next_ratio) in [
         (vec![vec![], vec![oracle.clone()]], true, false, true, 3),
         (vec![vec![oracle.clone()], vec![stop.clone()]], false, false, true, 3),

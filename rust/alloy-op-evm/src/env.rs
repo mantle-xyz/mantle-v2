@@ -30,8 +30,8 @@ pub fn spec_by_timestamp_after_bedrock(chain_spec: impl OpHardforks, timestamp: 
     // Check Mantle-specific forks first so all callers (evm_env_for_op_block,
     // block executor, RPC handlers) get the correct spec automatically.
     if chain_spec.is_mantle() {
-        if chain_spec.is_mantle_aa_active_at_timestamp(timestamp) {
-            return OpSpecId::MANTLE_AA;
+        if chain_spec.is_mantle_eip8430_upgrade_active_at_timestamp(timestamp) {
+            return OpSpecId::MANTLE_EIP8430_UPGRADE;
         }
         if chain_spec.is_mantle_arsia_active_at_timestamp(timestamp) {
             return OpSpecId::ARSIA;
@@ -234,7 +234,7 @@ impl OpHardforks for FakeMantle {
     fn is_mantle_skadi_active_at_timestamp(&self, _: u64) -> bool {
         true
     }
-    fn is_mantle_aa_active_at_timestamp(&self, timestamp: u64) -> bool {
+    fn is_mantle_eip8430_upgrade_active_at_timestamp(&self, timestamp: u64) -> bool {
         self.aa_time.is_some_and(|time| timestamp >= time)
     }
     fn is_mantle_limb_active_at_timestamp(&self, _: u64) -> bool {
@@ -441,17 +441,17 @@ mod tests {
     fn native_aa_fork_boundary() {
         for (time, timestamp, expected) in [
             (None, u64::MAX, OpSpecId::ARSIA),
-            (Some(0), 0, OpSpecId::MANTLE_AA),
+            (Some(0), 0, OpSpecId::MANTLE_EIP8430_UPGRADE),
             (Some(42), 41, OpSpecId::ARSIA),
-            (Some(42), 42, OpSpecId::MANTLE_AA),
-            (Some(42), 43, OpSpecId::MANTLE_AA),
+            (Some(42), 42, OpSpecId::MANTLE_EIP8430_UPGRADE),
+            (Some(42), 43, OpSpecId::MANTLE_EIP8430_UPGRADE),
         ] {
             let chain = FakeMantle { aa_time: time, arsia: true, limb: true };
             assert_eq!(spec_by_timestamp_after_bedrock(&chain, timestamp), expected);
         }
-        let name: &str = OpSpecId::MANTLE_AA.into();
-        assert_eq!(name, "MantleAA");
-        assert_eq!(name.parse::<OpSpecId>(), Ok(OpSpecId::MANTLE_AA));
+        let name: &str = OpSpecId::MANTLE_EIP8430_UPGRADE.into();
+        assert_eq!(name, "MantleEIP8430Upgrade");
+        assert_eq!(name.parse::<OpSpecId>(), Ok(OpSpecId::MANTLE_EIP8430_UPGRADE));
     }
 
     #[test]

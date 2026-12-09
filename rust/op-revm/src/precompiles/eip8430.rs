@@ -1,4 +1,4 @@
-//! `MantleAA` stateful precompiles, shared by node and proof EVM providers.
+//! `MantleEIP8430Upgrade` stateful precompiles, shared by node and proof EVM providers.
 use alloy_sol_types::{SolCall, SolError, sol};
 use op_alloy_consensus::transaction::eip8430::nonce_manager;
 use revm::{
@@ -49,7 +49,7 @@ pub struct Input<'a> {
 }
 
 /// Dispatch a registered native address using the current transaction journal.
-/// `MantleAA` uses the Osaka gas model with a zero state gas reservoir.
+/// `MantleEIP8430Upgrade` uses the Osaka gas model with a zero state gas reservoir.
 pub fn dispatch<E>(
     address: Address,
     input: Input<'_>,

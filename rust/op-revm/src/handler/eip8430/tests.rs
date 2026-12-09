@@ -63,7 +63,7 @@ pub(super) fn context(v: &Value) -> TestCtx {
         .with_tx(tx)
         .modify_cfg_chained(|cfg| {
             cfg.chain_id = chain_id;
-            cfg.set_spec_and_mainnet_gas_params(OpSpecId::MANTLE_AA);
+            cfg.set_spec_and_mainnet_gas_params(OpSpecId::MANTLE_EIP8430_UPGRADE);
         })
         .modify_block_chained(|block| {
             block.timestamp = U256::from(BLOCK_TIME);

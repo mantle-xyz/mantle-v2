@@ -33,7 +33,7 @@ use op_revm::{
     precompiles::OpPrecompiles,
 };
 use revm::{
-    Context, ExecuteEvm, InspectEvm, Inspector, Journal, MainContext, SystemCallEvm,
+    Context, Inspector, Journal, MainContext, SystemCallEvm,
     context::{BlockEnv, CfgEnv, DBErrorMarker, TxEnv},
     context_interface::{
         Transaction,
@@ -46,6 +46,10 @@ use revm::{
 
 pub mod tx;
 pub use tx::OpTx;
+
+/// Shared signed block and expected roots for cross-client native AA execution tests.
+#[cfg(any(test, feature = "test-utils"))]
+pub const EIP8430_BLOCK_FIXTURE: &str = include_str!("../testdata/eip8430/block-v1.json");
 
 pub mod block;
 pub use block::{
@@ -270,10 +274,50 @@ where
 
 impl<DB: Database, I, P, Tx, R> post_exec::PostExecEvm for OpEvm<DB, I, P, Tx, R>
 where
-    Self: Evm,
+    I: Inspector<OpEvmContext<DB>>,
+    P: PrecompileProvider<OpEvmContext<DB>, Output = InterpreterResult>,
+    Tx: IntoTxEnv<Tx> + Into<OpTransaction<TxEnv>>,
     R: post_exec::PostExecRefundInspector,
 {
     type Checkpoint = R::Checkpoint;
+
+    fn transact_for_block(
+        &mut self,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error> {
+        self.last_tx_post_exec_result = post_exec::PostExecExecutedTx::default();
+
+        let tx = OpTx(tx.into());
+
+        // Post-exec transactions never execute, and revm would reject their tx env outright, so
+        // one that arrives here without the block executor's short-circuit gets the
+        // consensus-defined no-op result.
+        // [MANTLE] Native material must pass handler validation.
+        if tx.tx_type() == POST_EXEC_TX_TYPE_ID && tx.eip8430.is_none() {
+            self.inner.0.ctx.chain.clear_tx_l1_cost();
+            return Ok((post_exec::noop_post_exec_result(), None));
+        }
+
+        let track_post_exec = self.post_exec_tracking_active;
+        let result = self.inner.transact_with_outcome(tx, self.inspect || track_post_exec);
+
+        if track_post_exec {
+            if self.inner.0.ctx.tx.tx_type() !=
+                op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE
+            {
+                self.note_post_exec_account_touch(L1_FEE_RECIPIENT);
+                self.note_post_exec_account_touch(BASE_FEE_RECIPIENT);
+                if self.inner.0.ctx.cfg.spec.is_enabled_in(OpSpecId::ISTHMUS) {
+                    self.note_post_exec_account_touch(OPERATOR_FEE_RECIPIENT);
+                }
+            }
+
+            self.last_tx_post_exec_result = self.inner.0.inspector.finish_post_exec_tx();
+            self.post_exec_tracking_active = false;
+        }
+
+        result.map_err(map_op_err)
+    }
 
     fn begin_post_exec_tx(&mut self, ctx: post_exec::PostExecTxContext) {
         Self::begin_post_exec_tx(self, ctx);
@@ -301,6 +345,15 @@ where
     F: post_exec::PostExecRefundPolicyFactory,
 {
     type Checkpoint = <F::Policy as post_exec::PostExecRefundInspector>::Checkpoint;
+
+    // [MANTLE] Forward the native metadata from the same transaction execution.
+    fn transact_for_block<DB: Database, I: Inspector<Self::Context<DB>>>(
+        evm: &mut Self::Evm<DB, I>,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error<DB::Error>>
+    {
+        post_exec::PostExecEvm::transact_for_block(evm, tx)
+    }
 
     fn begin_post_exec_tx<DB, I>(evm: &mut Self::Evm<DB, I>, ctx: post_exec::PostExecTxContext)
     where
@@ -394,42 +447,7 @@ where
         &mut self,
         tx: Self::Tx,
     ) -> Result<ResultAndState<Self::HaltReason>, Self::Error> {
-        self.last_tx_post_exec_result = post_exec::PostExecExecutedTx::default();
-
-        let tx = OpTx(tx.into());
-
-        // Post-exec transactions never execute, and revm would reject their tx env outright, so
-        // one that arrives here without the block executor's short-circuit gets the
-        // consensus-defined no-op result.
-        // [MANTLE] Native material must pass handler validation.
-        if tx.tx_type() == POST_EXEC_TX_TYPE_ID && tx.eip8430.is_none() {
-            self.inner.0.ctx.chain.clear_tx_l1_cost();
-            return Ok(post_exec::noop_post_exec_result());
-        }
-
-        let track_post_exec = self.post_exec_tracking_active;
-        let result = if self.inspect || track_post_exec {
-            self.inner.inspect_tx(tx)
-        } else {
-            self.inner.transact(tx)
-        };
-
-        if track_post_exec {
-            if self.inner.0.ctx.tx.tx_type() !=
-                op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE
-            {
-                self.note_post_exec_account_touch(L1_FEE_RECIPIENT);
-                self.note_post_exec_account_touch(BASE_FEE_RECIPIENT);
-                if self.inner.0.ctx.cfg.spec.is_enabled_in(OpSpecId::ISTHMUS) {
-                    self.note_post_exec_account_touch(OPERATOR_FEE_RECIPIENT);
-                }
-            }
-
-            self.last_tx_post_exec_result = self.inner.0.inspector.finish_post_exec_tx();
-            self.post_exec_tracking_active = false;
-        }
-
-        result.map_err(map_op_err)
+        post_exec::PostExecEvm::transact_for_block(self, tx).map(|(result, _)| result)
     }
 
     fn transact_system_call(

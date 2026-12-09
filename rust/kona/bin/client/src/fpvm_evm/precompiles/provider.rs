@@ -55,7 +55,10 @@ where
             // newly added eth/op hardfork, so they keep Jovian's precompile set rather than
             // Karst's — consistent with `RollupConfig::spec_id` falling through to JOVIAN.
             // (The pre-v20 `INTEROP` variant is gone; upstream replaced it with LAGOON.)
-            OpSpecId::JOVIAN | OpSpecId::OSAKA | OpSpecId::ARSIA | OpSpecId::MANTLE_AA => jovian(),
+            OpSpecId::JOVIAN |
+            OpSpecId::OSAKA |
+            OpSpecId::ARSIA |
+            OpSpecId::MANTLE_EIP8430_UPGRADE => jovian(),
             OpSpecId::KARST => karst(),
             OpSpecId::LAGOON => lagoon(),
         };
@@ -68,9 +71,10 @@ where
             OpSpecId::GRANITE | OpSpecId::HOLOCENE => accelerated_granite::<H, O>(),
             OpSpecId::ISTHMUS => accelerated_isthmus::<H, O>(),
             // [MANTLE] Same reasoning as the precompile set above: OSAKA / ARSIA stay on Jovian.
-            OpSpecId::JOVIAN | OpSpecId::OSAKA | OpSpecId::ARSIA | OpSpecId::MANTLE_AA => {
-                accelerated_jovian::<H, O>()
-            }
+            OpSpecId::JOVIAN |
+            OpSpecId::OSAKA |
+            OpSpecId::ARSIA |
+            OpSpecId::MANTLE_EIP8430_UPGRADE => accelerated_jovian::<H, O>(),
             OpSpecId::KARST => accelerated_karst::<H, O>(),
             OpSpecId::LAGOON => accelerated_lagoon::<H, O>(),
         };

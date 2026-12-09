@@ -33,6 +33,20 @@ pub enum Eip8430CommittedPhasesError {
     },
 }
 
+impl Eip8430CommittedPhasesError {
+    /// Checks the execution outcome before the journal or receipt is committed.
+    pub fn check(committed: u64, phase_count: usize, status: bool) -> Result<(), Self> {
+        let count = usize::try_from(committed)
+            .ok()
+            .filter(|count| *count <= phase_count)
+            .ok_or(Self::ExceedsPhaseCount { committed, phase_count })?;
+        if status != (count == phase_count) {
+            return Err(Self::StatusMismatch { status });
+        }
+        Ok(())
+    }
+}
+
 /// EIP-8430 transaction account-abstraction receipt: a standard [`Receipt`] plus the number
 /// of call phases that committed.
 ///
@@ -74,20 +88,11 @@ impl<T> Eip8430Receipt<T> {
         &self,
         phase_count: usize,
     ) -> Result<(), Eip8430CommittedPhasesError> {
-        let all_committed = match usize::try_from(self.committed_phases) {
-            Ok(committed) if committed <= phase_count => committed == phase_count,
-            _ => {
-                return Err(Eip8430CommittedPhasesError::ExceedsPhaseCount {
-                    committed: self.committed_phases,
-                    phase_count,
-                });
-            }
-        };
-        let status = self.inner.status.coerce_status();
-        if status != all_committed {
-            return Err(Eip8430CommittedPhasesError::StatusMismatch { status });
-        }
-        Ok(())
+        Eip8430CommittedPhasesError::check(
+            self.committed_phases,
+            phase_count,
+            self.inner.status.coerce_status(),
+        )
     }
 
     /// Returns the per-phase statuses for a transaction with `phase_count` call
