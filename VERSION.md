@@ -32,6 +32,6 @@ Current round: **`mantle-v1.7`** (no network upgrade, so no code name)
 
 | Round | Code name | Releases |
 |---|---|---|
-| `mantle-v1.6` | Elysium | [docs/versions/mantle-v1.6.md](docs/versions/mantle-v1.6.md) |
+| `mantle-v1.6` | — (no network upgrade) | [docs/versions/mantle-v1.6.md](docs/versions/mantle-v1.6.md) |
 
 When a round closes, the index above moves verbatim to `docs/versions/<mantle-vX.Y>.md` and gains a row here — so this file only ever carries the current round, at a fixed size no matter how many rounds pass.

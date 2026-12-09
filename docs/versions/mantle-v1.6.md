@@ -1,6 +1,8 @@
-# `mantle-v1.6` (Elysium)
+# `mantle-v1.6`
 
 Archived from `VERSION.md` when the `mantle-v1.7` round opened.
+
+This round carried no network upgrade: the Elysium fork code shipped here (Amsterdam support) but is not scheduled on any network. Elysium is the code name of the round that activates it (`mantle-v1.8`). The index below is kept verbatim.
 
 - **Upgrade** — whether an operator has to act: `required` / `recommended` / `optional`.
 - **Consensus** — whether the release changes consensus or state transition. `none` is a commitment, not a default.
