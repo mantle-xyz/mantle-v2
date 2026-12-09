@@ -164,6 +164,47 @@ mod tests {
         run_vectors(OpPrecompiles::new_with_spec(OpSpecId::MANTLE_EIP8430_UPGRADE));
     }
     #[test]
+    fn delegated_native_calls_revert_before_value_and_gas_checks() {
+        fn check<P: PrecompileProvider<OpContext<InMemoryDB>, Output = InterpreterResult>>(
+            mut provider: P,
+        ) {
+            let contract = Address::repeat_byte(0x99);
+            let mut ctx = Context::op().with_db(InMemoryDB::default());
+            for address in [NONCE_MANAGER, TX_CONTEXT] {
+                for scheme in [CallScheme::DelegateCall, CallScheme::CallCode] {
+                    for value in [U256::ZERO, U256::ONE] {
+                        let call = CallInputs {
+                            caller: contract,
+                            target_address: contract,
+                            bytecode_address: address,
+                            scheme,
+                            value: if scheme == CallScheme::DelegateCall {
+                                CallValue::Apparent(value)
+                            } else {
+                                CallValue::Transfer(value)
+                            },
+                            input: CallInput::Bytes(Bytes::new()),
+                            gas_limit: 100,
+                            reservoir: 0,
+                            known_bytecode: Default::default(),
+                            is_static: false,
+                            return_memory_offset: 0..0,
+                            charged_new_account_state_gas: false,
+                        };
+                        let result = provider.run(&mut ctx, &call).unwrap().unwrap();
+                        assert_eq!(result.result, InstructionResult::Revert);
+                        // keccak256("DelegateCallNotAllowed()")[..4]
+                        assert_eq!(result.output.as_ref(), &[0x0d, 0x89, 0x43, 0x8e]);
+                        assert_eq!(result.gas.total_gas_spent(), 0);
+                    }
+                }
+            }
+        }
+        check(for_spec(OpSpecId::MANTLE_EIP8430_UPGRADE));
+        check(OpPrecompiles::new_with_spec(OpSpecId::MANTLE_EIP8430_UPGRADE));
+    }
+
+    #[test]
     fn native_addresses_are_registered_and_warm_only_on_mantle_eip8430_upgrade() {
         fn check<P: PrecompileProvider<OpContext<InMemoryDB>>>(p: P, active: bool) {
             for addr in [TX_CONTEXT, NONCE_MANAGER] {

@@ -1036,6 +1036,31 @@ envelope bytes, sender, payer and effective gas limit to that same body. Keep th
 in this direction when syncing, and forward the workspace's `std` and `serde` features.
 `Cargo.lock` records the resulting dependency graph.
 
+When adding a Mantle fork that inherits EIP-8430, update the handler activation check,
+both node precompile providers (dispatch and warm addresses), and the token-ratio read
+in `L1BlockInfo::fetch_for_execution`. These paths currently match
+`MANTLE_EIP8430_UPGRADE` exactly. The higher KARST and LAGOON discriminants belong
+to upstream OP forks. Test native execution and both providers on the successor and on
+the upstream forks.
+
+When the L1 block cache needs a refresh, ordinary non-deposit and EIP-8430 transactions
+read the database. At the AA fork the currently visible journal value of the token-ratio
+slot takes precedence. This lets consecutive transactions sharing a journal see an
+earlier transaction's committed oracle update before database finalization. The read
+preserves slot warmth. A direct oracle target invalidates the block cache for the next
+transaction, including a declared native call in a skipped or reverted phase.
+
+When upgrading revm from `a61f9352`, verify that a phase checkpoint can be committed
+immediately to restore the root call depth and still reverted to its saved journal
+position. Run the phase rollback and inspector regressions and check that earlier
+committed phases, nonce consumption and delegation survive a later phase failure.
+
+Preserve the block execution result returned by `transact_for_block`. During execution
+`L1BlockInfo.eip8430` holds the current transaction's phase count. The handler takes
+it at finalization and returns an `Eip8430ExecutionOutcome` together with the EVM
+result. Both receipt builders consume the outcome attached to the accepted candidate.
+Recheck the discarded-candidate and PostExec interleaving tests when changing this API.
+
 | Upstream file (relative to `rust/`) | Mantle change to preserve |
 |---|---|
 | `alloy-op-evm/Cargo.toml` | Enable signature recovery for the shared execution converter and JSON reference vectors in its tests. |

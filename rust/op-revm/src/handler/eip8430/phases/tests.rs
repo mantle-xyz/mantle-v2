@@ -436,6 +436,37 @@ fn nonce_getter_sees_the_increment_and_the_warm_protocol_slot() {
 }
 
 #[test]
+fn delegated_precompile_opcodes_return_the_dispatch_error() {
+    use crate::precompiles::eip8430::{DelegateCallNotAllowed, NONCE_MANAGER, TX_CONTEXT};
+    use alloy_sol_types::SolError;
+    use revm::bytecode::opcode::{CALLCODE, CALLVALUE, DELEGATECALL, GAS, PUSH20};
+
+    for address in [NONCE_MANAGER, TX_CONTEXT] {
+        for opcode in [DELEGATECALL, CALLCODE] {
+            // Copy up to four bytes of returndata to memory[32..36], with empty input.
+            let mut code = bytes!("600460205f5f").to_vec();
+            if opcode == CALLCODE {
+                code.push(CALLVALUE);
+            }
+            code.push(PUSH20);
+            code.extend_from_slice(address.as_slice());
+            code.extend_from_slice(&[GAS, opcode]);
+            // Store the call's success flag at memory[0..32] and return both fields.
+            code.extend_from_slice(&bytes!("5f5260245ff3"));
+            let forwarder = Bytes::from(code);
+            for value in [U256::ZERO, U256::ONE] {
+                let ctx = fixture(vec![vec![Call { value, ..call(A) }]], &[(A, forwarder.clone())]);
+                let (run, _) = both(ctx, None);
+                assert!(run.result.result.is_ok());
+                let (success, error) = run.result.output.split_at(32);
+                assert_eq!(success, [0; 32]);
+                assert_eq!(error, DelegateCallNotAllowed::SELECTOR);
+            }
+        }
+    }
+}
+
+#[test]
 fn direct_and_nested_context_getters_follow_the_current_transaction() {
     use crate::precompiles::eip8430::{
         TX_CONTEXT, getTransactionPayerCall, getTransactionSenderCall,
