@@ -1,0 +1,82 @@
+[package]
+name = "batcher-core"
+description = "Batcher driver: async BatchDriver wiring encoder, source, and tx manager"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# local
+batcher-tx-manager.workspace = true
+batcher-blobs.workspace = true
+batcher-source.workspace = true
+batcher-encoder.workspace = true
+kona-protocol = { workspace = true, features = ["std"] }
+batcher-runtime = { workspace = true, features = ["tokio"] }
+
+# external
+futures.workspace = true
+tracing = { workspace = true, features = ["std"] }
+thiserror = { workspace = true, features = ["std"] }
+derive_more = { workspace = true, features = ["debug"] }
+serde = { workspace = true, features = ["derive", "std"] }
+alloy-primitives = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["sync", "macros", "rt"] }
+clap = { workspace = true, features = ["derive"], optional = true }
+
+# optional — activated by the `test-utils` feature
+async-trait = { workspace = true, optional = true }
+alloy-consensus = { workspace = true, features = ["std"], optional = true }
+alloy-rpc-types-eth = { workspace = true, features = ["std"], optional = true }
+
+[dev-dependencies]
+rstest.workspace = true
+async-trait.workspace = true
+alloy-consensus = { workspace = true, features = ["std"] }
+batcher-runtime = { workspace = true, features = ["test-utils"] }
+alloy-rpc-types-eth = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+batcher-source = { workspace = true, features = ["test-utils"] }
+
+[[test]]
+name = "reorg"
+required-features = ["test-utils"]
+
+[[test]]
+name = "throttle"
+required-features = ["test-utils"]
+
+[[test]]
+name = "auto_da"
+required-features = ["test-utils"]
+
+[[test]]
+name = "heads"
+required-features = ["test-utils"]
+
+[[test]]
+name = "lifecycle"
+required-features = ["test-utils"]
+
+[[test]]
+name = "stop_start"
+required-features = ["test-utils"]
+
+[features]
+clap = [ "dep:clap" ]
+metrics = [ "batcher-encoder/metrics", "batcher-tx-manager/metrics" ]
+test-utils = [
+	"batcher-encoder/test-utils",
+	"batcher-source/test-utils",
+	"kona-protocol/test-utils",
+	"batcher-runtime/test-utils",
+	"dep:alloy-consensus",
+	"dep:alloy-rpc-types-eth",
+	"dep:async-trait",
+]

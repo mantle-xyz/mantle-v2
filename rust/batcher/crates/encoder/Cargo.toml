@@ -1,0 +1,47 @@
+[package]
+name = "batcher-encoder"
+description = "Batcher encoding pipeline: BatchPipeline trait and BatchEncoder state machine"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy-rlp.workspace = true
+batcher-metrics.workspace = true
+metrics = { workspace = true, optional = true }
+tracing = { workspace = true, features = ["std"] }
+batcher-comp = { workspace = true, features = ["std"] }
+thiserror = { workspace = true, features = ["std"] }
+alloy-eips = { workspace = true, features = ["std"] }
+kona-protocol = { workspace = true, features = ["std"] }
+derive_more = { workspace = true, features = ["debug"] }
+op-alloy-flz.workspace = true
+batcher-source.workspace = true
+batcher-blobs = { workspace = true, features = ["std"] }
+alloy-primitives = { workspace = true, features = ["std"] }
+rand = { workspace = true, features = ["std", "small_rng", "os_rng"] }
+kona-genesis = { workspace = true, features = ["std"] }
+op-alloy-consensus = { workspace = true, features = ["std", "k256"] }
+clap = { workspace = true, features = ["derive"], optional = true }
+
+[dev-dependencies]
+alloy-consensus = { workspace = true, features = ["std"] }
+tempfile.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["std"] }
+alloy-primitives = { workspace = true, features = ["serde"] }
+rstest.workspace = true
+futures = { workspace = true, features = ["executor"] }
+kona-derive = { workspace = true, features = ["test-utils"] }
+brotli = { workspace = true, features = ["std"] }
+
+[features]
+clap = [ "dep:clap" ]
+metrics = [ "batcher-metrics/metrics", "dep:metrics" ]
+test-utils = [ "kona-protocol/test-utils" ]

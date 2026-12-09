@@ -1,0 +1,28 @@
+[package]
+name = "batcher-blobs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+homepage.workspace = true
+repository.workspace = true
+description = "EIP-4844 blob encoding and decoding for Base batch data"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+# [MANTLE] Go parity test (tests/go_parity.rs).
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["std"] }
+alloy-primitives = { workspace = true, features = ["serde"] }
+
+[features]
+default = [ "std" ]
+std = [ "alloy-eips/std", "alloy-primitives/std", "thiserror/std" ]
