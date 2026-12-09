@@ -335,3 +335,187 @@ fn p0_signed_matrix_runs_the_same_phases_with_and_without_inspection() {
         assert!(trace.0.iter().all(|(from, _, depth)| *from == sender && *depth == 0));
     }
 }
+
+fn simulation_tx(
+    body: TxEip8430,
+    payer: Address,
+    fee_bytes: Bytes,
+) -> OpTransaction<revm::context::TxEnv> {
+    OpTransaction {
+        base: eip8430_base_env(&body, SENDER),
+        eip8430: Some(Arc::new(Eip8430TxParts::Simulation {
+            body,
+            sender: SENDER,
+            payer: Eip8430SimulationPayer::Known(payer),
+        })),
+        enveloped_tx: Some(fee_bytes),
+        deposit: Default::default(),
+    }
+}
+
+#[test]
+fn oracle_refresh_uses_committed_phases_and_prices_each_transaction_at_entry() {
+    use crate::{L1BlockInfo, constants::*};
+    use revm::{ExecuteEvm, inspector::NoOpInspector};
+    let oracle = call(GAS_ORACLE_CONTRACT);
+    let stop = call(C);
+    let first_raw = bytes!("79010203");
+    let second_raw: Bytes = (0..=255).collect::<Vec<u8>>().into();
+    let spec = OpSpecId::MANTLE_AA;
+    for (phases, completes, discard, hits_oracle, next_ratio) in [
+        (vec![vec![], vec![oracle.clone()]], true, false, true, 3),
+        (vec![vec![oracle.clone()], vec![stop.clone()]], false, false, true, 3),
+        (vec![vec![oracle.clone(), stop.clone()]], false, false, true, 2),
+        (vec![vec![stop], vec![oracle.clone()]], false, false, true, 2),
+        (vec![vec![oracle]], true, true, true, 2),
+        (vec![vec![call(A)]], true, false, false, 2),
+    ] {
+        let mut ctx =
+            fixture(phases, &[(GAS_ORACLE_CONTRACT, bytes!("60035f5500")), (C, bytes!("5f5ffd"))]);
+        let body = super::super::body(&ctx.tx).unwrap().clone();
+        let db = ctx.journal_mut().db_mut();
+        db.insert_account_info(
+            B,
+            AccountInfo { balance: U256::from(100_000_000_000u64), ..Default::default() },
+        );
+        db.insert_account_storage(GAS_ORACLE_CONTRACT, TOKEN_RATIO_SLOT, U256::from(2)).unwrap();
+        db.insert_account_storage(L1_BLOCK_CONTRACT, L1_BASE_FEE_SLOT, U256::from(1_000_000))
+            .unwrap();
+        let mut scalars = [0; 32];
+        scalars[BASE_FEE_SCALAR_OFFSET..BASE_FEE_SCALAR_OFFSET + 4]
+            .copy_from_slice(&1_000_000u32.to_be_bytes());
+        db.insert_account_storage(
+            L1_BLOCK_CONTRACT,
+            ECOTONE_L1_FEE_SCALARS_SLOT,
+            U256::from_be_bytes(scalars),
+        )
+        .unwrap();
+        let mut expected = L1BlockInfo::try_fetch(db, U256::ZERO, spec).unwrap();
+        let first = expected.calculate_tx_l1_cost(&first_raw, spec);
+        assert!(first > U256::ZERO);
+        let next = TxEip8430 {
+            calls: Default::default(),
+            nonce_sequence: u64::from(!discard),
+            ..body.clone()
+        };
+        let mut evm = crate::OpEvm::new_rpc_simulation(ctx, NoOpInspector {});
+        let result = evm.transact_one(simulation_tx(body, B, first_raw.clone())).unwrap();
+        assert_eq!(result.is_success(), completes);
+        assert_eq!(evm.0.ctx.chain.token_ratio, U256::from(2));
+        assert_eq!(evm.0.ctx.chain.l2_block.is_none(), hits_oracle);
+        assert_eq!(
+            evm.0.ctx.journal_mut().load_account(L1_FEE_RECIPIENT).unwrap().info.balance,
+            first
+        );
+        if discard {
+            let _ = evm.finalize();
+        }
+        expected.clear_tx_l1_cost();
+        expected.token_ratio = U256::from(next_ratio);
+        let second = expected.calculate_tx_l1_cost(&second_raw, spec);
+        assert!(evm.transact_one(simulation_tx(next, B, second_raw.clone())).unwrap().is_success());
+        assert_eq!(evm.0.ctx.chain.token_ratio, expected.token_ratio);
+        assert_eq!(
+            evm.finalize()[&L1_FEE_RECIPIENT].info.balance,
+            second + if discard { U256::ZERO } else { first }
+        );
+    }
+}
+
+#[test]
+fn nonce_getter_sees_the_increment_and_the_warm_protocol_slot() {
+    use crate::precompiles::eip8430::{NONCE_MANAGER, getNonceCall};
+    use alloy_sol_types::SolCall;
+    let key = U256::from(7);
+    let query = getNonceCall { account: SENDER, key }.abi_encode().into();
+    let mut ctx = fixture(vec![vec![Call { data: query, ..call(NONCE_MANAGER) }]], &[]);
+    let body = TxEip8430 { nonce_key: key, ..super::super::body(&ctx.tx).unwrap().clone() };
+    ctx.tx = simulation_tx(body, B, bytes!("79"));
+    let (run, _) = both(ctx, None);
+    assert_eq!(run.runtime_spent, 118);
+    assert_eq!(run.result.output.as_ref(), U256::ONE.to_be_bytes::<32>());
+}
+
+#[test]
+fn direct_and_nested_context_getters_follow_the_current_transaction() {
+    use crate::precompiles::eip8430::{
+        TX_CONTEXT, getTransactionPayerCall, getTransactionSenderCall,
+    };
+    use alloy_sol_types::SolCall;
+    use revm::{ExecuteEvm, context::TxEnv, inspector::NoOpInspector};
+    for (selector, is_payer) in
+        [(getTransactionSenderCall::SELECTOR, false), (getTransactionPayerCall::SELECTOR, true)]
+    {
+        // Forward the caller's four input bytes using STATICCALL and return the ABI word.
+        let mut forward = bytes!("60045f5f3760205f60045f73").to_vec();
+        forward.extend_from_slice(TX_CONTEXT.as_slice());
+        forward.extend_from_slice(&bytes!("5afa5060205ff3"));
+        let getter = |target| Call { data: Bytes::copy_from_slice(&selector), ..call(target) };
+        let ctx =
+            fixture(vec![vec![getter(TX_CONTEXT)]], &[(A, forward.into()), (C, bytes!("5f5ffd"))]);
+        let base = super::super::body(&ctx.tx).unwrap().clone();
+        let mut evm = crate::OpEvm::new_rpc_simulation(ctx, NoOpInspector {});
+        for (sequence, target, payer) in [(0, TX_CONTEXT, B), (1, A, D)] {
+            let body = TxEip8430 {
+                nonce_sequence: sequence,
+                calls: vec![vec![getter(target)]].try_into().unwrap(),
+                ..base.clone()
+            };
+            let result = evm.transact_one(simulation_tx(body, payer, bytes!("79"))).unwrap();
+            assert_eq!(
+                result.output().unwrap().as_ref(),
+                (if is_payer { payer } else { SENDER }).into_word().as_slice()
+            );
+        }
+        let ordinary = |nonce| OpTransaction {
+            base: TxEnv::builder()
+                .caller(B)
+                .nonce(nonce)
+                .kind(revm::primitives::TxKind::Call(A))
+                .data(Bytes::copy_from_slice(&selector))
+                .gas_limit(100_000)
+                .build()
+                .unwrap(),
+            enveloped_tx: Some(bytes!("02")),
+            ..Default::default()
+        };
+        assert_eq!(
+            evm.transact_one(ordinary(0)).unwrap().output().unwrap().as_ref(),
+            B.into_word().as_slice()
+        );
+        let failed =
+            TxEip8430 { nonce_sequence: 2, calls: vec![vec![call(C)]].try_into().unwrap(), ..base };
+        assert!(!evm.transact_one(simulation_tx(failed, D, bytes!("79"))).unwrap().is_success());
+        assert_eq!(
+            evm.transact_one(ordinary(1)).unwrap().output().unwrap().as_ref(),
+            B.into_word().as_slice()
+        );
+    }
+}
+
+#[cfg(feature = "optional_fee_charge")]
+#[test]
+fn fee_free_simulation_preserves_payer_and_vault_balances_but_executes_value() {
+    use crate::constants::{BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT};
+    use revm::{ExecuteEvm, inspector::NoOpInspector};
+    let mut ctx = fixture(vec![vec![Call { value: U256::ONE, ..call(A) }]], &[]);
+    ctx.cfg.disable_fee_charge = true;
+    ctx.block.basefee = 2;
+    ctx.block.beneficiary = C;
+    ctx.chain.l2_block = Some(ctx.block.number);
+    ctx.chain.tx_l1_cost = Some(U256::from(100));
+    ctx.chain.operator_fee_constant = Some(U256::from(13));
+    let body = TxEip8430 {
+        max_fee_per_gas: 10,
+        max_priority_fee_per_gas: 2,
+        ..super::super::body(&ctx.tx).unwrap().clone()
+    };
+    let mut evm = crate::OpEvm::new_rpc_simulation(ctx, NoOpInspector {});
+    assert!(evm.transact_one(simulation_tx(body, B, bytes!("79"))).unwrap().is_success());
+    let state = evm.finalize();
+    assert_eq!(state[&SENDER].info.balance, U256::from(9));
+    assert_eq!(state[&A].info.balance, U256::ONE);
+    for address in [B, C, BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT] {
+        assert!(state.get(&address).is_none_or(|account| account.info.balance.is_zero()));
+    }
+}

@@ -52,6 +52,8 @@ pub use block::{
     OpBlockExecutionCtx, OpBlockExecutor, OpBlockExecutorFactory, PostExecMode, PreRefundGasUsed,
 };
 
+// [MANTLE] Install the native AA stateful precompiles.
+mod eip8430_precompiles;
 pub mod post_exec;
 
 /// The OP EVM context type.
@@ -207,9 +209,7 @@ impl<DB: Database, I, Tx, R> OpEvm<DB, I, PrecompilesMap, Tx, R> {
                 inspector,
                 refund_policy,
             ))
-            .with_precompiles(PrecompilesMap::from_static(
-                OpPrecompiles::new_with_spec(spec_id).precompiles(),
-            ));
+            .with_precompiles(eip8430_precompiles::for_spec(spec_id));
 
         Self::from_inner(inner, inspect)
     }

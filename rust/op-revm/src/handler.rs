@@ -186,7 +186,7 @@ where
             // L1 block info is stored in the context for later use.
             // and it will be reloaded from the database if it is not for the current block.
             if chain.l2_block != Some(block.number()) {
-                *chain = L1BlockInfo::try_fetch(journal.db_mut(), block.number(), spec)?;
+                *chain = L1BlockInfo::fetch_for_execution(journal, block.number(), spec)?;
             }
 
             // Reset the l2_block if the tx is set token ratio, we need reload token ratio from the
@@ -477,6 +477,10 @@ where
         evm: &mut Self::Evm,
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
     ) -> Result<(), Self::Error> {
+        // [MANTLE] Refund the resolved payer and distribute exactly the post-floor amount.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::fees::settle(evm.ctx(), frame_result.gas(), self.eip8430_mode);
+        }
         let additional_refund = if evm.ctx().tx().tx_type() != DEPOSIT_TRANSACTION_TYPE &&
             !evm.ctx().cfg().is_fee_charge_disabled()
         {
@@ -581,9 +585,10 @@ where
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
         eip7702_refund: i64,
     ) -> Result<(), Self::Error> {
-        // [MANTLE] Keep native results out of ordinary sender refunds and vault settlement.
+        // [MANTLE] Payer authentication gas is added after the sender refund cap.
         if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
-            return Err(ERROR::from_string("EIP-8430 fee settlement is not installed".into()));
+            return eip8430::fees::cap_refund(evm.ctx_ref().tx(), frame_result.gas_mut())
+                .map_err(Into::into);
         }
         frame_result.gas_mut().record_refund(eip7702_refund);
         let (_, tx, cfg, _, chain, _) = evm.ctx().all_mut();
@@ -642,6 +647,10 @@ where
         evm: &mut Self::Evm,
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
     ) -> Result<(), Self::Error> {
+        // [MANTLE] Native fee recipients are credited together in the reimbursement hook.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return Ok(());
+        }
         let is_deposit = evm.ctx().tx().tx_type() == DEPOSIT_TRANSACTION_TYPE;
 
         // Transfer fee to coinbase/beneficiary.

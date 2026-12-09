@@ -1,4 +1,6 @@
 //! Contains Optimism specific precompiles.
+// [MANTLE] Share the native ABI and gas rules with the alloy EVM factory.
+pub mod eip8430;
 use crate::OpSpecId;
 use revm::{
     context::Cfg,
@@ -47,7 +49,7 @@ impl OpPrecompiles {
         Self { inner: EthPrecompiles { precompiles, spec: SpecId::default() }, spec }
     }
 
-    /// Precompiles getter.
+    /// Static precompiles, excluding the journal-backed `MantleAA` getters.
     #[inline]
     pub const fn precompiles(&self) -> &'static Precompiles {
         self.inner.precompiles
@@ -198,17 +200,32 @@ where
         context: &mut CTX,
         inputs: &CallInputs,
     ) -> Result<Option<Self::Output>, String> {
+        // [MANTLE] Include the native getters only while MantleAA is active.
+        if self.spec == OpSpecId::MANTLE_AA &&
+            matches!(inputs.bytecode_address, eip8430::NONCE_MANAGER | eip8430::TX_CONTEXT)
+        {
+            return eip8430::run(context, inputs).map(Some);
+        }
         self.inner.run(context, inputs)
     }
 
     #[inline]
     fn warm_addresses(&self) -> &AddressSet {
+        // [MANTLE] Include the native getters only while MantleAA is active.
+        if self.spec == OpSpecId::MANTLE_AA {
+            static MANTLE_AA: OnceLock<AddressSet> = OnceLock::new();
+            return MANTLE_AA.get_or_init(|| {
+                let mut warm = self.precompiles().addresses_set().clone();
+                warm.extend([eip8430::NONCE_MANAGER, eip8430::TX_CONTEXT]);
+                warm
+            });
+        }
         self.inner.warm_addresses()
     }
 
     #[inline]
     fn contains(&self, address: &Address) -> bool {
-        self.inner.contains(address)
+        <Self as PrecompileProvider<CTX>>::warm_addresses(self).contains(address)
     }
 }
 

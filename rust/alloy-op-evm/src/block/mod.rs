@@ -49,6 +49,8 @@ use crate::post_exec::{
 };
 
 mod canyon;
+// [MANTLE] Idempotent Native AA pre-block initialization.
+mod eip8430;
 pub mod hoodi_bvm_upgrade;
 pub mod receipt_builder;
 
@@ -1029,6 +1031,11 @@ where
             return Err(Self::invalid_post_exec_payload(reason));
         }
 
+        // [MANTLE] Check every active block, including the first block after genesis.
+        if self.spec.is_mantle_aa_active_at_timestamp(self.evm.block().timestamp().saturating_to())
+        {
+            eip8430::ensure_nonce_manager(self.evm.db_mut()).map_err(BlockExecutionError::other)?;
+        }
         self.system_caller.apply_blockhashes_contract_call(self.ctx.parent_hash, &mut self.evm)?;
         self.system_caller
             .apply_beacon_root_contract_call(self.ctx.parent_beacon_block_root, &mut self.evm)?;

@@ -1,4 +1,5 @@
 //! Validation and journaled protocol transitions before the first EIP-8430 phase.
+pub(super) mod fees;
 pub(super) mod phases;
 use crate::{
     Eip8430ExecutionMode, L1BlockInfo, OpTransactionError,
@@ -20,11 +21,11 @@ use revm::{
         result::{InvalidHeader, InvalidTransaction},
     },
     interpreter::InitialAndFloorGas,
-    primitives::{Address, B256, U256, address},
+    primitives::{Address, B256, U256},
 };
 use std::{boxed::Box, string::ToString};
 
-pub(crate) const TX_CONTEXT: Address = address!("813000000000000000000000000000000000aa02");
+use crate::precompiles::eip8430::{PAYER_SLOT, SENDER_SLOT, TX_CONTEXT};
 
 /// Transaction-local values shared by the EIP-8430 handler hooks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +105,7 @@ where
     let body = body(tx)?;
     let gas = body.validate_gas_limit(tx.caller()).map_err(invalid)?;
     if chain.l2_block != Some(block.number()) {
-        let mut fresh = L1BlockInfo::try_fetch(journal.db_mut(), block.number(), cfg.spec())?;
+        let mut fresh = L1BlockInfo::fetch_for_execution(journal, block.number(), cfg.spec())?;
         fresh.eip8430 = chain.eip8430.take();
         *chain = fresh;
     }
@@ -204,9 +205,7 @@ where
     )?;
     // The sender and resolved payer are warm before calls, including fee-free simulations.
     let mut account = journal.load_account_mut(payer.address())?.data;
-    if matches!(payer, Eip8430SimulationPayer::Known(_)) &&
-        !(simulation && cfg.is_fee_charge_disabled())
-    {
+    if fees::charged_payer(payer, execution, cfg.is_fee_charge_disabled()).is_some() {
         let raw = tx.enveloped_tx().ok_or(OpTransactionError::MissingEnvelopedTx)?;
         let gas = U256::from(tx.gas_limit());
         let l1 = chain.calculate_tx_l1_cost(raw, cfg.spec());
@@ -239,8 +238,8 @@ where
     let state = chain.eip8430.as_mut().ok_or_else(|| invalid("missing EIP-8430 authorization"))?;
     let nonce = state.nonce.take().ok_or_else(|| invalid("missing EIP-8430 nonce transition"))?;
     let body = body(tx)?;
-    journal.tstore(TX_CONTEXT, U256::ZERO, state.sender.into_word().into());
-    journal.tstore(TX_CONTEXT, U256::ONE, state.payer.address().into_word().into());
+    journal.tstore(TX_CONTEXT, SENDER_SLOT, state.sender.into_word().into());
+    journal.tstore(TX_CONTEXT, PAYER_SLOT, state.payer.address().into_word().into());
     if let Some(AccountChange::Delegation { target }) = body.account_changes.first() {
         journal.set_code(
             state.sender,

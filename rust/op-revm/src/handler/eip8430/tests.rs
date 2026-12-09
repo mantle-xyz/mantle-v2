@@ -222,29 +222,28 @@ fn ring_rejects_live_entries_and_reclaims_at_expiry() {
 }
 
 #[test]
-fn both_execution_paths_bind_once_and_leave_no_protocol_writes() {
+fn both_execution_paths_bind_once_and_charge_for_a_reverted_call() {
     let v = vectors().into_iter().find(|v| v["id"] == "D0").unwrap();
     let ctx = context(&v);
     let tx = ctx.tx.clone();
     let payer: Address = v["resolvedPayer"].as_str().unwrap().parse().unwrap();
-    let mut evm = ctx.build_op_with_inspector(NoOpInspector {});
     for inspect in [false, true] {
+        let mut evm = ctx.clone().build_op_with_inspector(NoOpInspector {});
         STRICT.with(|count| count.set(0));
         let result =
-            if inspect { evm.inspect_one_tx(tx.clone()) } else { evm.transact_one(tx.clone()) };
-        assert!(
-            matches!(result, Err(EVMError::Custom(reason)) if reason.contains("fee settlement"))
-        );
+            if inspect { evm.inspect_one_tx(tx.clone()) } else { evm.transact_one(tx.clone()) }
+                .unwrap();
+        assert!(!result.is_success()); // The distinct sender cannot cover call.value.
         STRICT.with(|count| assert_eq!(count.get(), 1));
         let ctx = &mut evm.0.ctx;
         assert!(ctx.chain.eip8430.is_none());
         assert_eq!(
             ctx.journal_mut().load_account(payer).unwrap().data.info.balance,
-            U256::from(BALANCE)
+            U256::from(BALANCE) - U256::from(result.tx_gas_used()) * U256::from(1_000_123u64)
         );
         let sender = ctx.journal_mut().load_account_with_code_mut(tx.caller()).unwrap().data;
-        assert_eq!(sender.nonce(), 0);
-        assert_eq!(sender.code().unwrap().eip7702_address(), Some(Address::repeat_byte(0x44)));
+        assert_eq!(sender.nonce(), 1);
+        assert!(sender.code().unwrap().is_empty());
     }
 }
 
@@ -374,4 +373,110 @@ fn replay_ring_read_fault_propagates_as_a_database_error() {
         evm.0.ctx.journal_mut().load_account(payer).unwrap().data.info.balance,
         U256::from(BALANCE)
     );
+}
+
+#[test]
+fn p0_settlements_match_payer_and_all_four_recipients() {
+    use crate::{
+        constants::{BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
+        handler::OpHandler,
+    };
+    use revm::{
+        handler::{EthFrame, FrameResult, Handler},
+        interpreter::{
+            CallOutcome, Gas, InstructionResult, InterpreterResult, interpreter::EthInterpreter,
+        },
+    };
+    let fixtures: Value =
+        serde_json::from_str(include_str!("../../../../op-alloy/testdata/eip8430/v1.json"))
+            .unwrap();
+    let v = vectors().into_iter().find(|v| v["id"] == "D0").unwrap();
+    for case in fixtures["settlements"].as_array().unwrap() {
+        let n = |k: &str| case[k].as_u64().unwrap();
+        let expected = |k: &str| case["expected"][k].as_u64().unwrap();
+        let mut ctx = context(&v);
+        let sender = ctx.tx.caller();
+        let payer: Address = v["resolvedPayer"].as_str().unwrap().parse().unwrap();
+        let body = TxEip8430 {
+            gas_limit: n("gasLimit"),
+            max_fee_per_gas: n("feeCap").into(),
+            max_priority_fee_per_gas: n("tipCap").into(),
+            ..body(&ctx.tx).unwrap().clone()
+        };
+        ctx.tx.base = eip8430_base_env(&body, sender);
+        ctx.tx.eip8430 = Some(Arc::new(Eip8430TxParts::Simulation {
+            body,
+            sender,
+            payer: Eip8430SimulationPayer::Known(payer),
+        }));
+        ctx.block.basefee = n("baseFee");
+        ctx.chain.l2_block = Some(ctx.block.number);
+        ctx.chain.tx_l1_cost = Some(U256::from(n("l1Fee")));
+        ctx.chain.operator_fee_constant = Some(U256::from(n("operatorConstant")));
+        ctx.chain.operator_fee_scalar = Some(U256::from(n("operatorScalar")));
+        let mode = Eip8430ExecutionMode::RpcSimulation;
+        validate_env::<_, TestError>(&mut ctx, mode).unwrap();
+        precharge::<_, TestError>(&mut ctx, mode).unwrap();
+        let balance = |ctx: &mut TestCtx, address| {
+            ctx.journal_mut().load_account(address).unwrap().info.balance
+        };
+        assert_eq!(balance(&mut ctx, payer), U256::from(BALANCE - expected("payerPrecharge")));
+        let mut gas = Gas::new(expected("effectiveGasLimit"));
+        gas.set_spent(
+            n("senderIntrinsic") +
+                n("payerAuthCost") +
+                case["phaseGasSpent"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap())
+                    .sum::<u64>(),
+        );
+        let committed = n("committedPhases") as usize;
+        gas.set_refund(
+            case["phaseRefundCounters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .take(committed)
+                .map(|v| v.as_i64().unwrap())
+                .sum::<i64>(),
+        );
+        let status = if committed == case["phaseGasSpent"].as_array().unwrap().len() {
+            InstructionResult::Return
+        } else {
+            InstructionResult::Revert
+        };
+        let mut frame = FrameResult::Call(CallOutcome::new(
+            InterpreterResult::new(status, Bytes::new(), gas),
+            0..0,
+        ));
+        let mut evm = crate::OpEvm::new_rpc_simulation(ctx, NoOpInspector {});
+        let handler = OpHandler::<_, TestError, EthFrame<EthInterpreter>>::for_mode(mode);
+        let gas = handler
+            .post_execution(
+                &mut evm,
+                &mut frame,
+                InitialAndFloorGas::new(
+                    n("senderIntrinsic") + n("payerAuthCost"),
+                    n("senderFloor") + n("payerAuthCost"),
+                ),
+                0,
+            )
+            .unwrap();
+        assert_eq!(gas.tx_gas_used(), expected("gasUsed"));
+        assert_eq!(gas.inner_refunded(), expected("refundGas"));
+        let ctx = &mut evm.0.ctx;
+        let beneficiary = ctx.block.beneficiary;
+        for (addr, field) in [
+            (beneficiary, "beneficiary"),
+            (BASE_FEE_RECIPIENT, "baseFeeVault"),
+            (L1_FEE_RECIPIENT, "l1FeeVault"),
+            (OPERATOR_FEE_RECIPIENT, "operatorFeeVault"),
+        ] {
+            assert_eq!(balance(ctx, addr), U256::from(expected(field)));
+        }
+        assert_eq!(balance(ctx, payer), U256::from(BALANCE - expected("payerNetCost")));
+        assert_eq!(balance(ctx, sender), U256::ZERO);
+    }
 }

@@ -179,9 +179,10 @@ mod tests {
         assert_eq!(evm.inspect_one_tx(tx.clone()).unwrap_err(), expected);
         authorization_count::STRICT.with(|count| count.set(0));
         let mut sim = OpEvm::new_rpc_simulation(context(OpSpecId::MANTLE_AA), NoOpInspector {});
-        // Valid simulation material reaches the fee settlement guard in both modes.
-        assert!(matches!(sim.transact_one(tx.clone()), Err(EVMError::Custom(_))));
-        assert!(matches!(sim.inspect_one_tx(tx), Err(EVMError::Custom(_))));
+        // Both RPC simulation paths accept the unsigned input.
+        assert!(sim.transact_one(tx.clone()).unwrap().is_success());
+        let _ = sim.finalize();
+        assert!(sim.inspect_one_tx(tx).unwrap().is_success());
         assert_eq!(sim.replay().unwrap_err(), expected);
         authorization_count::STRICT.with(|count| assert_eq!(count.get(), 0));
     }
