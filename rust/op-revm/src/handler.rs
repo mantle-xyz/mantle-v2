@@ -362,8 +362,7 @@ where
     ) -> Result<Option<u64>, Self::Error> {
         if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
             eip8430::apply::<_, ERROR>(evm.ctx())?;
-            // The phase dispatcher will take over here before any ordinary frame can run.
-            return Err(ERROR::from_string("EIP-8430 phase execution is not installed".into()));
+            return Ok(Some(0));
         }
         self.mainnet.apply_eip7702_auth_list(evm, gas)
     }
@@ -507,6 +506,10 @@ where
         checkpoint: JournalCheckpoint,
         gas: &mut GasTracker,
     ) -> Result<Option<FrameResult>, Self::Error> {
+        // [MANTLE] Each native root CALL runs through the ordinary frame loop.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::phases::execute(evm, gas, |evm, frame| self.run_exec_loop(evm, frame));
+        }
         let (block, tx, cfg, _, chain, _) = evm.ctx().all_mut();
 
         if cfg.spec().is_enabled_in(OpSpecId::ARSIA) {
@@ -578,6 +581,10 @@ where
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
         eip7702_refund: i64,
     ) -> Result<(), Self::Error> {
+        // [MANTLE] Keep native results out of ordinary sender refunds and vault settlement.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return Err(ERROR::from_string("EIP-8430 fee settlement is not installed".into()));
+        }
         frame_result.gas_mut().record_refund(eip7702_refund);
         let (_, tx, cfg, _, chain, _) = evm.ctx().all_mut();
         let is_deposit = tx.tx_type() == DEPOSIT_TRANSACTION_TYPE;
@@ -879,6 +886,29 @@ where
     ERROR: EvmTrError<EVM> + From<OpTransactionError> + FromStringError + IsTxError,
 {
     type IT = EthInterpreter;
+
+    /// UPSTREAM-MIRROR(override): revm-inspector@43.0.3 `InspectorHandler::inspect_execution`
+    /// [MANTLE] Dispatch native calls through the same phase loop with inspected frames.
+    fn inspect_execution(
+        &mut self,
+        evm: &mut Self::Evm,
+        checkpoint: JournalCheckpoint,
+        gas: &mut GasTracker,
+    ) -> Result<Option<FrameResult>, Self::Error> {
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::phases::execute(evm, gas, |evm, frame| {
+                self.inspect_run_exec_loop(evm, frame)
+            });
+        }
+        let Some(init) = self.first_frame_input(evm, gas)? else {
+            execution::runtime_oog_unwind(evm.ctx(), checkpoint)?;
+            return Ok(None);
+        };
+        evm.ctx().journal_mut().checkpoint_commit();
+        let mut result = self.inspect_run_exec_loop(evm, init)?;
+        self.last_frame_result(evm, &mut result, gas)?;
+        Ok(Some(result))
+    }
 }
 
 #[cfg(test)]

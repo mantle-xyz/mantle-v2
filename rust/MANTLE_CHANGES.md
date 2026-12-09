@@ -1073,7 +1073,8 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `op-revm/Cargo.toml` | Use consensus types in production to retain the signed input for authorization and raw-byte binding. |
 | `op-revm/examples/block-replay/src/main.rs` | Reject native execution until replay can supply its phase count. |
 | `op-revm/src/evm.rs` | Keep the consensus or RPC simulation mode private to each EVM and preserve it across configuration changes. |
-| `op-revm/src/handler.rs` | Dispatch 0x79 validation, payer precharge and pre-phase state transitions through the native handler. |
+| `op-revm/src/handler.rs` | Dispatch 0x79 validation, precharge and phase execution through the native handler for both ordinary and inspected transactions. |
+| `op-revm/src/handler/eip8430/phases.rs` | Run root calls with a shared gas pool, phase savepoints, signed refunds and a transaction-local committed phase count. |
 | `op-revm/src/handler/eip8430.rs`, `op-revm/src/l1block.rs` | Keep native authorization transaction-local and journal the payer, nonce, delegation and transient identities before phase execution. |
 | `op-revm/src/lib.rs` | Expose the native execution mode to the node and proof consumers. |
 | `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |

@@ -22,14 +22,14 @@ type TestCtx = OpContext<InMemoryDB>;
 type TestError = OpError<TestCtx>;
 const BALANCE: u64 = 1_000_000_000_000_000;
 
-fn vectors() -> Vec<Value> {
+pub(super) fn vectors() -> Vec<Value> {
     let v: Value =
         serde_json::from_str(include_str!("../../../../op-alloy/testdata/eip8430/v1.json"))
             .unwrap();
     v["transactions"].as_array().unwrap().clone()
 }
 
-fn context(v: &Value) -> TestCtx {
+pub(super) fn context(v: &Value) -> TestCtx {
     let raw: Bytes = v["raw"].as_str().unwrap().parse().unwrap();
     let OpTxEnvelope::Eip8430(tx) = OpTxEnvelope::decode_2718_exact(&raw).unwrap() else {
         panic!("expected 0x79")
@@ -233,7 +233,7 @@ fn both_execution_paths_bind_once_and_leave_no_protocol_writes() {
         let result =
             if inspect { evm.inspect_one_tx(tx.clone()) } else { evm.transact_one(tx.clone()) };
         assert!(
-            matches!(result, Err(EVMError::Custom(reason)) if reason.contains("phase execution"))
+            matches!(result, Err(EVMError::Custom(reason)) if reason.contains("fee settlement"))
         );
         STRICT.with(|count| assert_eq!(count.get(), 1));
         let ctx = &mut evm.0.ctx;
@@ -330,41 +330,42 @@ fn simulation_can_skip_sequence_equality_and_never_charges_an_unknown_payer() {
     assert_eq!(ctx.journal_mut().load_account(sender).unwrap().data.info.nonce, 0);
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("storage unavailable")]
+pub(super) struct ReadFault;
+impl revm::database_interface::DBErrorMarker for ReadFault {}
+
+pub(super) struct FaultDB(pub InMemoryDB, pub Address, pub U256);
+
+impl Database for FaultDB {
+    type Error = ReadFault;
+
+    fn basic(&mut self, address: Address) -> Result<Option<AccountInfo>, ReadFault> {
+        Ok(self.0.basic(address).unwrap())
+    }
+
+    fn code_by_hash(&mut self, hash: B256) -> Result<Bytecode, ReadFault> {
+        Ok(self.0.code_by_hash(hash).unwrap())
+    }
+
+    fn storage(&mut self, address: Address, key: U256) -> Result<U256, ReadFault> {
+        if address == self.1 && key == self.2 {
+            return Err(ReadFault);
+        }
+        Ok(self.0.storage(address, key).unwrap())
+    }
+
+    fn block_hash(&mut self, number: u64) -> Result<B256, ReadFault> {
+        Ok(self.0.block_hash(number).unwrap())
+    }
+}
 #[test]
 fn replay_ring_read_fault_propagates_as_a_database_error() {
-    #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-    #[error("ring storage unavailable")]
-    struct ReadFault;
-    impl revm::database_interface::DBErrorMarker for ReadFault {}
-
-    struct FaultDB(InMemoryDB);
-
-    impl Database for FaultDB {
-        type Error = ReadFault;
-
-        fn basic(&mut self, address: Address) -> Result<Option<AccountInfo>, ReadFault> {
-            Ok(self.0.basic(address).unwrap())
-        }
-
-        fn code_by_hash(&mut self, hash: B256) -> Result<Bytecode, ReadFault> {
-            Ok(self.0.code_by_hash(hash).unwrap())
-        }
-
-        fn storage(&mut self, address: Address, key: U256) -> Result<U256, ReadFault> {
-            if address == manager::ADDRESS && B256::from(key) == manager::ring_slot(0) {
-                return Err(ReadFault);
-            }
-            Ok(self.0.storage(address, key).unwrap())
-        }
-
-        fn block_hash(&mut self, number: u64) -> Result<B256, ReadFault> {
-            Ok(self.0.block_hash(number).unwrap())
-        }
-    }
     let v = vectors().into_iter().find(|v| v["id"] == "BM").unwrap();
     let mut ctx = context(&v);
     let payer: Address = v["resolvedPayer"].as_str().unwrap().parse().unwrap();
-    let db = FaultDB(ctx.journal_mut().db_mut().clone());
+    let db =
+        FaultDB(ctx.journal_mut().db_mut().clone(), manager::ADDRESS, manager::ring_slot(0).into());
     let tx = ctx.tx.clone();
     let mut evm = ctx.with_db(db).build_op();
     assert_eq!(evm.transact_one(tx).unwrap_err(), EVMError::Database(ReadFault));

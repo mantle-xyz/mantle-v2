@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(evm.inspect_one_tx(tx.clone()).unwrap_err(), expected);
         authorization_count::STRICT.with(|count| count.set(0));
         let mut sim = OpEvm::new_rpc_simulation(context(OpSpecId::MANTLE_AA), NoOpInspector {});
-        // Valid simulation material reaches the phase executor guard in both modes.
+        // Valid simulation material reaches the fee settlement guard in both modes.
         assert!(matches!(sim.transact_one(tx.clone()), Err(EVMError::Custom(_))));
         assert!(matches!(sim.inspect_one_tx(tx), Err(EVMError::Custom(_))));
         assert_eq!(sim.replay().unwrap_err(), expected);

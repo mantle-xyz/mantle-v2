@@ -22,6 +22,12 @@ pub trait OpTxTr: Transaction {
         None
     }
 
+    /// [MANTLE] Owned handle to the same material returned by `eip8430_input`.
+    /// Native environments clone their Arc to avoid copying the phase lists.
+    fn shared_eip8430_input(&self) -> Option<std::sync::Arc<Eip8430TxParts>> {
+        self.eip8430_input().cloned().map(std::sync::Arc::new)
+    }
+
     /// [MANTLE] Confirms all raw deposit fields are absent for an AA input.
     fn has_empty_eip8430_deposit_fields(&self) -> bool {
         false
@@ -276,6 +282,9 @@ impl<T: Transaction> Transaction for OpTransaction<T> {
 impl<T: Transaction> OpTxTr for OpTransaction<T> {
     fn eip8430_input(&self) -> Option<&Eip8430TxParts> {
         self.eip8430.as_deref()
+    }
+    fn shared_eip8430_input(&self) -> Option<std::sync::Arc<Eip8430TxParts>> {
+        self.eip8430.clone()
     }
     fn has_empty_eip8430_deposit_fields(&self) -> bool {
         self.deposit == DepositTransactionParts::default()

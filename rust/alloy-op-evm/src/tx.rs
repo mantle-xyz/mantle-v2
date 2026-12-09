@@ -166,6 +166,11 @@ impl op_revm::transaction::OpTxTr for OpTx {
     fn eip8430_input(&self) -> Option<&op_revm::transaction::Eip8430TxParts> {
         self.0.eip8430.as_deref()
     }
+    fn shared_eip8430_input(
+        &self,
+    ) -> Option<alloc::sync::Arc<op_revm::transaction::Eip8430TxParts>> {
+        self.0.shared_eip8430_input()
+    }
     fn has_empty_eip8430_deposit_fields(&self) -> bool {
         self.0.has_empty_eip8430_deposit_fields()
     }

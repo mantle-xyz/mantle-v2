@@ -1,4 +1,5 @@
 //! Validation and journaled protocol transitions before the first EIP-8430 phase.
+pub(super) mod phases;
 use crate::{
     Eip8430ExecutionMode, L1BlockInfo, OpTransactionError,
     api::exec::OpContextTr,
@@ -33,6 +34,8 @@ pub struct Eip8430TxState {
     mode: NonceMode,
     now_ms: u64,
     nonce: Option<NonceUpdate>,
+    /// Number of phases committed by this execution, available until transaction cleanup.
+    pub committed_phases: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +91,8 @@ pub(super) fn validate_env<CTX: OpContextTr, E: From<OpTransactionError> + From<
             OpTransactionError::Base(InvalidTransaction::CallerGasLimitMoreThanBlock).into()
         );
     }
-    chain.eip8430 = Some(Eip8430TxState { sender, payer, mode, now_ms, nonce: None });
+    chain.eip8430 =
+        Some(Eip8430TxState { sender, payer, mode, now_ms, nonce: None, committed_phases: None });
     Ok(())
 }
 
