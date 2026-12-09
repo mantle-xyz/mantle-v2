@@ -9,7 +9,7 @@ Current round: **`mantle-v1.7`** (no network upgrade, so no code name)
 | op-geth | [`v1.6.4`](https://github.com/mantlenetworkio/op-geth/releases/tag/v1.6.4) | 2026-11-06 | — |
 | mantle-v2 | [`v1.7.0`](https://github.com/mantle-xyz/mantle-v2/releases/tag/v1.7.0) | 2026-12-09 | — |
 | reth | [`mantle-v1.7.0`](https://github.com/mantle-xyz/reth/releases/tag/mantle-v1.7.0) | 2026-12-09 | — |
-| op-succinct | [`mantle-v1.6.5`](https://github.com/mantle-xyz/op-succinct/releases/tag/mantle-v1.6.5) | 2026-11-26 | — |
+| op-succinct | [`mantle-v1.7.0`](https://github.com/mantle-xyz/op-succinct/releases/tag/mantle-v1.7.0) | 2026-12-09 | — |
 | mantle-da-indexer | `v1.6.3`         | — | —                |
 | lithosphere | `mantle-v1.6.3`  | — | —                |
 
@@ -22,6 +22,7 @@ Current round: **`mantle-v1.7`** (no network upgrade, so no code name)
 
 | Version | Component | Date | Upgrade | Consensus | Summary |
 |---|---|---|---|---|---|
+| [`mantle-v1.7.0`](https://github.com/mantle-xyz/op-succinct/releases/tag/mantle-v1.7.0) | op-succinct | 2026-12-09 | recommended | none | Upstream op-succinct v3.12.0 → v3.14.2 on the kona v1.8.0 line: pins mantle-v2 `v1.7.0` and revm `v113-mantle.1` (the reth `mantle-v1.7.0` pair); deposit-only fallback only on a proven-invalid payload (upstream #1009); opt-in mTLS for network proving. **Both vkeys change** (range `0x19b3b042…`, aggregation `0x007241bd…`): update them on the L2OutputOracle in one Safe transaction before deploying. `rollupConfigHash` unchanged |
 | [`mantle-v1.7.0`](https://github.com/mantle-xyz/reth/releases/tag/mantle-v1.7.0) | reth | 2026-12-09 | recommended | none | reth takes over the RPC duties served by op-geth: historical RPC forwarding, proofs-history `eth_getProof`, tracer fixes; the preconf whitelist is read from the PreconfWhitelist contract (`--preconf.whitelist-contract` replaces `--preconf.from` / `--preconf.to`); txpool fixes. Pins revm `v113-mantle.1`, revm-inspectors `v0.41.4-mantle.1`, mantle-v2 `v1.7.0`. Historical replay of Sepolia and mainnet blocks shows no state differences |
 | [`v1.7.0`](https://github.com/mantle-xyz/mantle-v2/releases/tag/v1.7.0) | mantle-v2 | 2026-12-09 | optional | none | Rust crates for reth `mantle-v1.7.0` (op-revm, alloy-op-evm with the access-list gas fix for RPC-built transactions, op-alloy; revm pinned to `v113-mantle.1`), PreconfWhitelist proxy deployment script, gas-oracle token ratio update bounds. op-node, op-batcher and op-proposer code is unchanged |
 
