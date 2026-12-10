@@ -57,8 +57,24 @@ pub enum OpTransactionError {
     // [MANTLE] Expose the fork-inactive error before native execution is enabled.
     /// Native AA execution requires its activation fork.
     NativeAaNotActive,
-    /// [MANTLE] Native input failed execution-environment binding.
-    InvalidEip8430Input(String),
+    /// [MANTLE] The EIP-8430 input is not bound to this execution environment: a missing or
+    /// mismatched envelope, a caller or execution field that differs from the body, or an
+    /// unsigned request outside an RPC simulation EVM.
+    Eip8430InvalidBinding(String),
+    /// [MANTLE] A signed field breaks a stateless protocol rule: chain ID, nonce key and
+    /// sequence, fee caps against the block base fee, sender gas limit, or overflow.
+    Eip8430ProtocolRule(String),
+    /// [MANTLE] Sender or payer signature authentication failed.
+    Eip8430Unauthorized(String),
+    /// [MANTLE] The block timestamp is outside the signed validity window.
+    Eip8430OutsideValidityWindow,
+    /// [MANTLE] An account change breaks a delegation rule. Delegation requires the account
+    /// nonce and a sender whose code is empty or an EIP-7702 delegation.
+    Eip8430DelegationRule(String),
+    /// [MANTLE] Nonce-free replay protection rejects the replay ID.
+    Eip8430ReplayRejected(String),
+    /// [MANTLE] A native handler invariant failed. This is an execution bug, not a bad request.
+    Eip8430Internal(String),
 }
 
 impl TransactionError for OpTransactionError {}
@@ -80,7 +96,15 @@ impl Display for OpTransactionError {
             Self::MissingEnvelopedTx => {
                 write!(f, "missing enveloped transaction bytes for non-deposit transaction")
             }
-            Self::InvalidEip8430Input(reason) => f.write_str(reason),
+            Self::Eip8430InvalidBinding(reason) |
+            Self::Eip8430ProtocolRule(reason) |
+            Self::Eip8430Unauthorized(reason) |
+            Self::Eip8430DelegationRule(reason) |
+            Self::Eip8430ReplayRejected(reason) |
+            Self::Eip8430Internal(reason) => f.write_str(reason),
+            Self::Eip8430OutsideValidityWindow => {
+                f.write_str("outside the EIP-8430 validity window")
+            }
             Self::NativeAaNotActive => f.write_str("native AA fork not active"),
             Self::TxL1CostOutOfRange => {
                 write!(f, "tx l1 cost is out of range for u64 gas arithmetic")
@@ -94,6 +118,28 @@ impl core::error::Error for OpTransactionError {}
 impl From<InvalidTransaction> for OpTransactionError {
     fn from(value: InvalidTransaction) -> Self {
         Self::Base(value)
+    }
+}
+
+// [MANTLE] Sort binding failures into the variants the RPC layer maps to error codes.
+impl From<crate::transaction::eip8430::Eip8430InputError> for OpTransactionError {
+    fn from(error: crate::transaction::eip8430::Eip8430InputError) -> Self {
+        use crate::transaction::eip8430::Eip8430InputError;
+        match error {
+            Eip8430InputError::Authorization(error) => Self::Eip8430Unauthorized(error.to_string()),
+            Eip8430InputError::Protocol(error) => error.into(),
+            error => Self::Eip8430InvalidBinding(error.to_string()),
+        }
+    }
+}
+
+impl From<op_alloy_consensus::transaction::eip8430::ProtocolError> for OpTransactionError {
+    fn from(error: op_alloy_consensus::transaction::eip8430::ProtocolError) -> Self {
+        use op_alloy_consensus::transaction::eip8430::ProtocolError;
+        match error {
+            ProtocolError::DelegationNonce => Self::Eip8430DelegationRule(error.to_string()),
+            error => Self::Eip8430ProtocolRule(error.to_string()),
+        }
     }
 }
 
@@ -176,6 +222,42 @@ mod test {
             OpTransactionError::TxL1CostOutOfRange.to_string(),
             "tx l1 cost is out of range for u64 gas arithmetic"
         );
+    }
+
+    #[test]
+    fn eip8430_input_errors_map_to_distinct_variants() {
+        use crate::transaction::eip8430::Eip8430InputError;
+        use op_alloy_consensus::transaction::eip8430::{AuthorizationError, ProtocolError};
+        for (error, expected) in [
+            (
+                Eip8430InputError::Authorization(AuthorizationError::Signature),
+                OpTransactionError::Eip8430Unauthorized("invalid AA signature".into()),
+            ),
+            (
+                Eip8430InputError::Protocol(ProtocolError::Overflow),
+                OpTransactionError::Eip8430ProtocolRule("AA fee or gas limit overflow".into()),
+            ),
+            (
+                Eip8430InputError::Protocol(ProtocolError::DelegationNonce),
+                OpTransactionError::Eip8430DelegationRule(
+                    "AA delegation requires the account nonce".into(),
+                ),
+            ),
+        ] {
+            assert_eq!(OpTransactionError::from(error), expected);
+        }
+        for error in [
+            Eip8430InputError::MissingSignedInput,
+            Eip8430InputError::RawMismatch,
+            Eip8430InputError::CallerMismatch,
+            Eip8430InputError::SimulationOnly,
+            Eip8430InputError::EnvironmentMismatch,
+        ] {
+            assert_eq!(
+                OpTransactionError::from(error),
+                OpTransactionError::Eip8430InvalidBinding(error.to_string())
+            );
+        }
     }
 
     #[cfg(feature = "serde")]

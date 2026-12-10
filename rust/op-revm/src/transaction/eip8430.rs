@@ -173,9 +173,7 @@ mod tests {
         }
         let mut evm =
             context(OpSpecId::MANTLE_EIP8430_UPGRADE).build_op_with_inspector(NoOpInspector {});
-        let expected = EVMError::Transaction(OpTransactionError::InvalidEip8430Input(
-            std::string::ToString::to_string(&Eip8430InputError::SimulationOnly),
-        ));
+        let expected = EVMError::Transaction(Eip8430InputError::SimulationOnly.into());
         assert_eq!(evm.transact_one(tx.clone()).unwrap_err(), expected);
         assert_eq!(evm.inspect_one_tx(tx.clone()).unwrap_err(), expected);
         authorization_count::STRICT.with(|count| count.set(0));

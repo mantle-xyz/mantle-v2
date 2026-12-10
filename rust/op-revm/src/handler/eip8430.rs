@@ -89,15 +89,20 @@ enum NonceUpdate {
     Replay { id: B256, old_id: B256, index: u64, expiry: u64 },
 }
 
-fn invalid(reason: impl ToString) -> OpTransactionError {
-    OpTransactionError::InvalidEip8430Input(reason.to_string())
+/// A broken handler invariant, as opposed to a rejected request.
+fn internal(reason: &str) -> OpTransactionError {
+    OpTransactionError::Eip8430Internal(reason.to_string())
+}
+
+fn replay_rejected(reason: &str) -> OpTransactionError {
+    OpTransactionError::Eip8430ReplayRejected(reason.to_string())
 }
 
 fn body(tx: &impl OpTxTr) -> Result<&TxEip8430, OpTransactionError> {
     match tx.eip8430_input() {
         Some(Eip8430TxParts::Signed(tx)) => Ok(tx.body()),
         Some(Eip8430TxParts::Simulation { body, .. }) => Ok(body),
-        None => Err(invalid("missing EIP-8430 input")),
+        None => Err(internal("missing EIP-8430 input")),
     }
 }
 
@@ -113,15 +118,16 @@ pub(super) fn validate_env<CTX: OpContextTr, E: From<OpTransactionError> + From<
     if block.blob_excess_gas_and_price().is_none() {
         return Err(InvalidHeader::ExcessBlobGasNotSet.into());
     }
-    let (sender, payer) = validate_eip8430_input(tx, execution).map_err(invalid)?;
+    let (sender, payer) =
+        validate_eip8430_input(tx, execution).map_err(OpTransactionError::from)?;
     let body = body(tx)?;
-    let mode = body.validate_chain_and_nonce(cfg.chain_id()).map_err(invalid)?;
+    let mode = body.validate_chain_and_nonce(cfg.chain_id()).map_err(OpTransactionError::from)?;
     let now_ms = u64::try_from(block.timestamp())
         .ok()
         .and_then(|sec| sec.checked_mul(1000))
-        .ok_or_else(|| invalid("block timestamp exceeds the EIP-8430 millisecond range"))?;
+        .ok_or(OpTransactionError::Eip8430OutsideValidityWindow)?;
     if !body.valid_at_ms(now_ms) {
-        return Err(invalid("outside the EIP-8430 validity window").into());
+        return Err(OpTransactionError::Eip8430OutsideValidityWindow.into());
     }
     let simulation = execution.is_rpc_simulation();
     body.validate_block_fees(if simulation && cfg.is_base_fee_check_disabled() {
@@ -129,7 +135,7 @@ pub(super) fn validate_env<CTX: OpContextTr, E: From<OpTransactionError> + From<
     } else {
         block.basefee()
     })
-    .map_err(invalid)?;
+    .map_err(OpTransactionError::from)?;
     if !(simulation && cfg.is_block_gas_limit_disabled()) && tx.gas_limit() > block.gas_limit() {
         return Err(
             OpTransactionError::Base(InvalidTransaction::CallerGasLimitMoreThanBlock).into()
@@ -146,7 +152,7 @@ where
 {
     let (block, tx, cfg, journal, chain, _) = ctx.all_mut();
     let body = body(tx)?;
-    let gas = body.validate_gas_limit(tx.caller()).map_err(invalid)?;
+    let gas = body.validate_gas_limit(tx.caller()).map_err(OpTransactionError::from)?;
     if chain.l2_block != Some(block.number()) {
         let mut fresh = L1BlockInfo::fetch_for_execution(journal, block.number(), cfg.spec())?;
         fresh.eip8430 = chain.eip8430.take();
@@ -171,7 +177,7 @@ fn next_sequence(current: u64, sequence: u64, check: bool) -> Result<u64, OpTran
         }
         .into());
     }
-    current.checked_add(1).ok_or_else(|| invalid(ProtocolError::SequenceSaturated))
+    current.checked_add(1).ok_or_else(|| ProtocolError::SequenceSaturated.into())
 }
 
 fn prepare_nonce<J: JournalTr, E>(
@@ -191,8 +197,8 @@ where
     let mut read = |slot: B256| journal.sload(manager::ADDRESS, slot.into()).map(|v| v.data);
     if let NonceMode::Lane(key) = state.mode {
         let slot = manager::nonce_slot(state.sender, key);
-        let current =
-            u64::try_from(read(slot)?).map_err(|_| invalid(ProtocolError::SequenceSaturated))?;
+        let current = u64::try_from(read(slot)?)
+            .map_err(|_| OpTransactionError::from(ProtocolError::SequenceSaturated))?;
         return Ok(NonceUpdate::Lane {
             slot,
             next: next_sequence(current, body.nonce_sequence, check)?,
@@ -201,16 +207,16 @@ where
     let id = body
         .replay_id(state.sender)
         .filter(|id| !id.is_zero())
-        .ok_or_else(|| invalid("invalid EIP-8430 replay ID"))?;
+        .ok_or_else(|| replay_rejected("invalid EIP-8430 replay ID"))?;
     let now = U256::from(state.now_ms);
     if read(manager::seen_slot(id))? > now {
-        return Err(invalid("unexpired EIP-8430 replay ID").into());
+        return Err(replay_rejected("unexpired EIP-8430 replay ID").into());
     }
     let pointer = read(manager::POINTER_SLOT)?;
     let index = if pointer < U256::from(manager::RING_CAPACITY) { pointer.to::<u64>() } else { 0 };
     let old_id = B256::from(read(manager::ring_slot(index))?);
     if !old_id.is_zero() && read(manager::seen_slot(old_id))? > now {
-        return Err(invalid("EIP-8430 replay ring entry is still live").into());
+        return Err(replay_rejected("EIP-8430 replay ring entry is still live").into());
     }
     Ok(NonceUpdate::Replay { id, old_id, index, expiry: body.valid_before_ms() })
 }
@@ -224,7 +230,7 @@ where
 {
     let (block, tx, cfg, journal, chain, _) = ctx.all_mut();
     let body = body(tx)?;
-    let state = chain.eip8430.as_ref().ok_or_else(|| invalid("missing EIP-8430 authorization"))?;
+    let state = chain.eip8430.as_ref().ok_or_else(|| internal("missing EIP-8430 authorization"))?;
     let sender = state.sender;
     let payer = state.payer;
     let simulation = execution.is_rpc_simulation();
@@ -233,9 +239,10 @@ where
     } else {
         let account = journal.load_account_with_code_mut(sender)?.data;
         if account.code().is_some_and(|code| !code.is_empty() && !code.is_eip7702()) {
-            return Err(
-                invalid("EIP-8430 delegation requires empty or delegated sender code").into()
-            );
+            return Err(OpTransactionError::Eip8430DelegationRule(
+                "EIP-8430 delegation requires empty or delegated sender code".to_string(),
+            )
+            .into());
         }
         account.nonce()
     };
@@ -252,7 +259,7 @@ where
         let gas = U256::from(tx.gas_limit());
         let l1 = fees::l1_data_fee(chain, tx, cfg.spec(), execution)?;
         let operator = chain.operator_fee_charge(&[EIP8430_TX_TYPE_ID], gas);
-        let maximum = body.max_payer_cost(l1, operator).map_err(invalid)?;
+        let maximum = body.max_payer_cost(l1, operator).map_err(OpTransactionError::from)?;
         let balance = *account.balance();
         if balance < maximum {
             return Err(OpTransactionError::Base(InvalidTransaction::LackOfFundForMaxFee {
@@ -277,8 +284,8 @@ where
     E: From<OpTransactionError> + From<<CTX::Db as Database>::Error>,
 {
     let (_, tx, _, journal, chain, _) = ctx.all_mut();
-    let state = chain.eip8430.as_mut().ok_or_else(|| invalid("missing EIP-8430 authorization"))?;
-    let nonce = state.nonce.take().ok_or_else(|| invalid("missing EIP-8430 nonce transition"))?;
+    let state = chain.eip8430.as_mut().ok_or_else(|| internal("missing EIP-8430 authorization"))?;
+    let nonce = state.nonce.take().ok_or_else(|| internal("missing EIP-8430 nonce transition"))?;
     let body = body(tx)?;
     journal.tstore(TX_CONTEXT, SENDER_SLOT, state.sender.into_word().into());
     journal.tstore(TX_CONTEXT, PAYER_SLOT, state.payer.address().into_word().into());

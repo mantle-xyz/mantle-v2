@@ -1112,7 +1112,7 @@ Recheck the discarded-candidate and PostExec interleaving tests when changing th
 | `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |
 | `op-revm/src/transaction/abstraction.rs` | Carry optional shared native material, distinguish signed and simulated inputs, and retain the serialized aa key. |
 | `op-revm/src/transaction/bvm_eth.rs` | Exercise Mantle token transfers with ordinary transaction environments. |
-| `op-revm/src/transaction/error.rs` | Expose the fork-inactive error before native execution is enabled. |
+| `op-revm/src/transaction/error.rs` | Expose the fork-inactive error before native execution is enabled. Report native rejections as distinct `Eip8430*` variants (binding, protocol rule, authorization, validity window, delegation rule, replay, internal) so RPC can map send methods and simulation methods to different error codes. Keep each Display text unchanged. |
 
 #### Native AA handoff for the Rust batcher and op-succinct
 
