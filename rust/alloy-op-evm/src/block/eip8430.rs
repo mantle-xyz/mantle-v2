@@ -1,4 +1,4 @@
-//! `MantleEIP8430Upgrade` pre-block state changes.
+//! `MantleEIP8430Upgrade` pre-block state changes and candidate validation.
 use alloy_evm::Database;
 use op_revm::precompiles::eip8430::NONCE_MANAGER;
 use revm::{
@@ -24,9 +24,36 @@ pub(super) fn ensure_nonce_manager<DB: Database + DatabaseCommit>(
     Ok(())
 }
 
+/// A simulated block pairs the normalized execution input with the RPC's placeholder
+/// envelope via `(tx_env, recovered_candidate)`. Its signatures are never used as authority.
+pub(super) fn validate_simulation_candidate(
+    parts: Option<&op_revm::transaction::Eip8430TxParts>,
+    native: Option<&op_alloy::consensus::SignedEip8430>,
+    signer: alloy_primitives::Address,
+    mode: op_revm::Eip8430ExecutionMode,
+) -> Result<Option<alloy_primitives::Address>, alloy_evm::block::BlockExecutionError> {
+    use alloy_evm::block::BlockExecutionError;
+    let Some(op_revm::transaction::Eip8430TxParts::Simulation { body, sender, payer }) = parts
+    else {
+        return Ok(None);
+    };
+    if !mode.is_rpc_simulation() {
+        return Err(BlockExecutionError::msg(
+            "unsigned EIP-8430 candidate requires RPC simulation",
+        ));
+    }
+    if signer != *sender || native.is_none_or(|candidate| candidate.body() != body) {
+        return Err(BlockExecutionError::msg(
+            "EIP-8430 simulation input does not match its candidate",
+        ));
+    }
+    Ok(Some(payer.address()))
+}
+
 pub(super) fn validate_candidate(
     ty: u8,
     native: Option<&op_alloy::consensus::SignedEip8430>,
+    simulation_payer: Option<alloy_primitives::Address>,
     outcome: Option<&op_revm::handler::eip8430::Eip8430ExecutionOutcome>,
     success: bool,
 ) -> Result<(), alloy_evm::block::BlockExecutionError> {
@@ -38,7 +65,11 @@ pub(super) fn validate_candidate(
             BlockExecutionError::msg("AA execution result lacks committed phase count")
         })?;
         let signed = native.ok_or_else(|| BlockExecutionError::msg("missing EIP-8430 envelope"))?;
-        if outcome.transaction_hash != Some(signed.trie_hash()) {
+        let matches_candidate = match simulation_payer {
+            Some(payer) => outcome.transaction_hash.is_none() && outcome.payer == payer,
+            None => outcome.transaction_hash == Some(signed.trie_hash()),
+        };
+        if !matches_candidate {
             return Err(BlockExecutionError::msg(
                 "AA execution result belongs to a different transaction",
             ));

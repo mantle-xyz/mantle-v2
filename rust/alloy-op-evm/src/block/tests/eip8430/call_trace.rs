@@ -1,9 +1,18 @@
 //! End-to-end call tree checks against the signed block and the real trace builders.
 use super::*;
-use crate::{OpTx, call_trace::trace_transaction};
+use crate::OpTx;
 use op_alloy::consensus::transaction::eip8430::Call;
-use revm::DatabaseCommit;
+use revm::{DatabaseCommit, context_interface::result::ResultAndState};
 use revm_inspectors::tracing::{TracingInspector, TracingInspectorConfig};
+
+fn trace_transaction<H, E>(
+    tx: OpTx,
+    mut inspector: TracingInspector,
+    execute: impl FnOnce(OpTx, &mut TracingInspector) -> Result<ResultAndState<H>, E>,
+) -> Result<(ResultAndState<H>, TracingInspector), E> {
+    let result = execute(tx, &mut inspector)?;
+    Ok((result, inspector))
+}
 
 fn call_inspector() -> TracingInspector {
     TracingInspector::new(TracingInspectorConfig::from_geth_call_config(&Default::default()))
@@ -75,7 +84,7 @@ fn call_tree_matches_signed_block_receipts_and_state() {
         let frame = tracer.geth_builder().geth_call_traces(Default::default(), used);
         assert_eq!(frame.from, signed.signer());
         assert_eq!(frame.to, Some(signed.signer()));
-        assert_eq!(frame.input.as_ref(), signed.inner().encoded_2718());
+        assert!(frame.input.is_empty());
         let body = signed.inner().as_eip8430().unwrap().body();
         assert_eq!(frame.gas, U256::from(body.effective_gas_limit().unwrap()));
         assert_eq!(frame.gas_used, U256::from(used));
@@ -105,7 +114,6 @@ fn call_tree_matches_signed_block_receipts_and_state() {
 
 #[test]
 fn call_tree_preserves_nested_calls_and_discards_failed_execution() {
-    use revm::inspector::InspectEvm;
     let f = fixture();
     let signed = fixture_tx(&f["transactions"][0]);
     let sender = signed.signer();
@@ -136,13 +144,10 @@ fn call_tree_preserves_nested_calls_and_discards_failed_execution() {
     });
     assert!(rejected.is_err());
     let (result, tracer) = trace_transaction(tx, call_inspector(), |tx, tracer| {
-        let ctx = Context::mainnet()
-            .with_tx(tx.0.clone())
-            .with_cfg(env.cfg_env)
-            .with_chain(L1BlockInfo::default())
-            .with_db(&mut db)
-            .with_block(env.block_env);
-        op_revm::OpEvm::new_rpc_simulation(ctx, tracer).inspect_tx(tx.0)
+        factory
+            .for_rpc_simulation()
+            .create_evm_with_inspector(&mut db, env, tracer)
+            .transact_raw(tx)
     })
     .unwrap();
     let frame =
@@ -170,7 +175,7 @@ fn canonical_block_refund_reaches_call_tree() {
     let signed = fixture_tx(&f["transactions"][1]);
     let mut db = fixture_db(&f);
     let tx = OpTx::from_recovered_tx(signed.inner(), signed.signer());
-    let (result, tracer) = trace_transaction(tx, call_inspector(), |_, tracer| {
+    let (result, mut tracer) = trace_transaction(tx, call_inspector(), |_, tracer| {
         let env = fixture_env(&f, 1_000_000, ActivateAt(0));
         let evm = OpEvmFactory::<OpTx>::default().create_evm_with_inspector(&mut db, env, tracer);
         let mut block = OpBlockExecutor::new(
@@ -191,6 +196,8 @@ fn canonical_block_refund_reaches_call_tree() {
     })
     .unwrap();
     let used = result.result.tx_gas_used();
+    assert_eq!(tracer.traces().nodes()[0].trace.gas_used, used + 100);
+    tracer.set_transaction_gas_used(used);
     assert_eq!(tracer.traces().nodes()[0].trace.gas_used, used);
     assert_eq!(
         tracer.geth_builder().geth_call_traces(Default::default(), used).gas_used,
@@ -262,4 +269,126 @@ fn flat_call_tracer_respects_precompile_filter_and_reindexes_siblings() {
         assert_eq!(rows[0].trace.subtraces, rows.len() - 1);
         assert_eq!(rows.last().unwrap().trace.action.as_call().unwrap().to, target);
     }
+}
+
+#[test]
+fn js_mux_and_selector_traces_share_the_native_transaction_root() {
+    use revm_inspectors::tracing::{FourByteInspector, MuxInspector, js::JsInspector};
+    use serde_json::json;
+
+    let f = fixture();
+    let a = Address::repeat_byte(0x55);
+    let b = Address::repeat_byte(0x66);
+    let c = Address::repeat_byte(0x77);
+    let call = |to, selector: [u8; 4]| Call {
+        to,
+        value: U256::ZERO,
+        data: Bytes::copy_from_slice(&selector),
+    };
+    let mut body = fixture_tx(&f["transactions"][0]).inner().as_eip8430().unwrap().body().clone();
+    body.calls = vec![vec![call(a, [0xaa; 4])], vec![call(b, [0xbb; 4])]].try_into().unwrap();
+    let signed = acceptance::sign_body(body);
+    let tx = OpTx::from_recovered_tx(signed.inner(), signed.signer());
+    let mut db = fixture_db(&f);
+    // A writes slot zero and calls C. B writes slot zero and reverts.
+    let mut forward = vec![0x60, 1, 0x5f, 0x55, 0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x73];
+    forward.extend_from_slice(c.as_slice());
+    forward.extend_from_slice(&[0x5a, 0xf1, 0x50, 0x00]);
+    for (target, code) in [
+        (a, Bytes::from(forward)),
+        (c, Bytes::from_static(&[0x00])),
+        (b, Bytes::from_static(&[0x60, 1, 0x5f, 0x55, 0x5f, 0x5f, 0xfd])),
+    ] {
+        db.insert_account(target, AccountInfo::default().with_code(Bytecode::new_legacy(code)));
+    }
+    let factory = OpEvmFactory::<OpTx>::default();
+    let env = fixture_env(&f, 1_000_000, ActivateAt(0));
+    let mut inspector = call_inspector();
+    let result = factory
+        .create_evm_with_inspector(&mut db, env.clone(), &mut inspector)
+        .transact_raw(tx.clone())
+        .unwrap();
+    assert!(!result.result.is_success());
+    let tree =
+        inspector.geth_builder().geth_call_traces(Default::default(), result.result.tx_gas_used());
+    assert!(tree.input.is_empty());
+    assert_eq!(tree.calls.len(), 2);
+    assert_eq!(tree.calls[0].calls[0].to, Some(c));
+    assert!(tree.calls[1].error.is_some());
+
+    // The synthetic root has no opcodes. The RPC formatter can traverse the recorded
+    // steps on the real children without inventing a CALL opcode on the root.
+    let mut steps = TracingInspector::new(TracingInspectorConfig::default_geth());
+    let stepped = factory
+        .create_evm_with_inspector(&mut db, env.clone(), &mut steps)
+        .transact_raw(tx.clone())
+        .unwrap();
+    assert_eq!(stepped, result);
+    let nodes = steps.traces().nodes();
+    assert!(nodes[0].trace.steps.is_empty());
+    assert_eq!(nodes[0].children, vec![1, 3]);
+    assert_eq!(nodes[1].children, vec![2]);
+    assert!(nodes[1..].iter().all(|node| !node.trace.steps.is_empty()));
+    assert_eq!(nodes.iter().map(|n| n.trace.depth).collect::<Vec<_>>(), vec![0, 1, 2, 1]);
+
+    let mut mux = MuxInspector::try_from_config(
+        serde_json::from_value(json!({
+            "callTracer": {}, "4byteTracer": null, "prestateTracer": {"diffMode": true}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let inspected = factory
+        .create_evm_with_inspector(&mut db, env.clone(), &mut mux)
+        .transact_raw(tx.clone())
+        .unwrap();
+    assert_eq!(inspected, result);
+    let frame =
+        serde_json::to_value(mux.try_into_mux_frame(&result, &db, Default::default()).unwrap())
+            .unwrap();
+    assert_eq!(frame["callTracer"], serde_json::to_value(tree).unwrap());
+    assert_eq!(frame["4byteTracer"], json!({"0xaaaaaaaa-0": 1, "0xbbbbbbbb-0": 1}));
+    let post = frame["prestateTracer"]["post"].as_object().unwrap();
+    assert_eq!(
+        post[&format!("{a:#x}")]["storage"][format!("{:#x}", B256::ZERO)],
+        json!(format!("{:#x}", B256::with_last_byte(1)))
+    );
+    assert!(!post.contains_key(&format!("{b:#x}")));
+
+    let mut selectors = FourByteInspector::default();
+    let inspected = factory
+        .create_evm_with_inspector(&mut db, env.clone(), &mut selectors)
+        .transact_raw(tx.clone())
+        .unwrap();
+    assert_eq!(inspected, result);
+    assert_eq!(selectors.inner().len(), 2);
+    for (key, count) in selectors.inner() {
+        assert_eq!(frame["4byteTracer"][format!("{:#x}-{}", key.0, key.1)], *count);
+    }
+
+    let mut js = JsInspector::new(
+        r#"({
+        events: [], depths: [],
+        enter: function(f) { this.events.push(toHex(f.getTo())); },
+        exit: function(f) { this.events.push(f.getError() ? "revert" : "ok"); },
+        step: function(log) {
+            let d = log.getDepth();
+            if (this.depths[this.depths.length - 1] !== d) this.depths.push(d);
+        },
+        fault: function() {},
+        result: function() { return [this.events, this.depths]; }
+    })"#
+        .into(),
+        json!({}),
+    )
+    .unwrap();
+    let inspected = factory
+        .create_evm_with_inspector(&mut db, env.clone(), &mut js)
+        .transact_raw(tx.clone())
+        .unwrap();
+    assert_eq!(inspected, result);
+    assert_eq!(
+        js.json_result(inspected, &tx, &env.block_env, &db).unwrap(),
+        json!([[a, c, "ok", "ok", b, "revert"], [2, 3, 2]])
+    );
 }

@@ -79,7 +79,7 @@ pub(in crate::handler) fn execute<EVM, E>(
     evm: &mut EVM,
     gas: &mut GasTracker,
     mut run_frame: impl FnMut(&mut EVM, FrameInit) -> Result<FrameResult, E>,
-) -> Result<Option<FrameResult>, E>
+) -> Result<FrameResult, E>
 where
     EVM: EvmTr<Context: OpContextTr>,
     E: EvmTrError<EVM>,
@@ -100,8 +100,6 @@ where
         .as_ref()
         .ok_or_else(|| E::from_string("missing EIP-8430 authorization for phase execution".into()))?
         .sender;
-    // Close the runtime checkpoint opened around delegation and nonce consumption.
-    evm.ctx_mut().journal_mut().checkpoint_commit();
     let mut committed = 0;
     let mut refund = 0i64;
     let mut output = Bytes::new();
@@ -110,9 +108,8 @@ where
     for phase in body.calls.iter() {
         let journal = evm.ctx_mut().journal_mut();
         debug_assert_eq!(journal.depth(), 0);
-        // Retain the journal position without keeping another call depth open.
+        // The phase owns this journal level; each dispatched EVM frame still starts at depth zero.
         let savepoint = journal.checkpoint();
-        journal.checkpoint_commit();
         let mut phase_refund = 0i64;
         for call in phase {
             let init = prepare_call(evm.ctx_mut(), sender, call, first_call, gas)?;
@@ -142,6 +139,7 @@ where
             evm.ctx_mut().journal_mut().checkpoint_revert(savepoint);
             break;
         }
+        evm.ctx_mut().journal_mut().checkpoint_commit();
         refund = refund.saturating_add(phase_refund);
         committed += 1;
     }
@@ -156,10 +154,10 @@ where
     let mut aggregate = Gas::new(gas.limit());
     aggregate.set_remaining(gas.remaining());
     aggregate.set_refund(refund);
-    Ok(Some(FrameResult::Call(CallOutcome::new(
+    Ok(FrameResult::Call(CallOutcome::new(
         InterpreterResult { result: status, output, gas: aggregate },
         0..0,
-    ))))
+    )))
 }
 
 #[cfg(test)]

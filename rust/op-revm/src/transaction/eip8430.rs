@@ -108,7 +108,7 @@ pub fn validate_eip8430_input(
 ) -> Result<(Address, Eip8430SimulationPayer), Eip8430InputError> {
     match tx.eip8430_input() {
         Some(Eip8430TxParts::Simulation { body, sender, payer }) => {
-            if mode != Eip8430ExecutionMode::RpcSimulation {
+            if !mode.is_rpc_simulation() {
                 return Err(Eip8430InputError::SimulationOnly);
             }
             if tx.enveloped_tx().is_none() {

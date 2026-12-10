@@ -1,6 +1,7 @@
 //! Validation and journaled protocol transitions before the first EIP-8430 phase.
 pub(super) mod fees;
 pub(super) mod phases;
+mod trace;
 use crate::{
     Eip8430ExecutionMode, L1BlockInfo, OpTransactionError,
     api::exec::OpContextTr,
@@ -122,7 +123,7 @@ pub(super) fn validate_env<CTX: OpContextTr, E: From<OpTransactionError> + From<
     if !body.valid_at_ms(now_ms) {
         return Err(invalid("outside the EIP-8430 validity window").into());
     }
-    let simulation = execution == Eip8430ExecutionMode::RpcSimulation;
+    let simulation = execution.is_rpc_simulation();
     body.validate_block_fees(if simulation && cfg.is_base_fee_check_disabled() {
         0
     } else {
@@ -226,7 +227,7 @@ where
     let state = chain.eip8430.as_ref().ok_or_else(|| invalid("missing EIP-8430 authorization"))?;
     let sender = state.sender;
     let payer = state.payer;
-    let simulation = execution == Eip8430ExecutionMode::RpcSimulation;
+    let simulation = execution.is_rpc_simulation();
     let account_nonce = if body.account_changes.is_empty() {
         journal.load_account(sender)?.data.info.nonce
     } else {
@@ -248,9 +249,8 @@ where
     // The sender and resolved payer are warm before calls, including fee-free simulations.
     let mut account = journal.load_account_mut(payer.address())?.data;
     if fees::charged_payer(payer, execution, cfg.is_fee_charge_disabled()).is_some() {
-        let raw = tx.enveloped_tx().ok_or(OpTransactionError::MissingEnvelopedTx)?;
         let gas = U256::from(tx.gas_limit());
-        let l1 = chain.calculate_tx_l1_cost(raw, cfg.spec());
+        let l1 = fees::l1_data_fee(chain, tx, cfg.spec(), execution)?;
         let operator = chain.operator_fee_charge(&[EIP8430_TX_TYPE_ID], gas);
         let maximum = body.max_payer_cost(l1, operator).map_err(invalid)?;
         let balance = *account.balance();

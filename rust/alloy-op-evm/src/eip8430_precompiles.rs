@@ -12,7 +12,7 @@ use revm::precompile::{PrecompileError, PrecompileId};
 
 pub(crate) fn for_spec(spec: OpSpecId) -> PrecompilesMap {
     let mut map = PrecompilesMap::from_static(OpPrecompiles::new_with_spec(spec).precompiles());
-    if spec == OpSpecId::MANTLE_EIP8430_UPGRADE {
+    if spec.has_native_aa() {
         map.extend_precompiles(
             [(NONCE_MANAGER, "getNonce"), (TX_CONTEXT, "transactionContext")].map(
                 |(address, name)| {
@@ -206,17 +206,46 @@ mod tests {
 
     #[test]
     fn native_addresses_are_registered_and_warm_only_on_mantle_eip8430_upgrade() {
-        fn check<P: PrecompileProvider<OpContext<InMemoryDB>>>(p: P, active: bool) {
+        fn check<P: PrecompileProvider<OpContext<InMemoryDB>>>(
+            p: &P,
+            spec: OpSpecId,
+            active: bool,
+        ) {
+            let mut expected =
+                OpPrecompiles::new_with_spec(spec).precompiles().addresses_set().clone();
+            if active {
+                expected.extend([NONCE_MANAGER, TX_CONTEXT]);
+            }
+            assert_eq!(p.warm_addresses(), &expected, "{spec:?}");
             for addr in [TX_CONTEXT, NONCE_MANAGER] {
-                assert_eq!(p.contains(&addr), active);
-                assert_eq!(p.warm_addresses().contains(&addr), active);
+                assert_eq!(p.contains(&addr), active, "{spec:?}");
             }
         }
-        for spec in
-            [OpSpecId::ARSIA, OpSpecId::MANTLE_EIP8430_UPGRADE, OpSpecId::KARST, OpSpecId::LAGOON]
-        {
-            check(for_spec(spec), spec == OpSpecId::MANTLE_EIP8430_UPGRADE);
-            check(OpPrecompiles::new_with_spec(spec), spec == OpSpecId::MANTLE_EIP8430_UPGRADE);
+        let mut provider = OpPrecompiles::default();
+        for (spec, active) in [
+            (OpSpecId::BEDROCK, false),
+            (OpSpecId::REGOLITH, false),
+            (OpSpecId::CANYON, false),
+            (OpSpecId::ECOTONE, false),
+            (OpSpecId::FJORD, false),
+            (OpSpecId::GRANITE, false),
+            (OpSpecId::HOLOCENE, false),
+            (OpSpecId::ISTHMUS, false),
+            (OpSpecId::JOVIAN, false),
+            (OpSpecId::OSAKA, false),
+            (OpSpecId::ARSIA, false),
+            (OpSpecId::MANTLE_EIP8430_UPGRADE, true),
+            (OpSpecId::KARST, false),
+            (OpSpecId::LAGOON, false),
+            (OpSpecId::MANTLE_EIP8430_UPGRADE, true),
+        ] {
+            assert_eq!(spec.has_native_aa(), active, "{spec:?}");
+            check(&for_spec(spec), spec, active);
+            <OpPrecompiles as PrecompileProvider<OpContext<InMemoryDB>>>::set_spec(
+                &mut provider,
+                spec,
+            );
+            check(&provider, spec, active);
         }
     }
 }

@@ -121,11 +121,20 @@ fn sanitize_producer_refund(
 pub trait OpTxEnv {
     /// Returns the encoded bytes of the transaction.
     fn encoded_bytes(&self) -> Option<&Bytes>;
+
+    /// [MANTLE] Native execution input, when provided by this environment.
+    fn eip8430_parts(&self) -> Option<&op_revm::transaction::Eip8430TxParts> {
+        None
+    }
 }
 
 impl<T: revm::context::Transaction> OpTxEnv for OpTransaction<T> {
     fn encoded_bytes(&self) -> Option<&Bytes> {
         self.enveloped_tx.as_ref()
+    }
+
+    fn eip8430_parts(&self) -> Option<&op_revm::transaction::Eip8430TxParts> {
+        self.eip8430.as_deref()
     }
 }
 
@@ -1116,6 +1125,14 @@ where
         tx: impl ExecutableTx<Self>,
     ) -> Result<Self::Result, BlockExecutionError> {
         let (tx_env, tx) = tx.into_parts();
+        // [MANTLE] Bind request-based input before block admission and the PostExec shortcut.
+        let native = tx.tx().as_eip8430();
+        let simulation_payer = eip8430::validate_simulation_candidate(
+            tx_env.eip8430_parts(),
+            native,
+            *tx.signer(),
+            self.evm.eip8430_execution_mode(),
+        )?;
         let is_deposit = tx.tx().ty() == DEPOSIT_TRANSACTION_TYPE;
         let is_post_exec = tx.tx().ty() == POST_EXEC_TX_TYPE_ID;
         let tx_index = self.first_tx_index + self.receipts.len() as u64;
@@ -1130,7 +1147,6 @@ where
         }
 
         // [MANTLE] Reserve payer authentication gas in addition to the signed wire limit.
-        let native = tx.tx().as_eip8430();
         let transaction_gas_limit = match native {
             Some(signed) => signed
                 .body()
@@ -1215,6 +1231,7 @@ where
         eip8430::validate_candidate(
             tx.tx().ty(),
             native,
+            simulation_payer,
             eip8430.as_ref(),
             result.result.is_success(),
         )?;

@@ -82,6 +82,10 @@ impl OpTxEnv for OpTx {
     fn encoded_bytes(&self) -> Option<&Bytes> {
         self.0.enveloped_tx.as_ref()
     }
+
+    fn eip8430_parts(&self) -> Option<&op_revm::transaction::Eip8430TxParts> {
+        self.0.eip8430.as_deref()
+    }
 }
 
 /// UPSTREAM-MIRROR(delegate): revm-context-interface@43.0.2 `revm_context_interface::Transaction`

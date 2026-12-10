@@ -16,12 +16,20 @@ use revm::{
 use std::string::String;
 
 /// Optimism precompile provider
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct OpPrecompiles {
     /// Inner precompile provider is same as Ethereums.
     inner: EthPrecompiles,
     /// Spec id of the precompile provider.
     spec: OpSpecId,
+    // [MANTLE] Computed from this provider's base set on its first native lookup.
+    native_warm_addresses: OnceLock<AddressSet>,
+}
+
+impl Clone for OpPrecompiles {
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone(), spec: self.spec, native_warm_addresses: OnceLock::new() }
+    }
 }
 
 impl OpPrecompiles {
@@ -46,7 +54,11 @@ impl OpPrecompiles {
             OpSpecId::LAGOON => lagoon(),
         };
 
-        Self { inner: EthPrecompiles { precompiles, spec: SpecId::default() }, spec }
+        Self {
+            inner: EthPrecompiles { precompiles, spec: SpecId::default() },
+            spec,
+            native_warm_addresses: OnceLock::new(),
+        }
     }
 
     /// Static precompiles, excluding the journal-backed `MantleEIP8430Upgrade` getters.
@@ -201,7 +213,7 @@ where
         inputs: &CallInputs,
     ) -> Result<Option<Self::Output>, String> {
         // [MANTLE] Include the native getters only while MantleEIP8430Upgrade is active.
-        if self.spec == OpSpecId::MANTLE_EIP8430_UPGRADE &&
+        if self.spec.has_native_aa() &&
             matches!(inputs.bytecode_address, eip8430::NONCE_MANAGER | eip8430::TX_CONTEXT)
         {
             return eip8430::run(context, inputs).map(Some);
@@ -212,9 +224,8 @@ where
     #[inline]
     fn warm_addresses(&self) -> &AddressSet {
         // [MANTLE] Include the native getters only while MantleEIP8430Upgrade is active.
-        if self.spec == OpSpecId::MANTLE_EIP8430_UPGRADE {
-            static MANTLE_EIP8430_UPGRADE: OnceLock<AddressSet> = OnceLock::new();
-            return MANTLE_EIP8430_UPGRADE.get_or_init(|| {
+        if self.spec.has_native_aa() {
+            return self.native_warm_addresses.get_or_init(|| {
                 let mut warm = self.precompiles().addresses_set().clone();
                 warm.extend([eip8430::NONCE_MANAGER, eip8430::TX_CONTEXT]);
                 warm
@@ -720,6 +731,24 @@ mod tests {
             !matches!(&res.status, PrecompileStatus::Halt(PrecompileHalt::Other(m)) if m.contains("input length too long")),
             "Isthmus BLS pairing must not impose an OP input-size limit"
         );
+    }
+
+    #[test]
+    fn native_warm_addresses_follow_the_provider_base_set() {
+        type Ctx = crate::api::default_ctx::OpContext<revm::database_interface::EmptyDB>;
+        // Model two native-enabled forks whose underlying precompile sets differ.
+        for base in [Precompiles::osaka(), Precompiles::homestead()] {
+            let mut provider = OpPrecompiles::new_with_spec(OpSpecId::MANTLE_EIP8430_UPGRADE);
+            provider.inner.precompiles = base;
+            let mut expected = base.addresses_set().clone();
+            expected.extend([eip8430::NONCE_MANAGER, eip8430::TX_CONTEXT]);
+            for p in [&provider, &provider.clone()] {
+                assert_eq!(
+                    <OpPrecompiles as PrecompileProvider<Ctx>>::warm_addresses(p),
+                    &expected
+                );
+            }
+        }
     }
 
     #[test]

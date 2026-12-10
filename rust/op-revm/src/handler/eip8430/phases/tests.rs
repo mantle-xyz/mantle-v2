@@ -158,7 +158,7 @@ fn revert_keeps_only_completed_phase_storage_transfers_logs_and_refunds() {
         assert_eq!(b.info.balance, U256::ZERO);
         assert!(b.storage.values().all(|slot| !slot.is_changed()));
     }
-    assert_eq!(trace.0, vec![(SENDER, A, 0), (SENDER, B, 0), (SENDER, C, 0)]);
+    assert_eq!(trace.0, vec![(SENDER, A, 1), (SENDER, B, 1), (SENDER, C, 1)]);
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn separate_root_memory_and_nested_call_depth() {
     );
     assert_eq!(run.phases, 1);
     assert_eq!(run.result.output.as_ref(), &[0; 32]);
-    assert_eq!(trace.0, vec![(SENDER, A, 0), (A, C, 1), (SENDER, B, 0)]);
+    assert_eq!(trace.0, vec![(SENDER, A, 1), (A, C, 2), (SENDER, B, 1)]);
 }
 
 #[test]
@@ -255,11 +255,37 @@ fn signed_refund_counters_cancel_across_successful_phases() {
 #[test]
 fn later_database_fault_discards_prior_phase_and_precharge() {
     use crate::handler::eip8430::tests::{FaultDB, ReadFault};
-    use revm::{
-        ExecuteEvm,
-        context_interface::result::EVMError,
-        inspector::{InspectEvm, NoOpInspector},
-    };
+    use revm::{ExecuteEvm, context_interface::result::EVMError, inspector::InspectEvm};
+
+    #[derive(Default)]
+    struct RootEvents(Vec<(Address, bool)>);
+    impl Inspector<OpContext<FaultDB>> for RootEvents {
+        fn call(
+            &mut self,
+            _: &mut OpContext<FaultDB>,
+            inputs: &mut CallInputs,
+        ) -> Option<CallOutcome> {
+            self.0.push((inputs.target_address, true));
+            if inputs.target_address == SENDER {
+                // A synthetic call short circuit must not suppress the real frames.
+                inputs.gas_limit = 0;
+                return Some(CallOutcome::new_oog(0, 0..0, 0));
+            }
+            None
+        }
+
+        fn call_end(
+            &mut self,
+            ctx: &mut OpContext<FaultDB>,
+            inputs: &CallInputs,
+            _: &mut CallOutcome,
+        ) {
+            if inputs.target_address == SENDER {
+                assert_eq!(ctx.journal().depth(), 0);
+            }
+            self.0.push((inputs.target_address, false));
+        }
+    }
 
     // Phase one writes storage and takes value. Phase two faults inside SLOAD.
     let transfer = Call { value: U256::ONE, ..call(A) };
@@ -285,13 +311,20 @@ fn later_database_fault_discards_prior_phase_and_precharge() {
         .insert_account_info(payer, AccountInfo { balance, ..Default::default() });
     for inspect in [false, true] {
         let db = FaultDB(ctx.journal_mut().db_mut().clone(), C, U256::ZERO);
-        let mut evm = crate::OpEvm::new_rpc_simulation(ctx.clone().with_db(db), NoOpInspector {});
+        let mut evm =
+            crate::OpEvm::new_rpc_simulation(ctx.clone().with_db(db), RootEvents::default());
         let result = if inspect {
             evm.inspect_one_tx(ctx.tx.clone())
         } else {
             evm.transact_one(ctx.tx.clone())
         };
         assert_eq!(result.unwrap_err(), EVMError::Database(ReadFault));
+        if inspect {
+            assert_eq!(
+                evm.0.inspector.0,
+                vec![(SENDER, true), (A, true), (A, false), (C, true), (C, false), (SENDER, false)]
+            );
+        }
         let ctx = &mut evm.0.ctx;
         assert!(ctx.chain.eip8430.is_none());
         let journal = ctx.journal_mut();
@@ -331,7 +364,7 @@ fn p0_signed_matrix_runs_the_same_phases_with_and_without_inspection() {
         assert_eq!(run.phases, count as u64, "{}", vector["id"]);
         assert_eq!(run.result.result, InstructionResult::Return);
         assert_eq!(trace.0.len(), count);
-        assert!(trace.0.iter().all(|(from, _, depth)| *from == sender && *depth == 0));
+        assert!(trace.0.iter().all(|(from, _, depth)| *from == sender && *depth == 1));
     }
 }
 

@@ -26,8 +26,6 @@ op-alloy = { workspace = true, features = ["consensus", "k256"] }
 
 revm = { workspace = true }
 op-revm = { workspace = true }
-# [MANTLE] RPC call tracers consume native AA frames from the execution layer.
-revm-inspectors = { workspace = true, optional = true }
 
 thiserror = { workspace = true }
 
@@ -39,12 +37,10 @@ metrics = { workspace = true, optional = true }
 serde_json.workspace = true
 alloy-hardforks = { workspace = true }
 metrics-util = { workspace = true, features = ["debugging"] }
-revm-inspectors.workspace = true
+revm-inspectors = { workspace = true, features = ["js-tracer"] }
 test-case.workspace = true
 
 [features]
-# [MANTLE] Only nodes collecting call trees need the trace builders.
-call-tracing = ["dep:revm-inspectors"]
 # [MANTLE] Expose the signed block fixture to downstream executor tests.
 test-utils = []
 default = ["std"]

@@ -119,7 +119,7 @@ where
         let tx_type = tx.tx_type();
         // [MANTLE] Gate 0x79 before legacy transaction validation and state changes.
         if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID || tx.eip8430_input().is_some() {
-            if ctx.cfg().spec() != OpSpecId::MANTLE_EIP8430_UPGRADE {
+            if !ctx.cfg().spec().has_native_aa() {
                 return Err(OpTransactionError::NativeAaNotActive.into());
             }
             return eip8430::validate_env(ctx, self.eip8430_mode);
@@ -514,7 +514,9 @@ where
     ) -> Result<Option<FrameResult>, Self::Error> {
         // [MANTLE] Each native root CALL runs through the ordinary frame loop.
         if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
-            return eip8430::phases::execute(evm, gas, |evm, frame| self.run_exec_loop(evm, frame));
+            evm.ctx_mut().journal_mut().checkpoint_commit();
+            return eip8430::phases::execute(evm, gas, |evm, frame| self.run_exec_loop(evm, frame))
+                .map(Some);
         }
         let (block, tx, cfg, _, chain, _) = evm.ctx().all_mut();
 
@@ -902,6 +904,17 @@ where
 {
     type IT = EthInterpreter;
 
+    // [MANTLE] Emit one transaction root for every inspector observing native execution.
+    fn inspect_run(
+        &mut self,
+        evm: &mut Self::Evm,
+    ) -> Result<ExecutionResult<Self::HaltReason>, Self::Error> {
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return self.inspect_eip8430_transaction(evm);
+        }
+        self.inspect_run_without_catch_error(evm).or_else(|error| self.catch_error(evm, error))
+    }
+
     /// UPSTREAM-MIRROR(override): revm-inspector@43.0.3 `InspectorHandler::inspect_execution`
     /// [MANTLE] Dispatch native calls through the same phase loop with inspected frames.
     fn inspect_execution(
@@ -911,9 +924,11 @@ where
         gas: &mut GasTracker,
     ) -> Result<Option<FrameResult>, Self::Error> {
         if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            evm.ctx_mut().journal_mut().checkpoint_commit();
             return eip8430::phases::execute(evm, gas, |evm, frame| {
                 self.inspect_run_exec_loop(evm, frame)
-            });
+            })
+            .map(Some);
         }
         let Some(init) = self.first_frame_input(evm, gas)? else {
             execution::runtime_oog_unwind(evm.ctx(), checkpoint)?;

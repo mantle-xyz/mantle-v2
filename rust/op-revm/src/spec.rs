@@ -90,6 +90,27 @@ impl OpSpecId {
         }
     }
 
+    /// [MANTLE] Whether this fork enables native EIP-8430 transactions and precompiles.
+    /// Each new fork must explicitly choose whether it inherits native AA.
+    pub const fn has_native_aa(self) -> bool {
+        match self {
+            Self::MANTLE_EIP8430_UPGRADE => true,
+            Self::BEDROCK |
+            Self::REGOLITH |
+            Self::CANYON |
+            Self::ECOTONE |
+            Self::FJORD |
+            Self::GRANITE |
+            Self::HOLOCENE |
+            Self::ISTHMUS |
+            Self::JOVIAN |
+            Self::OSAKA |
+            Self::ARSIA |
+            Self::KARST |
+            Self::LAGOON => false,
+        }
+    }
+
     /// Checks if the [`OpSpecId`] is enabled in the other [`OpSpecId`].
     pub const fn is_enabled_in(self, other: Self) -> bool {
         other as u8 <= self as u8

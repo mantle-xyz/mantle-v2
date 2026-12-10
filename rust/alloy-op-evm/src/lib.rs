@@ -28,7 +28,7 @@ use core::{
 };
 use op_alloy::consensus::POST_EXEC_TX_TYPE_ID;
 use op_revm::{
-    L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction,
+    Eip8430ExecutionMode, L1BlockInfo, OpHaltReason, OpSpecId, OpTransaction,
     constants::{BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
     precompiles::OpPrecompiles,
 };
@@ -46,10 +46,6 @@ use revm::{
 
 pub mod tx;
 pub use tx::OpTx;
-
-// [MANTLE] Transaction-scoped call trees for native AA replay and simulation.
-#[cfg(any(test, feature = "call-tracing"))]
-pub mod call_trace;
 
 /// Shared signed block and expected roots for cross-client native AA execution tests.
 #[cfg(any(test, feature = "test-utils"))]
@@ -203,20 +199,36 @@ impl<DB: Database, I, Tx, R> OpEvm<DB, I, PrecompilesMap, Tx, R> {
         inspect: bool,
         refund_policy: R,
     ) -> Self {
+        Self::from_env_for_mode(
+            db,
+            input,
+            inspector,
+            inspect,
+            refund_policy,
+            Eip8430ExecutionMode::Consensus,
+        )
+    }
+
+    // [MANTLE] Both factory modes share the block environment, precompiles and refund policy.
+    fn from_env_for_mode(
+        db: DB,
+        input: EvmEnv<OpSpecId, BlockEnv>,
+        inspector: I,
+        inspect: bool,
+        refund_policy: R,
+        mode: Eip8430ExecutionMode,
+    ) -> Self {
         let spec_id = input.cfg_env.spec;
-        let inner = Context::mainnet()
+        let ctx = Context::mainnet()
             .with_tx(OpTx(OpTransaction::builder().build_fill()))
             .with_cfg(CfgEnv::new_with_spec(OpSpecId::BEDROCK))
             .with_chain(L1BlockInfo::default())
             .with_db(db)
             .with_block(input.block_env)
-            .with_cfg(input.cfg_env)
-            // Wrap the inspector before building, rather than via `new_with_refund_policy`, so the
-            // EVM's frame stack is only allocated once.
-            .build_op_with_inspector(post_exec::PostExecCompositeInspector::new_with_post_exec(
-                inspector,
-                refund_policy,
-            ))
+            .with_cfg(input.cfg_env);
+        let inspector =
+            post_exec::PostExecCompositeInspector::new_with_post_exec(inspector, refund_policy);
+        let inner = op_revm::OpEvm::new_for_mode(ctx, inspector, mode)
             .with_precompiles(eip8430_precompiles::for_spec(spec_id));
 
         Self::from_inner(inner, inspect)
@@ -285,6 +297,10 @@ where
 {
     type Checkpoint = R::Checkpoint;
 
+    fn eip8430_execution_mode(&self) -> Eip8430ExecutionMode {
+        self.inner.eip8430_execution_mode()
+    }
+
     fn transact_for_block(
         &mut self,
         tx: Self::Tx,
@@ -349,6 +365,12 @@ where
     F: post_exec::PostExecRefundPolicyFactory,
 {
     type Checkpoint = <F::Policy as post_exec::PostExecRefundInspector>::Checkpoint;
+
+    fn eip8430_execution_mode<DB: Database, I: Inspector<Self::Context<DB>>>(
+        evm: &Self::Evm<DB, I>,
+    ) -> Eip8430ExecutionMode {
+        evm.inner.eip8430_execution_mode()
+    }
 
     // [MANTLE] Forward the native metadata from the same transaction execution.
     fn transact_for_block<DB: Database, I: Inspector<Self::Context<DB>>>(
@@ -501,13 +523,29 @@ where
 #[derive(Debug)]
 pub struct OpEvmFactory<Tx = OpTx, F = post_exec::NullRefundPolicy> {
     refund_policy_factory: F,
+    // [MANTLE] Selected by the execution entry point, never by transaction data.
+    mode: Eip8430ExecutionMode,
     _marker: PhantomData<Tx>,
 }
 
 impl<Tx, F> OpEvmFactory<Tx, F> {
     /// Creates an EVM factory backed by the provided refund-policy factory.
     pub const fn new(refund_policy_factory: F) -> Self {
-        Self { refund_policy_factory, _marker: PhantomData }
+        Self { refund_policy_factory, mode: Eip8430ExecutionMode::Consensus, _marker: PhantomData }
+    }
+
+    /// Creates a request-scoped factory for calls and estimates, including inspected calls.
+    #[must_use]
+    pub fn for_rpc_simulation(mut self) -> Self {
+        self.mode = Eip8430ExecutionMode::RpcSimulation;
+        self
+    }
+
+    /// Creates an eth_simulateV1 factory. Unsigned native candidates omit the L1 data fee.
+    #[must_use]
+    pub fn for_simulate_v1(mut self) -> Self {
+        self.mode = Eip8430ExecutionMode::RpcSimulateV1;
+        self
     }
 
     /// Returns the configured refund-policy factory.
@@ -518,7 +556,11 @@ impl<Tx, F> OpEvmFactory<Tx, F> {
 
 impl<Tx, F: Clone> Clone for OpEvmFactory<Tx, F> {
     fn clone(&self) -> Self {
-        Self::new(self.refund_policy_factory.clone())
+        Self {
+            refund_policy_factory: self.refund_policy_factory.clone(),
+            mode: self.mode,
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -550,12 +592,13 @@ where
         db: DB,
         input: EvmEnv<OpSpecId, BlockEnv>,
     ) -> Self::Evm<DB, NoOpInspector> {
-        OpEvm::from_env_with_refund_policy(
+        OpEvm::from_env_for_mode(
             db,
             input,
             NoOpInspector {},
             false,
             self.refund_policy_factory.create(),
+            self.mode,
         )
     }
 
@@ -565,12 +608,13 @@ where
         input: EvmEnv<OpSpecId, BlockEnv>,
         inspector: I,
     ) -> Self::Evm<DB, I> {
-        OpEvm::from_env_with_refund_policy(
+        OpEvm::from_env_for_mode(
             db,
             input,
             inspector,
             true,
             self.refund_policy_factory.create(),
+            self.mode,
         )
     }
 }

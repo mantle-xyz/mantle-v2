@@ -105,6 +105,25 @@ fn assert_block_rejects(f: &Value, tx: &Recovered<OpTxEnvelope>, reason: &str) {
     assert_eq!(fixture_state_root(&db), before);
 }
 
+fn install_fee_parameters(db: &mut State<InMemoryDB>) {
+    db.insert_account_with_storage(
+        L1_BLOCK_CONTRACT,
+        AccountInfo::default(),
+        [
+            (L1_BASE_FEE_SLOT, U256::from(1_000_000)),
+            (ECOTONE_L1_FEE_SCALARS_SLOT, U256::from(1) << 96),
+            (OPERATOR_FEE_SCALARS_SLOT, (U256::from(1_000_000) << 64) + U256::from(7)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    db.insert_account_with_storage(
+        GAS_ORACLE_CONTRACT,
+        AccountInfo::default(),
+        core::iter::once((TOKEN_RATIO_SLOT, U256::ONE)).collect(),
+    );
+}
+
 #[test]
 fn sponsored_token_compensation_commits_only_with_sufficient_tokens() {
     let f = fixture();
@@ -152,22 +171,7 @@ fn sponsored_token_compensation_commits_only_with_sufficient_tokens() {
                     alloy_primitives::hex!("60015f555f5fa000").into(),
                 )),
             );
-            db.insert_account_with_storage(
-                L1_BLOCK_CONTRACT,
-                AccountInfo::default(),
-                [
-                    (L1_BASE_FEE_SLOT, U256::from(1_000_000)),
-                    (ECOTONE_L1_FEE_SCALARS_SLOT, U256::from(1) << 96),
-                    (OPERATOR_FEE_SCALARS_SLOT, (U256::from(1_000_000) << 64) + U256::from(7)),
-                ]
-                .into_iter()
-                .collect(),
-            );
-            db.insert_account_with_storage(
-                GAS_ORACLE_CONTRACT,
-                AccountInfo::default(),
-                core::iter::once((TOKEN_RATIO_SLOT, U256::ONE)).collect(),
-            );
+            install_fee_parameters(&mut db);
             let spec = OpSpecId::MANTLE_EIP8430_UPGRADE;
             let mut fees = L1BlockInfo::try_fetch(&mut db, U256::ONE, spec).unwrap();
             let l1 = fees.calculate_tx_l1_cost(&raw, spec);
@@ -386,7 +390,7 @@ impl<DB: revm::Database> revm::Inspector<crate::OpEvmContext<DB>> for RootCallTr
         out: &mut CallOutcome,
     ) {
         use revm::context_interface::JournalTr;
-        if ctx.journal().depth() == 0 {
+        if ctx.journal().depth() == 1 {
             self.0.push(serde_json::json!({
                 "from": inputs.caller.to_string().to_lowercase(),
                 "to": inputs.target_address.to_string().to_lowercase(),
@@ -474,7 +478,6 @@ fn simulation_requests_resolve_and_charge_the_fixture_payer() {
     use crate::tx::{Eip8430InputError, simulation_eip8430_tx_env};
     use op_alloy::{consensus::OpTypedTransaction, rpc_types::OpTransactionRequest};
     use op_revm::Eip8430ExecutionMode;
-    use revm::{ExecuteEvm, inspector::InspectEvm};
     let f = fixture();
     let cases: Value =
         serde_json::from_str(include_str!("../../../../testdata/eip8430/simulation-v1.json"))
@@ -504,16 +507,13 @@ fn simulation_requests_resolve_and_charge_the_fixture_payer() {
             empty_block(&mut db, ActivateAt(0), f["timestamp"].as_u64().unwrap());
             let before = db.basic(payer.address()).unwrap().unwrap_or_default().balance;
             let env = fixture_env(&f, 1_000_000, ActivateAt(0));
-            let ctx = Context::mainnet()
-                .with_tx(tx.0.clone())
-                .with_cfg(env.cfg_env)
-                .with_chain(L1BlockInfo::default())
-                .with_db(&mut db)
-                .with_block(env.block_env);
-            let mut evm = op_revm::OpEvm::new_rpc_simulation(ctx, NoOpInspector {});
-            let result =
-                if inspect { evm.inspect_tx(tx.0.clone()) } else { evm.transact(tx.0.clone()) }
-                    .unwrap();
+            let factory = OpEvmFactory::<crate::OpTx>::default().for_rpc_simulation();
+            let mut evm = if inspect {
+                factory.create_evm_with_inspector(&mut db, env, NoOpInspector {})
+            } else {
+                factory.create_evm(&mut db, env)
+            };
+            let result = evm.transact_raw(tx.clone()).unwrap();
             let after = result.state.get(&payer.address()).map_or(before, |a| a.info.balance);
             assert_eq!(after < before, row["chargePayer"].as_bool().unwrap(), "{}", row["id"]);
             if let Some(prev) = plain.replace(result.clone()) {
@@ -521,4 +521,225 @@ fn simulation_requests_resolve_and_charge_the_fixture_payer() {
             }
         }
     }
+}
+
+// Pair the request's execution material with a placeholder for the simulated block body.
+fn simulation_candidate(row: &Value) -> (crate::OpTx, Recovered<OpTxEnvelope>) {
+    let original = fixture_tx(row);
+    let sender = original.signer();
+    let body = original.inner().as_eip8430().unwrap().body();
+    let env = crate::tx::simulation_eip8430_tx_env(body.clone(), Some(sender), None, None).unwrap();
+    let placeholder = SignedEip8430::new(body.clone(), Bytes::new(), Bytes::new());
+    (env, Recovered::new_unchecked(placeholder.into(), sender))
+}
+
+#[test]
+fn simulate_v1_omits_only_the_l1_data_fee_for_unsigned_native_candidates() {
+    use op_revm::Eip8430ExecutionMode::{Consensus, RpcSimulateV1, RpcSimulation};
+
+    let f = fixture();
+    let mut body = fixture_tx(&f["transactions"][0]).inner().as_eip8430().unwrap().body().clone();
+    let payer: Address = f["accounts"][1]["address"].as_str().unwrap().parse().unwrap();
+    body.payer = Payer::named(payer).unwrap();
+    let signed = sign_body(body.clone());
+    let simulated =
+        crate::tx::simulation_eip8430_tx_env(body.clone(), Some(signed.signer()), None, None)
+            .unwrap();
+    let placeholder = Recovered::new_unchecked(
+        SignedEip8430::new(body.clone(), Bytes::new(), Bytes::new()).into(),
+        signed.signer(),
+    );
+    let spec = OpSpecId::MANTLE_EIP8430_UPGRADE;
+    for (mode, use_signed) in
+        [(RpcSimulateV1, false), (RpcSimulation, false), (Consensus, true), (RpcSimulateV1, true)]
+    {
+        let mut db = fixture_db(&f);
+        install_fee_parameters(&mut db);
+        let mut fees = L1BlockInfo::try_fetch(&mut db, U256::ONE, spec).unwrap();
+        let (tx_env, candidate) = if use_signed {
+            (crate::OpTx::from_recovered_tx(signed.inner(), signed.signer()), &signed)
+        } else {
+            (simulated.clone(), &placeholder)
+        };
+        let encoded = tx_env.enveloped_tx.as_ref().unwrap();
+        assert_eq!(encoded.first(), Some(&EIP8430_TX_TYPE_ID));
+        let full_l1 = fees.calculate_tx_l1_cost(encoded, spec);
+        assert!(full_l1 > U256::ZERO);
+        assert!(fees.calculate_tx_l1_cost_for_estimate(encoded, spec, 0) > U256::ZERO);
+        let l1 = if mode == RpcSimulateV1 && !use_signed { U256::ZERO } else { full_l1 };
+        let operator_limit =
+            fees.operator_fee_charge(encoded, U256::from(body.effective_gas_limit().unwrap()));
+        // An admission check that still includes L1 would reject this exact balance.
+        let balance = body.max_payer_cost(l1, operator_limit).unwrap();
+        db.insert_account(payer, AccountInfo { balance, ..Default::default() });
+        let factory = OpEvmFactory::<crate::OpTx>::default();
+        let factory = match mode {
+            RpcSimulateV1 => factory.for_simulate_v1(),
+            RpcSimulation => factory.for_rpc_simulation(),
+            Consensus => factory,
+        };
+        let env = fixture_env(&f, 1_000_000, ActivateAt(0));
+        let evm = factory.create_evm(&mut db, env);
+        let mut block = OpBlockExecutor::new(
+            evm,
+            OpBlockExecutionCtx::default(),
+            ActivateAt(0),
+            OpAlloyReceiptBuilder::default(),
+        );
+        block.apply_pre_execution_changes().unwrap();
+        let gas = block.execute_transaction((tx_env, candidate)).unwrap();
+        let used = U256::from(gas.tx_gas_used());
+        assert!(used > U256::ZERO);
+        drop(block);
+        let operator = fees.operator_fee_charge(&[EIP8430_TX_TYPE_ID], used);
+        assert!(operator > U256::ZERO);
+        let price = U256::from(signed.inner().effective_gas_price(Some(123)));
+        let mut after = |address| db.basic(address).unwrap().unwrap_or_default().balance;
+        assert_eq!(after(L1_FEE_RECIPIENT), l1);
+        assert_eq!(balance - after(payer), used * price + operator + l1);
+        assert_eq!(after(BASE_FEE_RECIPIENT), used * U256::from(123));
+        assert_eq!(after(OPERATOR_FEE_RECIPIENT), operator);
+    }
+}
+
+#[test]
+fn simulate_v1_ordinary_candidate_with_calldata_uses_the_empty_envelope_fee() {
+    let f = fixture();
+    let sender = fixture_tx(&f["transactions"][0]).signer();
+    let tx = recovered_legacy_from(
+        sender,
+        TxLegacy {
+            chain_id: Some(1337),
+            gas_price: 123,
+            gas_limit: 100_000,
+            to: TxKind::Call(Address::repeat_byte(0x55)),
+            input: Bytes::from_static(&[1, 2, 3, 4]),
+            ..Default::default()
+        },
+    );
+    let mut db = fixture_db(&f);
+    install_fee_parameters(&mut db);
+    let spec = OpSpecId::MANTLE_EIP8430_UPGRADE;
+    let mut fees = L1BlockInfo::try_fetch(&mut db, U256::ONE, spec).unwrap();
+    assert!(fees.calculate_tx_l1_cost(&tx.inner().encoded_2718(), spec) > U256::ZERO);
+    let evm = OpEvmFactory::<crate::OpTx>::default()
+        .for_simulate_v1()
+        .create_evm(&mut db, fixture_env(&f, 1_000_000, ActivateAt(0)));
+    let mut block = OpBlockExecutor::new(
+        evm,
+        OpBlockExecutionCtx::default(),
+        ActivateAt(0),
+        OpAlloyReceiptBuilder::default(),
+    );
+    block.apply_pre_execution_changes().unwrap();
+    let gas = block.execute_transaction(&WithEncoded::new(Bytes::new(), tx)).unwrap();
+    assert!(gas.tx_gas_used() > 21_000);
+    drop(block);
+    assert_eq!(db.basic(L1_FEE_RECIPIENT).unwrap().unwrap_or_default().balance, U256::ZERO);
+}
+
+#[test]
+fn simulated_block_commits_only_successful_phases_across_candidates() {
+    let f = fixture();
+    let mut db = fixture_db(&f);
+    let factory = OpBlockExecutorFactory::new(
+        OpAlloyReceiptBuilder::default(),
+        ActivateAt(0),
+        PostExecEvmFactoryAdapter::new(OpEvmFactory::<crate::OpTx>::default().for_simulate_v1()),
+    );
+    let evm = factory.evm_factory().create_evm(&mut db, fixture_env(&f, 1_000_000, ActivateAt(0)));
+    let mut block = factory.create_executor(evm, OpBlockExecutionCtx::default());
+    block.apply_pre_execution_changes().unwrap();
+    let contract = Address::repeat_byte(0x44);
+    let mut cumulative_gas = 0;
+    for row in &f["transactions"].as_array().unwrap()[1..] {
+        let (env, candidate) = simulation_candidate(row);
+        let gas = block
+            .execute_transaction_with_result_closure((env, &candidate), |result| {
+                let outcome = result.eip8430.as_ref().unwrap();
+                assert_eq!(outcome.transaction_hash, None);
+                assert_eq!(outcome.committed_phases, row["committedPhases"].as_u64().unwrap());
+                assert_eq!(
+                    result.inner.result.result.logs().len() as u64,
+                    row["logs"].as_u64().unwrap()
+                );
+                assert_eq!(
+                    result.inner.result.result.is_success(),
+                    row["status"].as_bool().unwrap()
+                );
+            })
+            .unwrap();
+        cumulative_gas += gas.tx_gas_used();
+        let receipt = block.receipts().last().unwrap();
+        assert_eq!(receipt.cumulative_gas_used(), cumulative_gas);
+        assert_eq!(receipt.logs().len() as u64, row["logs"].as_u64().unwrap());
+        assert!(receipt.logs().iter().all(|log| log.address == contract));
+        // Each transaction increments the same slot. B7's second phase reverts and DM
+        // can complete both its phases only if it sees B7's previously committed store.
+        assert_eq!(
+            block.evm.db_mut().storage(contract, U256::ZERO).unwrap(),
+            U256::from(block.receipts.len())
+        );
+    }
+}
+
+#[test]
+fn simulated_block_checks_candidate_identity_gas_and_execution_origin() {
+    let f = fixture();
+    let (tx_env, candidate) = simulation_candidate(&f["transactions"][1]);
+    let (_, other_body) = simulation_candidate(&f["transactions"][0]);
+    let ordinary = recovered_legacy(TxLegacy::default());
+    let other_sender = Recovered::new_unchecked(candidate.inner().clone(), Address::ZERO);
+    let wire_limit = candidate.inner().gas_limit();
+    assert_eq!(tx_env.base.gas_limit, wire_limit + 5_100);
+    for (simulation, limit, supplied, message) in [
+        (false, 1_000_000, &candidate, "requires RPC simulation"),
+        (true, 1_000_000, &other_body, "does not match its candidate"),
+        (true, 1_000_000, &other_sender, "does not match its candidate"),
+        (true, 1_000_000, &ordinary, "does not match its candidate"),
+        (true, wire_limit, &candidate, "gas limit"),
+    ] {
+        let mut db = fixture_db(&f);
+        let factory = OpEvmFactory::<crate::OpTx>::default();
+        let factory = if simulation { factory.for_simulate_v1() } else { factory };
+        let evm = factory.create_evm(&mut db, fixture_env(&f, limit, ActivateAt(0)));
+        let mut block = OpBlockExecutor::new(
+            evm,
+            OpBlockExecutionCtx::default(),
+            ActivateAt(0),
+            OpAlloyReceiptBuilder::default(),
+        );
+        block.apply_pre_execution_changes().unwrap();
+        let before = fixture_state_root(block.evm.db());
+        let err = block.execute_transaction((tx_env.clone(), supplied)).unwrap_err();
+        assert!(err.to_string().contains(message), "{err}");
+        assert!(block.receipts.is_empty());
+        assert_eq!(block.gas_used, 0);
+        assert_eq!(fixture_state_root(block.evm.db()), before);
+    }
+}
+
+#[test]
+fn signed_block_metadata_stays_bound_to_the_envelope_in_simulation_mode() {
+    let f = fixture();
+    let tx = fixture_tx(&f["transactions"][1]);
+    let (env, placeholder) = simulation_candidate(&f["transactions"][1]);
+    let mut db = fixture_db(&f);
+    let factory = OpEvmFactory::<crate::OpTx>::default().for_simulate_v1();
+    let evm = factory.create_evm(&mut db, fixture_env(&f, 1_000_000, ActivateAt(0)));
+    let mut block = OpBlockExecutor::new(
+        evm,
+        OpBlockExecutionCtx::default(),
+        ActivateAt(0),
+        OpAlloyReceiptBuilder::default(),
+    );
+    block.apply_pre_execution_changes().unwrap();
+    // Equal bodies and signers, different authentication. Signed inputs still require the
+    // exact hash even on the same executor that can accept an unsigned request.
+    let signed_env = crate::OpTx::from_recovered_tx(tx.inner(), tx.signer());
+    let err = block.execute_transaction((signed_env, &placeholder)).unwrap_err();
+    assert!(err.to_string().contains("belongs to a different transaction"), "{err}");
+    assert!(block.receipts.is_empty());
+    block.execute_transaction((env, &placeholder)).unwrap();
+    assert_eq!(block.receipts.len(), 1);
 }

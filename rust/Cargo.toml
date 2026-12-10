@@ -392,7 +392,8 @@ revm-primitives = { version = "43.0.0", default-features = false }
 revm-interpreter = { version = "43.0.2", default-features = false }
 revm-database-interface = { version = "43.0.1", default-features = false }
 op-revm = { version = "20.0.0", path = "op-revm/", default-features = false }
-revm-inspectors = "0.44.3"
+# [MANTLE] Exercise the same RPC inspectors as the Mantle reth node.
+revm-inspectors = { git = "https://github.com/mantle-xyz/revm-inspectors", tag = "v0.44.3-mantle.1" }
 
 # ==================== ALLOY ====================
 alloy-chains = { version = "0.2.33", default-features = false }

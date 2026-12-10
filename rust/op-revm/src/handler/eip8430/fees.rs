@@ -1,10 +1,10 @@
 //! EIP-8430 gas refunds and Mantle fee distribution.
 use super::{Eip8430SimulationPayer, body, invalid};
 use crate::{
-    Eip8430ExecutionMode, OpTransactionError,
+    Eip8430ExecutionMode, L1BlockInfo, OpSpecId, OpTransactionError,
     api::exec::OpContextTr,
     constants::{BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
-    transaction::OpTxTr,
+    transaction::{Eip8430TxParts, OpTxTr},
 };
 use op_alloy_consensus::EIP8430_TX_TYPE_ID;
 use revm::{
@@ -19,13 +19,27 @@ pub(super) fn charged_payer(
     disable_charge: bool,
 ) -> Option<Address> {
     match payer {
-        Eip8430SimulationPayer::Known(payer)
-            if !(mode == Eip8430ExecutionMode::RpcSimulation && disable_charge) =>
-        {
+        Eip8430SimulationPayer::Known(payer) if !(mode.is_rpc_simulation() && disable_charge) => {
             Some(payer)
         }
         _ => None,
     }
+}
+
+/// Use the same L1 fee for maximum liability, precharge and vault settlement.
+pub(super) fn l1_data_fee(
+    chain: &mut L1BlockInfo,
+    tx: &impl OpTxTr,
+    spec: OpSpecId,
+    mode: Eip8430ExecutionMode,
+) -> Result<U256, OpTransactionError> {
+    let raw = tx.enveloped_tx().ok_or(OpTransactionError::MissingEnvelopedTx)?;
+    if mode == Eip8430ExecutionMode::RpcSimulateV1 &&
+        matches!(tx.eip8430_input(), Some(Eip8430TxParts::Simulation { .. }))
+    {
+        return Ok(U256::ZERO);
+    }
+    Ok(chain.calculate_tx_l1_cost(raw, spec))
 }
 
 /// Cap the signed refund against sender gas before applying the sender floor.
@@ -63,10 +77,7 @@ where
     let units = U256::from(used);
     let operator = chain.operator_fee_charge(&[EIP8430_TX_TYPE_ID], units);
     let operator_limit = chain.operator_fee_charge(&[EIP8430_TX_TYPE_ID], U256::from(gas.limit()));
-    let l1 = chain.calculate_tx_l1_cost(
-        tx.enveloped_tx().ok_or(OpTransactionError::MissingEnvelopedTx)?,
-        cfg.spec(),
-    );
+    let l1 = l1_data_fee(chain, tx, cfg.spec(), mode)?;
     // The validated precharge bounds each amount, including the combined refund.
     let refund = U256::from(gas.limit() - used) * U256::from(price) + (operator_limit - operator);
     for (address, amount) in [

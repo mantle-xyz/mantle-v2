@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use alloy_primitives::{Address, B256};
 use revm::{
     Inspector,
-    context_interface::ContextTr,
+    context_interface::{ContextTr, JournalTr, Transaction},
     inspector::JournalExt,
     interpreter::{CallInputs, CreateInputs, Interpreter},
 };
@@ -154,6 +154,11 @@ impl<I, R: super::PostExecRefundInspector> PostExecCompositeInspector<I, R> {
     }
 }
 
+// [MANTLE] The native transaction root is a trace event, with no refundable account access.
+fn is_native_trace_root(ctx: &impl ContextTr) -> bool {
+    ctx.tx().tx_type() == op_alloy::consensus::EIP8430_TX_TYPE_ID && ctx.journal().depth() == 0
+}
+
 impl<CTX, I, R> Inspector<CTX> for PostExecCompositeInspector<I, R>
 where
     CTX: ContextTr<Journal: JournalExt>,
@@ -195,7 +200,9 @@ where
         // whether the user inspector short-circuits the frame. The user inspector's return value
         // remains authoritative because the refund seam is observer-only.
         let inner = self.inner.call(context, inputs);
-        self.post_exec.inspect_call(context, inputs);
+        if !is_native_trace_root(context) {
+            self.post_exec.inspect_call(context, inputs);
+        }
         inner
     }
 
@@ -208,7 +215,9 @@ where
         self.inner.call_end(context, inputs, outcome);
         // The refund observer sees the outcome the user inspector settled on, and only by
         // shared reference: the seam is observer-only, so it cannot rewrite the frame result.
-        self.post_exec.inspect_call_end(context, inputs, outcome);
+        if !is_native_trace_root(context) {
+            self.post_exec.inspect_call_end(context, inputs, outcome);
+        }
     }
 
     fn create(

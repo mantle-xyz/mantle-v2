@@ -1,6 +1,6 @@
 # MantleEIP8430Upgrade execution fixtures
 
-`block-v1.json` describes a complete parent state and a block on chain 1337. Replay the three signed EIP-2718 envelopes in order. Each transaction records its consensus receipt bytes and its root calls in execution order. The call gas is the gas spent inside the frame, before transaction-level floor and refund accounting. Reverted calls have a trace entry. Only committed phases contribute logs to the receipt.
+`block-v1.json` describes a complete parent state and a block on chain 1337. Replay the three signed EIP-2718 envelopes in order. Each transaction records its consensus receipt bytes and its root calls in execution order. Their recorded journal depth is one under the synthetic transaction root. The actual EVM frame starts at depth zero. The call gas is the gas spent inside the frame, before transaction-level floor and refund accounting. Reverted calls have a trace entry. Only committed phases contribute logs to the receipt.
 
 | Transaction | Committed phases | Status | Root calls |
 |---|---:|---|---|
