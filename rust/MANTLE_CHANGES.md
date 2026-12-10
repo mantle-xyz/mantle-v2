@@ -1052,7 +1052,8 @@ transaction, including a declared native call in a skipped or reverted phase.
 When upgrading revm from `a61f9352`, check that each phase owns one journal
 checkpoint until commit or revert. Real phase calls use frame depth zero and
 journal depth one. Re-run the rollback, nested trace, selector, JS and mux
-tests. Check that ordinary and inspected execution produce identical receipts
+tests, plus `custom_inspector_sees_one_root_around_all_phases` and
+`precompile_failure_in_a_phase_reverts_without_halt_context`. Check that ordinary and inspected execution produce identical receipts
 and state, and that the refund policy ignores the synthetic transaction root.
 
 Preserve the block execution result returned by `transact_for_block`. During execution

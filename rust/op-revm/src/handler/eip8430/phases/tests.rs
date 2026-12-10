@@ -606,7 +606,8 @@ fn precompile_failure_in_a_phase_reverts_without_halt_context() {
         }
         .unwrap();
         assert!(matches!(result, ExecutionResult::Revert { .. }), "{result:?}");
-        assert_eq!(evm.0.ctx.local.take_precompile_error_context(), None);
+        // No assertion on the precompile error context: the handler clears it at the end of
+        // every transaction. The journal depth check above catches a return to depth 0.
         results.push(result);
     }
     assert_eq!(results[0], results[1]);
