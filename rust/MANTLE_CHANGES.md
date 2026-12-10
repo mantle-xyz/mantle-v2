@@ -1052,7 +1052,8 @@ transaction, including a declared native call in a skipped or reverted phase.
 When upgrading revm from `a61f9352`, check that each phase owns one journal
 checkpoint until commit or revert. Real phase calls use frame depth zero and
 journal depth one. Re-run the rollback, nested trace, selector, JS and mux
-tests. Check that ordinary and inspected execution produce identical receipts
+tests, plus `custom_inspector_sees_one_root_around_all_phases` and
+`precompile_failure_in_a_phase_reverts_without_halt_context`. Check that ordinary and inspected execution produce identical receipts
 and state, and that the refund policy ignores the synthetic transaction root.
 
 Preserve the block execution result returned by `transact_for_block`. During execution
@@ -1112,7 +1113,7 @@ Recheck the discarded-candidate and PostExec interleaving tests when changing th
 | `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |
 | `op-revm/src/transaction/abstraction.rs` | Carry optional shared native material, distinguish signed and simulated inputs, and retain the serialized aa key. |
 | `op-revm/src/transaction/bvm_eth.rs` | Exercise Mantle token transfers with ordinary transaction environments. |
-| `op-revm/src/transaction/error.rs` | Expose the fork-inactive error before native execution is enabled. |
+| `op-revm/src/transaction/error.rs` | Expose the fork-inactive error before native execution is enabled. Report native rejections as distinct `Eip8430*` variants (binding, protocol rule, authorization, validity window, delegation rule, replay, internal) so RPC can tell request rejections from internal failures and map each variant to its error code. Keep each Display text unchanged. |
 
 #### Native AA handoff for the Rust batcher and op-succinct
 

@@ -582,3 +582,88 @@ fn fee_free_simulation_preserves_payer_and_vault_balances_but_executes_value() {
         assert!(state.get(&address).is_none_or(|account| account.info.balance.is_zero()));
     }
 }
+
+#[test]
+fn precompile_failure_in_a_phase_reverts_without_halt_context() {
+    use revm::{ExecuteEvm, context_interface::result::ExecutionResult, inspector::InspectEvm};
+    // (1, 1) is not on the BN254 curve, so ECADD halts with a non-OOG precompile error.
+    let mut point = [0u8; 128];
+    point[31] = 1;
+    point[63] = 1;
+    let ecadd = Call { data: Bytes::copy_from_slice(&point), ..call(Address::with_last_byte(6)) };
+    let ctx = fixture(vec![vec![call(A)], vec![ecadd]], &[(A, bytes!("00"))]);
+    let (run, trace) = both(ctx.clone(), None);
+    assert_eq!((run.phases, run.result.result), (1, InstructionResult::Revert));
+    // Phase calls run at journal depth 1, below revm's top-level precompile error context.
+    assert_eq!(trace.0[1].2, 1);
+    let mut results = Vec::new();
+    for inspect in [false, true] {
+        let mut evm = crate::OpEvm::new_rpc_simulation(ctx.clone(), CallTrace::default());
+        let result = if inspect {
+            evm.inspect_one_tx(ctx.tx.clone())
+        } else {
+            evm.transact_one(ctx.tx.clone())
+        }
+        .unwrap();
+        assert!(matches!(result, ExecutionResult::Revert { .. }), "{result:?}");
+        // No assertion on the precompile error context: the handler clears it at the end of
+        // every transaction. The journal depth check above catches a return to depth 0.
+        results.push(result);
+    }
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
+fn custom_inspector_sees_one_root_around_all_phases() {
+    use revm::{
+        context_interface::result::ExecutionResult, inspector::InspectEvm, interpreter::CallValue,
+    };
+
+    #[derive(Default)]
+    struct Events {
+        enter: Vec<(CallInputs, usize)>,
+        exit: Vec<(Address, InstructionResult, u64, usize)>,
+    }
+    impl Inspector<TestCtx> for Events {
+        fn call(&mut self, ctx: &mut TestCtx, inputs: &mut CallInputs) -> Option<CallOutcome> {
+            self.enter.push((inputs.clone(), ctx.journal().depth()));
+            // Truncating the root must not skip the phases.
+            (inputs.target_address == SENDER).then(|| CallOutcome::new_oog(0, 0..0, 0))
+        }
+
+        fn call_end(&mut self, ctx: &mut TestCtx, inputs: &CallInputs, out: &mut CallOutcome) {
+            let gas = out.result.gas.total_gas_spent();
+            self.exit.push((inputs.target_address, out.result.result, gas, ctx.journal().depth()));
+        }
+    }
+
+    for (phases, expected) in [
+        (vec![vec![call(A)], vec![call(B)]], InstructionResult::Return),
+        (vec![vec![call(A)], vec![call(C)]], InstructionResult::Revert),
+    ] {
+        let ctx = fixture(phases, &[(A, bytes!("00")), (B, bytes!("00")), (C, bytes!("5f5ffd"))]);
+        let limit = ctx.tx.base.gas_limit;
+        let mut evm = crate::OpEvm::new_rpc_simulation(ctx.clone(), Events::default());
+        let result = evm.inspect_one_tx(ctx.tx.clone()).unwrap();
+        assert_eq!(result.is_success(), expected == InstructionResult::Return);
+        assert!(!matches!(result, ExecutionResult::Halt { .. }));
+        let events = &evm.0.inspector;
+        let (root, depth) = &events.enter[0];
+        assert_eq!(*depth, 0);
+        assert_eq!(
+            (root.caller, root.target_address, root.bytecode_address),
+            (SENDER, SENDER, SENDER)
+        );
+        assert_eq!((root.scheme, root.value.clone()), (CallScheme::Call, CallValue::default()));
+        assert_eq!(root.gas_limit, limit);
+        // Both phase calls sit at journal depth 1 under the root.
+        let phases: Vec<_> =
+            events.enter[1..].iter().map(|(i, d)| (i.target_address, *d)).collect();
+        assert_eq!(phases[0], (A, 1));
+        assert_eq!(phases.len(), 2);
+        assert!(phases.iter().all(|(_, d)| *d == 1));
+        let last = events.exit.last().unwrap();
+        assert_eq!(events.exit.len(), 3);
+        assert_eq!(*last, (SENDER, expected, result.tx_gas_used(), 0));
+    }
+}

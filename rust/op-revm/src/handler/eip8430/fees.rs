@@ -1,5 +1,5 @@
 //! EIP-8430 gas refunds and Mantle fee distribution.
-use super::{Eip8430SimulationPayer, body, invalid};
+use super::{Eip8430SimulationPayer, body, internal};
 use crate::{
     Eip8430ExecutionMode, L1BlockInfo, OpSpecId, OpTransactionError,
     api::exec::OpContextTr,
@@ -50,7 +50,7 @@ pub(in crate::handler) fn cap_refund(
     let gross = gas
         .total_gas_spent()
         .checked_sub(body(tx)?.payer.auth_cost())
-        .ok_or_else(|| invalid("EIP-8430 gas spent below payer authentication cost"))?;
+        .ok_or_else(|| internal("EIP-8430 gas spent below payer authentication cost"))?;
     gas.set_refund(gas.refunded().clamp(0, (gross / 5) as i64));
     Ok(())
 }
@@ -66,7 +66,7 @@ where
 {
     let (block, tx, cfg, journal, chain, _) = ctx.all_mut();
     let state =
-        chain.eip8430.as_ref().ok_or_else(|| invalid("missing EIP-8430 settlement state"))?;
+        chain.eip8430.as_ref().ok_or_else(|| internal("missing EIP-8430 settlement state"))?;
     let Some(payer) = charged_payer(state.payer, mode, cfg.is_fee_charge_disabled()) else {
         return Ok(());
     };

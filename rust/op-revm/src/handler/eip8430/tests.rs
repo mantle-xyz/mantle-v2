@@ -199,7 +199,10 @@ fn ring_rejects_live_entries_and_reclaims_at_expiry() {
         db.insert_account_storage(manager::ADDRESS, manager::ring_slot(index).into(), old.into())
             .unwrap();
         db.insert_account_storage(manager::ADDRESS, slot.into(), now + U256::ONE).unwrap();
-        assert_eq!(validate(&mut ctx).unwrap_err(), EVMError::Transaction(invalid(expected)));
+        assert_eq!(
+            validate(&mut ctx).unwrap_err(),
+            EVMError::Transaction(replay_rejected(expected))
+        );
         assert_eq!(read(&mut ctx, manager::POINTER_SLOT), U256::from(index));
         assert_eq!(read(&mut ctx, manager::ring_slot(index)), U256::from_be_bytes(old.0));
     }
@@ -280,8 +283,8 @@ fn fee_bound_and_sender_code_rejections_precede_protocol_writes() {
     );
     assert_eq!(
         validate(&mut ctx).unwrap_err(),
-        EVMError::Transaction(invalid(
-            "EIP-8430 delegation requires empty or delegated sender code"
+        EVMError::Transaction(OpTransactionError::Eip8430DelegationRule(
+            "EIP-8430 delegation requires empty or delegated sender code".into()
         ))
     );
     assert_eq!(
@@ -479,4 +482,39 @@ fn p0_settlements_match_payer_and_all_four_recipients() {
         assert_eq!(balance(ctx, payer), U256::from(BALANCE - expected("payerNetCost")));
         assert_eq!(balance(ctx, sender), U256::ZERO);
     }
+}
+
+#[test]
+fn rejections_use_variants_the_rpc_layer_can_map() {
+    let v = vectors().into_iter().find(|v| v["id"] == "BM").unwrap();
+    let reject = |modify: &dyn Fn(&mut TestCtx)| {
+        let mut ctx = context(&v);
+        modify(&mut ctx);
+        let EVMError::Transaction(error) = validate(&mut ctx).unwrap_err() else {
+            panic!("expected a transaction error")
+        };
+        error
+    };
+    assert_eq!(
+        reject(&|ctx| ctx.cfg.chain_id += 1),
+        OpTransactionError::Eip8430ProtocolRule(ProtocolError::ChainId.to_string())
+    );
+    assert_eq!(
+        reject(&|ctx| ctx.block.basefee = u64::MAX),
+        OpTransactionError::Eip8430ProtocolRule(ProtocolError::FeeCapBelowBaseFee.to_string())
+    );
+    // A nonce-free transaction is only valid within 30 seconds of its expiry.
+    assert_eq!(
+        reject(&|ctx| ctx.block.timestamp = U256::ZERO),
+        OpTransactionError::Eip8430OutsideValidityWindow
+    );
+    assert_eq!(
+        OpTransactionError::from(ProtocolError::DelegationNonce),
+        OpTransactionError::Eip8430DelegationRule(ProtocolError::DelegationNonce.to_string())
+    );
+    // The Display text is unchanged from the single string variant it replaces.
+    assert_eq!(
+        OpTransactionError::Eip8430OutsideValidityWindow.to_string(),
+        "outside the EIP-8430 validity window"
+    );
 }

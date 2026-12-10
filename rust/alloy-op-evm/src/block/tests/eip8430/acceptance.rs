@@ -465,7 +465,7 @@ fn invalid_native_material_is_rejected_before_execution() {
             let revm::context::result::EVMError::Transaction(err) = err else {
                 panic!("expected transaction error, got {err:?}");
             };
-            assert_eq!(err.0, op_revm::OpTransactionError::InvalidEip8430Input(reason.to_string()));
+            assert_eq!(err.0, op_revm::OpTransactionError::from(*reason));
         }
         drop(block);
         assert_eq!(fixture_state_root(&db), before);
