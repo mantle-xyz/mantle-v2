@@ -28,12 +28,12 @@ use core::{
 };
 use op_alloy::consensus::POST_EXEC_TX_TYPE_ID;
 use op_revm::{
-    L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction,
+    Eip8430ExecutionMode, L1BlockInfo, OpHaltReason, OpSpecId, OpTransaction,
     constants::{BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
     precompiles::OpPrecompiles,
 };
 use revm::{
-    Context, ExecuteEvm, InspectEvm, Inspector, Journal, MainContext, SystemCallEvm,
+    Context, Inspector, Journal, MainContext, SystemCallEvm,
     context::{BlockEnv, CfgEnv, DBErrorMarker, TxEnv},
     context_interface::{
         Transaction,
@@ -47,11 +47,17 @@ use revm::{
 pub mod tx;
 pub use tx::OpTx;
 
+/// Shared signed block and expected roots for cross-client native AA execution tests.
+#[cfg(any(test, feature = "test-utils"))]
+pub const EIP8430_BLOCK_FIXTURE: &str = include_str!("../testdata/eip8430/block-v1.json");
+
 pub mod block;
 pub use block::{
     OpBlockExecutionCtx, OpBlockExecutor, OpBlockExecutorFactory, PostExecMode, PreRefundGasUsed,
 };
 
+// [MANTLE] Install the native AA stateful precompiles.
+mod eip8430_precompiles;
 pub mod post_exec;
 
 /// The OP EVM context type.
@@ -193,23 +199,37 @@ impl<DB: Database, I, Tx, R> OpEvm<DB, I, PrecompilesMap, Tx, R> {
         inspect: bool,
         refund_policy: R,
     ) -> Self {
+        Self::from_env_for_mode(
+            db,
+            input,
+            inspector,
+            inspect,
+            refund_policy,
+            Eip8430ExecutionMode::Consensus,
+        )
+    }
+
+    // [MANTLE] Both factory modes share the block environment, precompiles and refund policy.
+    fn from_env_for_mode(
+        db: DB,
+        input: EvmEnv<OpSpecId, BlockEnv>,
+        inspector: I,
+        inspect: bool,
+        refund_policy: R,
+        mode: Eip8430ExecutionMode,
+    ) -> Self {
         let spec_id = input.cfg_env.spec;
-        let inner = Context::mainnet()
+        let ctx = Context::mainnet()
             .with_tx(OpTx(OpTransaction::builder().build_fill()))
             .with_cfg(CfgEnv::new_with_spec(OpSpecId::BEDROCK))
             .with_chain(L1BlockInfo::default())
             .with_db(db)
             .with_block(input.block_env)
-            .with_cfg(input.cfg_env)
-            // Wrap the inspector before building, rather than via `new_with_refund_policy`, so the
-            // EVM's frame stack is only allocated once.
-            .build_op_with_inspector(post_exec::PostExecCompositeInspector::new_with_post_exec(
-                inspector,
-                refund_policy,
-            ))
-            .with_precompiles(PrecompilesMap::from_static(
-                OpPrecompiles::new_with_spec(spec_id).precompiles(),
-            ));
+            .with_cfg(input.cfg_env);
+        let inspector =
+            post_exec::PostExecCompositeInspector::new_with_post_exec(inspector, refund_policy);
+        let inner = op_revm::OpEvm::new_for_mode(ctx, inspector, mode)
+            .with_precompiles(eip8430_precompiles::for_spec(spec_id));
 
         Self::from_inner(inner, inspect)
     }
@@ -270,10 +290,54 @@ where
 
 impl<DB: Database, I, P, Tx, R> post_exec::PostExecEvm for OpEvm<DB, I, P, Tx, R>
 where
-    Self: Evm,
+    I: Inspector<OpEvmContext<DB>>,
+    P: PrecompileProvider<OpEvmContext<DB>, Output = InterpreterResult>,
+    Tx: IntoTxEnv<Tx> + Into<OpTransaction<TxEnv>>,
     R: post_exec::PostExecRefundInspector,
 {
     type Checkpoint = R::Checkpoint;
+
+    fn eip8430_execution_mode(&self) -> Eip8430ExecutionMode {
+        self.inner.eip8430_execution_mode()
+    }
+
+    fn transact_for_block(
+        &mut self,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error> {
+        self.last_tx_post_exec_result = post_exec::PostExecExecutedTx::default();
+
+        let tx = OpTx(tx.into());
+
+        // Post-exec transactions never execute, and revm would reject their tx env outright, so
+        // one that arrives here without the block executor's short-circuit gets the
+        // consensus-defined no-op result.
+        // [MANTLE] Native material must pass handler validation.
+        if tx.tx_type() == POST_EXEC_TX_TYPE_ID && tx.eip8430.is_none() {
+            self.inner.0.ctx.chain.clear_tx_l1_cost();
+            return Ok((post_exec::noop_post_exec_result(), None));
+        }
+
+        let track_post_exec = self.post_exec_tracking_active;
+        let result = self.inner.transact_with_outcome(tx, self.inspect || track_post_exec);
+
+        if track_post_exec {
+            if self.inner.0.ctx.tx.tx_type() !=
+                op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE
+            {
+                self.note_post_exec_account_touch(L1_FEE_RECIPIENT);
+                self.note_post_exec_account_touch(BASE_FEE_RECIPIENT);
+                if self.inner.0.ctx.cfg.spec.is_enabled_in(OpSpecId::ISTHMUS) {
+                    self.note_post_exec_account_touch(OPERATOR_FEE_RECIPIENT);
+                }
+            }
+
+            self.last_tx_post_exec_result = self.inner.0.inspector.finish_post_exec_tx();
+            self.post_exec_tracking_active = false;
+        }
+
+        result.map_err(map_op_err)
+    }
 
     fn begin_post_exec_tx(&mut self, ctx: post_exec::PostExecTxContext) {
         Self::begin_post_exec_tx(self, ctx);
@@ -301,6 +365,21 @@ where
     F: post_exec::PostExecRefundPolicyFactory,
 {
     type Checkpoint = <F::Policy as post_exec::PostExecRefundInspector>::Checkpoint;
+
+    fn eip8430_execution_mode<DB: Database, I: Inspector<Self::Context<DB>>>(
+        evm: &Self::Evm<DB, I>,
+    ) -> Eip8430ExecutionMode {
+        evm.inner.eip8430_execution_mode()
+    }
+
+    // [MANTLE] Forward the native metadata from the same transaction execution.
+    fn transact_for_block<DB: Database, I: Inspector<Self::Context<DB>>>(
+        evm: &mut Self::Evm<DB, I>,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error<DB::Error>>
+    {
+        post_exec::PostExecEvm::transact_for_block(evm, tx)
+    }
 
     fn begin_post_exec_tx<DB, I>(evm: &mut Self::Evm<DB, I>, ctx: post_exec::PostExecTxContext)
     where
@@ -394,40 +473,7 @@ where
         &mut self,
         tx: Self::Tx,
     ) -> Result<ResultAndState<Self::HaltReason>, Self::Error> {
-        self.last_tx_post_exec_result = post_exec::PostExecExecutedTx::default();
-
-        let tx = OpTx(tx.into());
-
-        // Post-exec transactions never execute, and revm would reject their tx env outright, so
-        // one that arrives here without the block executor's short-circuit gets the
-        // consensus-defined no-op result.
-        if tx.tx_type() == POST_EXEC_TX_TYPE_ID {
-            return Ok(post_exec::noop_post_exec_result());
-        }
-
-        let track_post_exec = self.post_exec_tracking_active;
-        let result = if self.inspect || track_post_exec {
-            self.inner.inspect_tx(tx)
-        } else {
-            self.inner.transact(tx)
-        };
-
-        if track_post_exec {
-            if self.inner.0.ctx.tx.tx_type() !=
-                op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE
-            {
-                self.note_post_exec_account_touch(L1_FEE_RECIPIENT);
-                self.note_post_exec_account_touch(BASE_FEE_RECIPIENT);
-                if self.inner.0.ctx.cfg.spec.is_enabled_in(OpSpecId::ISTHMUS) {
-                    self.note_post_exec_account_touch(OPERATOR_FEE_RECIPIENT);
-                }
-            }
-
-            self.last_tx_post_exec_result = self.inner.0.inspector.finish_post_exec_tx();
-            self.post_exec_tracking_active = false;
-        }
-
-        result.map_err(map_op_err)
+        post_exec::PostExecEvm::transact_for_block(self, tx).map(|(result, _)| result)
     }
 
     fn transact_system_call(
@@ -477,13 +523,29 @@ where
 #[derive(Debug)]
 pub struct OpEvmFactory<Tx = OpTx, F = post_exec::NullRefundPolicy> {
     refund_policy_factory: F,
+    // [MANTLE] Selected by the execution entry point, never by transaction data.
+    mode: Eip8430ExecutionMode,
     _marker: PhantomData<Tx>,
 }
 
 impl<Tx, F> OpEvmFactory<Tx, F> {
     /// Creates an EVM factory backed by the provided refund-policy factory.
     pub const fn new(refund_policy_factory: F) -> Self {
-        Self { refund_policy_factory, _marker: PhantomData }
+        Self { refund_policy_factory, mode: Eip8430ExecutionMode::Consensus, _marker: PhantomData }
+    }
+
+    /// Creates a request-scoped factory for calls and estimates, including inspected calls.
+    #[must_use]
+    pub fn for_rpc_simulation(mut self) -> Self {
+        self.mode = Eip8430ExecutionMode::RpcSimulation;
+        self
+    }
+
+    /// Creates an eth_simulateV1 factory. Unsigned native candidates omit the L1 data fee.
+    #[must_use]
+    pub fn for_simulate_v1(mut self) -> Self {
+        self.mode = Eip8430ExecutionMode::RpcSimulateV1;
+        self
     }
 
     /// Returns the configured refund-policy factory.
@@ -494,7 +556,11 @@ impl<Tx, F> OpEvmFactory<Tx, F> {
 
 impl<Tx, F: Clone> Clone for OpEvmFactory<Tx, F> {
     fn clone(&self) -> Self {
-        Self::new(self.refund_policy_factory.clone())
+        Self {
+            refund_policy_factory: self.refund_policy_factory.clone(),
+            mode: self.mode,
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -526,12 +592,13 @@ where
         db: DB,
         input: EvmEnv<OpSpecId, BlockEnv>,
     ) -> Self::Evm<DB, NoOpInspector> {
-        OpEvm::from_env_with_refund_policy(
+        OpEvm::from_env_for_mode(
             db,
             input,
             NoOpInspector {},
             false,
             self.refund_policy_factory.create(),
+            self.mode,
         )
     }
 
@@ -541,12 +608,13 @@ where
         input: EvmEnv<OpSpecId, BlockEnv>,
         inspector: I,
     ) -> Self::Evm<DB, I> {
-        OpEvm::from_env_with_refund_policy(
+        OpEvm::from_env_for_mode(
             db,
             input,
             inspector,
             true,
             self.refund_policy_factory.create(),
+            self.mode,
         )
     }
 }

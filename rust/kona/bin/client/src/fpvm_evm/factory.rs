@@ -53,6 +53,15 @@ where
 {
     type Checkpoint = ();
 
+    // [MANTLE] Forward the native metadata from the same transaction execution.
+    fn transact_for_block<DB: Database, I: Inspector<Self::Context<DB>>>(
+        evm: &mut Self::Evm<DB, I>,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error<DB::Error>>
+    {
+        alloy_op_evm::post_exec::PostExecEvm::transact_for_block(evm, tx)
+    }
+
     fn begin_post_exec_tx<DB, I>(evm: &mut Self::Evm<DB, I>, ctx: PostExecTxContext)
     where
         DB: Database,

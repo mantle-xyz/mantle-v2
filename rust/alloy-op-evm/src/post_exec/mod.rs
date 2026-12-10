@@ -51,6 +51,19 @@ pub fn noop_post_exec_result<HaltReason>() -> ResultAndState<HaltReason> {
 
 /// Extension trait for EVMs that can track post-exec per-transaction warming results.
 pub trait PostExecEvm: alloy_evm::Evm {
+    /// [MANTLE] Only an RPC simulation EVM accepts unsigned block candidates.
+    fn eip8430_execution_mode(&self) -> op_revm::Eip8430ExecutionMode {
+        op_revm::Eip8430ExecutionMode::Consensus
+    }
+
+    /// [MANTLE] Return per-execution metadata alongside the uncommitted candidate.
+    fn transact_for_block(
+        &mut self,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error> {
+        self.transact_raw(tx).map(|result| (result, None))
+    }
+
     /// Opaque marker of the refund policy's block-scoped state.
     type Checkpoint;
 
@@ -75,6 +88,22 @@ pub trait PostExecEvm: alloy_evm::Evm {
 /// This exposes factory hooks through [`PostExecEvm`] without constraining every generic EVM
 /// associated type directly.
 pub trait PostExecEvmFactoryHooks: EvmFactory {
+    /// [MANTLE] Execution mode of the instance supplied to the block executor.
+    fn eip8430_execution_mode<DB: Database, I: Inspector<Self::Context<DB>>>(
+        _evm: &Self::Evm<DB, I>,
+    ) -> op_revm::Eip8430ExecutionMode {
+        op_revm::Eip8430ExecutionMode::Consensus
+    }
+
+    /// [MANTLE] Native-aware factories forward the candidate's receipt metadata.
+    fn transact_for_block<DB: Database, I: Inspector<Self::Context<DB>>>(
+        evm: &mut Self::Evm<DB, I>,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error<DB::Error>>
+    {
+        evm.transact_raw(tx).map(|result| (result, None))
+    }
+
     /// Opaque marker of the block-scoped refund state of EVMs produced by this factory.
     type Checkpoint;
 
@@ -206,6 +235,17 @@ where
     I: Inspector<F::Context<DB>>,
 {
     type Checkpoint = F::Checkpoint;
+
+    fn eip8430_execution_mode(&self) -> op_revm::Eip8430ExecutionMode {
+        F::eip8430_execution_mode(&self.inner)
+    }
+
+    fn transact_for_block(
+        &mut self,
+        tx: Self::Tx,
+    ) -> Result<op_revm::api::exec::OpExecutionOutcome<Self::HaltReason>, Self::Error> {
+        F::transact_for_block(&mut self.inner, tx)
+    }
 
     fn begin_post_exec_tx(&mut self, ctx: PostExecTxContext) {
         F::begin_post_exec_tx(&mut self.inner, ctx);

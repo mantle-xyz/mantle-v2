@@ -21,6 +21,15 @@ pub enum Eip8430ExecutionMode {
     Consensus,
     /// An EVM created by an RPC request simulation factory.
     RpcSimulation,
+    /// An unsigned request executed in an eth_simulateV1 block.
+    RpcSimulateV1,
+}
+
+impl Eip8430ExecutionMode {
+    /// Whether this EVM accepts request-based native transaction material.
+    pub const fn is_rpc_simulation(self) -> bool {
+        matches!(self, Self::RpcSimulation | Self::RpcSimulateV1)
+    }
 }
 
 /// Optimism EVM extends the [`Evm`] type with Optimism specific types and logic.
@@ -51,7 +60,8 @@ impl<CTX: ContextTr<Cfg: Cfg<Spec: Into<OpSpecId> + Clone>>, INSP>
         Self::new_for_mode(ctx, inspector, Eip8430ExecutionMode::RpcSimulation)
     }
 
-    fn new_for_mode(ctx: CTX, inspector: INSP, mode: Eip8430ExecutionMode) -> Self {
+    /// Builds an EVM with the execution policy selected by the caller's trusted entry point.
+    pub fn new_for_mode(ctx: CTX, inspector: INSP, mode: Eip8430ExecutionMode) -> Self {
         let spec: OpSpecId = ctx.cfg().spec().into();
         Self(
             Evm::new_with_inspector(

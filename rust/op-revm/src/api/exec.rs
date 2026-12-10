@@ -50,6 +50,35 @@ impl<T> OpContextTr for T where
 /// Type alias for the error type of the `OpEvm`.
 pub type OpError<CTX> = EVMError<<<CTX as ContextTr>::Db as Database>::Error, OpTransactionError>;
 
+/// A transaction's finalized state and optional native receipt metadata.
+pub type OpExecutionOutcome<H> = (
+    revm::context_interface::result::ResultAndState<H>,
+    Option<crate::handler::eip8430::Eip8430ExecutionOutcome>,
+);
+
+// [MANTLE] Keep the receipt metadata attached to the same execution as the state changes.
+impl<CTX, INSP, P> OpEvm<CTX, INSP, EthInstructions<EthInterpreter, CTX>, P>
+where
+    CTX: OpContextTr<Journal: JournalExt> + ContextSetters,
+    INSP: Inspector<CTX, EthInterpreter>,
+    P: PrecompileProvider<CTX, Output = InterpreterResult>,
+{
+    /// Run once, finalize the journal even on error and return native receipt metadata.
+    pub fn transact_with_outcome(
+        &mut self,
+        tx: CTX::Tx,
+        inspect: bool,
+    ) -> Result<OpExecutionOutcome<OpHaltReason>, OpError<CTX>> {
+        self.0.ctx.set_tx(tx);
+        let mut handler = OpHandler::<_, OpError<CTX>, EthFrame<EthInterpreter>>::for_mode(
+            self.eip8430_execution_mode(),
+        );
+        let result = if inspect { handler.inspect_run(self) } else { handler.run(self) };
+        let state = self.finalize();
+        Ok((ExecResultAndState::new(result?, state), handler.eip8430_outcome))
+    }
+}
+
 /// UPSTREAM-MIRROR(copy): revm-handler@43.0.3 `revm_handler::api::ExecuteEvm`
 ///
 /// Copies upstream's `ExecuteEvm` implementation with `OpHandler` substituted for
@@ -72,7 +101,8 @@ where
 
     fn transact_one(&mut self, tx: Self::Tx) -> Result<Self::ExecutionResult, Self::Error> {
         self.0.ctx.set_tx(tx);
-        let mut h = OpHandler::<_, _, EthFrame<EthInterpreter>>::new();
+        let mut h =
+            OpHandler::<_, _, EthFrame<EthInterpreter>>::for_mode(self.eip8430_execution_mode());
         h.run(self)
     }
 
@@ -129,7 +159,8 @@ where
 
     fn inspect_one_tx(&mut self, tx: Self::Tx) -> Result<Self::ExecutionResult, Self::Error> {
         self.0.ctx.set_tx(tx);
-        let mut h = OpHandler::<_, _, EthFrame<EthInterpreter>>::new();
+        let mut h =
+            OpHandler::<_, _, EthFrame<EthInterpreter>>::for_mode(self.eip8430_execution_mode());
         h.inspect_run(self)
     }
 }

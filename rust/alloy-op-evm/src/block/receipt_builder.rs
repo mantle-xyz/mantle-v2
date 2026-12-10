@@ -5,7 +5,9 @@ use alloy_consensus::{Eip658Value, TransactionEnvelope, TxReceipt};
 use alloy_evm::{Evm, eth::receipt_builder::ReceiptBuilderCtx};
 use alloy_primitives::Log;
 use core::fmt::Debug;
-use op_alloy::consensus::{OpDepositReceipt, OpReceiptEnvelope, OpTxEnvelope, OpTxType};
+use op_alloy::consensus::{
+    Eip8430Receipt, OpDepositReceipt, OpReceiptEnvelope, OpTxEnvelope, OpTxType,
+};
 
 /// Type that knows how to build a receipt based on execution result.
 #[auto_impl::auto_impl(&, Arc)]
@@ -34,6 +36,9 @@ pub trait OpReceiptBuilder: Debug {
         Self::Receipt,
         ReceiptBuilderCtx<'a, <Self::Transaction as TransactionEnvelope>::TxType, E>,
     >;
+
+    /// [MANTLE] Wrap a verified native receipt with its committed phase count.
+    fn build_eip8430_receipt(&self, inner: Eip8430Receipt) -> Self::Receipt;
 
     /// Builds receipt for a deposit transaction.
     fn build_deposit_receipt(&self, inner: OpDepositReceipt) -> Self::Receipt;
@@ -87,6 +92,12 @@ impl OpReceiptBuilder for OpAlloyReceiptBuilder {
                 })
             }
         }
+    }
+
+    // [MANTLE] Keep the phase count in the typed receipt and its trie encoding.
+    fn build_eip8430_receipt(&self, inner: Eip8430Receipt) -> Self::Receipt {
+        let bloom = inner.inner.bloom_slow();
+        OpReceiptEnvelope::Eip8430(alloy_consensus::ReceiptWithBloom::new(inner, bloom))
     }
 
     fn build_deposit_receipt(&self, inner: OpDepositReceipt) -> Self::Receipt {

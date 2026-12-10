@@ -1030,18 +1030,47 @@ The cross-client fixtures in `op-alloy/testdata/eip8430/` and the integration te
 `op-alloy/crates/consensus/tests/eip8430.rs` cover these formats.
 
 `op-revm` depends on `op-alloy-consensus` with default features disabled. A signed
-execution input retains the consensus transaction. The converter can bind the original
+execution input retains the consensus transaction. The handler uses the explicit `k256` feature
+for strict sender and payer recovery. The converter can bind the original
 envelope bytes, sender, payer and effective gas limit to that same body. Keep the dependency
 in this direction when syncing, and forward the workspace's `std` and `serde` features.
 `Cargo.lock` records the resulting dependency graph.
 
+Choose EIP-8430 activation for every new spec in the exhaustive
+`OpSpecId::has_native_aa()` match. The handler, both node precompile providers
+(dispatch and warm addresses), and the journal token-ratio read share this decision.
+KARST and LAGOON keep their upstream OP behavior. Test an inheriting fork against
+its own base precompile set and check native execution and fee reads at activation.
+
+When the L1 block cache needs a refresh, ordinary non-deposit and EIP-8430 transactions
+read the database. At the AA fork the currently visible journal value of the token-ratio
+slot takes precedence. This lets consecutive transactions sharing a journal see an
+earlier transaction's committed oracle update before database finalization. The read
+preserves slot warmth. A direct oracle target invalidates the block cache for the next
+transaction, including a declared native call in a skipped or reverted phase.
+
+When upgrading revm from `a61f9352`, check that each phase owns one journal
+checkpoint until commit or revert. Real phase calls use frame depth zero and
+journal depth one. Re-run the rollback, nested trace, selector, JS and mux
+tests. Check that ordinary and inspected execution produce identical receipts
+and state, and that the refund policy ignores the synthetic transaction root.
+
+Preserve the block execution result returned by `transact_for_block`. During execution
+`L1BlockInfo.eip8430` holds the current transaction's phase count. The handler takes
+it at finalization and returns an `Eip8430ExecutionOutcome` together with the EVM
+result. Both receipt builders consume the outcome attached to the accepted candidate.
+Recheck the discarded-candidate and PostExec interleaving tests when changing this API.
+
 | Upstream file (relative to `rust/`) | Mantle change to preserve |
 |---|---|
 | `alloy-op-evm/Cargo.toml` | Enable signature recovery for the shared execution converter and JSON reference vectors in its tests. |
-| `alloy-op-evm/src/block/mod.rs` | Require a committed phase count before writing state or receipts and restrict the deposit fallback to deposits. |
-| `alloy-op-evm/src/block/receipt_builder.rs` | Reserve the deposit fallback for deposits. EIP-8430 requires a phase-aware receipt. |
+| `alloy-op-evm/src/block/mod.rs` | Install the Nonce Manager stub before transactions on active blocks. Reserve the checked effective gas limit and bind the phase count and refund payer to each uncommitted result. |
+| `alloy-op-evm/src/block/receipt_builder.rs` | Build a typed native receipt from the committed phase count and surviving logs. |
+| `alloy-op-evm/src/post_exec/mod.rs`, `kona/bin/client/src/fpvm_evm/factory.rs` | Forward the native receipt metadata and journal changes as a single candidate result. The factory adapter also forwards the execution mode from the EVM instance. Custom EVMs default to consensus. |
+| `alloy-op-evm/testdata/eip8430/block-v1.json` | Replay the signed block through both receipt builders and compare receipt bytes, receipts root, state root and root call traces. |
+| `alloy-op-evm/src/block/tests/eip8430.rs`, `alloy-op-evm/src/block/tests/eip8430/acceptance.rs` | Pin activation roots, run block-level P0 rejections and time windows, reconcile sponsored token compensation and compare historical typed receipts across the fork. The fixture inputs and replay commands live in `alloy-op-evm/testdata/eip8430/`. |
 | `alloy-op-evm/src/block/tests/structural_tests.rs` | Exercise the pre-commit guard and reuse the sender nonce after rejection. |
-| `alloy-op-evm/src/lib.rs` | Preserve the execution mode when wrapping or removing inspectors. |
+| `alloy-op-evm/src/lib.rs` | Use `OpEvmFactory::for_rpc_simulation()` on a request-scoped factory before calling `create_evm` or `create_evm_with_inspector`. For eth_simulateV1 use `for_simulate_v1()`. All factories install the same precompiles and refund policy. Preserve the mode across inspectors and clear transaction-local state on the PostExec shortcut. |
 | `alloy-op-evm/src/tests.rs` | Construct legacy and deposit test environments without EIP-8430 material. |
 | `alloy-op-evm/src/tx.rs` | Dispatch native transactions to the signed converter and omit native parts from other transaction types. |
 | `kona/bin/client/src/fpvm_evm/tx.rs` | Use the node converter for proof-client inputs so the two execution environments agree. |
@@ -1066,10 +1095,19 @@ in this direction when syncing, and forward the workspace's `std` and `serde` fe
 | `op-alloy/crates/rpc-types/src/reth_compat.rs` | Route unsigned simulations to the native converter and propagate single-signature build errors. |
 | `op-alloy/crates/rpc-types/src/transaction.rs` | Bind the RPC sender to the authorized envelope and test the public JSON representation. |
 | `op-alloy/crates/rpc-types/src/transaction/request.rs` | Keep a flat RPC object, delegate native request construction, and preserve both authentication fields. |
+| `alloy-op-evm/src/env.rs`, `alloy-op-hardforks/src/lib.rs` | Resolve the optional MantleEIP8430Upgrade timestamp only on Mantle chains. |
+| `op-revm/src/spec.rs`, `op-revm/src/precompiles.rs`, `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | Give MantleEIP8430Upgrade the Arsia base instruction and precompile sets and preserve the Mantle gas cap override. |
+| `op-revm/src/transaction/eip8430.rs`, `op-revm/src/api/exec.rs` | Bind the raw transaction and execution fields in the handler and restrict unsigned inputs to simulation. Replay uses consensus mode. |
 | `op-revm/Cargo.toml` | Use consensus types in production to retain the signed input for authorization and raw-byte binding. |
 | `op-revm/examples/block-replay/src/main.rs` | Reject native execution until replay can supply its phase count. |
 | `op-revm/src/evm.rs` | Keep the consensus or RPC simulation mode private to each EVM and preserve it across configuration changes. |
-| `op-revm/src/handler.rs` | Gate 0x79 before legacy transaction validation and state changes. |
+| `op-revm/src/handler.rs` | Dispatch 0x79 validation, precharge and phase execution through the native handler for both ordinary and inspected transactions. |
+| `op-revm/src/precompiles/eip8430.rs`, `alloy-op-evm/src/eip8430_precompiles.rs` | Share the ABI, journal reads, dispatch order and gas charges of both native precompiles across providers. |
+| `alloy-op-evm/src/block/eip8430.rs` | Install the Nonce Manager stub while preserving the parent account and storage. RPC simulated blocks pass `(simulation_eip8430_tx_env(...), recovered_candidate)` to the normal block execution methods after handling the conversion result. Match the normalized body and sender before execution and the resolved payer and committed phases before commit. Signed candidates require their transaction hash in both modes. |
+| `op-revm/src/handler/eip8430/fees.rs` | Apply the sender-only refund cap, refund the charged payer and distribute all four fee components using the pre-execution rates. Unsigned eth_simulateV1 candidates retain their estimated envelope and omit L1 data fees from balance checks, precharge and settlement. |
+| `op-revm/src/handler/eip8430/phases.rs` | Run root calls with a shared gas pool, phase savepoints, signed refunds and a transaction-local committed phase count. |
+| `op-revm/src/handler/eip8430/trace.rs`, `alloy-op-evm/src/post_exec/inspector.rs` | Emit native transaction root events around the shared phase loop. The root has empty calldata, the effective gas limit and settled gas usage. Refund observers consume only real calls. |
+| `op-revm/src/handler/eip8430.rs`, `op-revm/src/l1block.rs` | Keep native authorization transaction-local and journal the payer, nonce, delegation and transient identities before phase execution. Refresh the oracle ratio from visible journal state between transactions. |
 | `op-revm/src/lib.rs` | Expose the native execution mode to the node and proof consumers. |
 | `op-revm/src/transaction.rs` | Export native execution inputs and the resolved simulation payer type. |
 | `op-revm/src/transaction/abstraction.rs` | Carry optional shared native material, distinguish signed and simulated inputs, and retain the serialized aa key. |

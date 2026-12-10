@@ -37,10 +37,12 @@ metrics = { workspace = true, optional = true }
 serde_json.workspace = true
 alloy-hardforks = { workspace = true }
 metrics-util = { workspace = true, features = ["debugging"] }
-revm-inspectors.workspace = true
+revm-inspectors = { workspace = true, features = ["js-tracer"] }
 test-case.workspace = true
 
 [features]
+# [MANTLE] Expose the signed block fixture to downstream executor tests.
+test-utils = []
 default = ["std"]
 std = [
 	"alloy-primitives/std",

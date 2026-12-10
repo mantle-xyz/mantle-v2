@@ -33,6 +33,8 @@ pub enum OpSpecId {
     /// declared AFTER Arsia: `is_enabled_in` compares ordinals, and putting them before
     /// Arsia would make a Mantle-at-Arsia chain report Karst as enabled.
     ARSIA,
+    /// [MANTLE] Native account abstraction on Mantle.
+    MANTLE_EIP8430_UPGRADE,
     /// Karst spec id.
     KARST,
     /// Lagoon spec id.
@@ -53,7 +55,11 @@ impl OpSpecId {
             Self::ISTHMUS | Self::JOVIAN => SpecId::PRAGUE,
             // Every Osaka-level fork maps to SpecId::OSAKA. Nothing maps to AMSTERDAM:
             // Mantle does not open any newly added eth/op hardfork.
-            Self::OSAKA | Self::ARSIA | Self::KARST | Self::LAGOON => SpecId::OSAKA,
+            Self::OSAKA |
+            Self::ARSIA |
+            Self::MANTLE_EIP8430_UPGRADE |
+            Self::KARST |
+            Self::LAGOON => SpecId::OSAKA,
         }
     }
 
@@ -69,7 +75,7 @@ impl OpSpecId {
     /// the cap. Only Mantle chains resolve to `OSAKA`/`ARSIA`.
     pub const fn tx_gas_limit_cap_override(self) -> Option<u64> {
         match self {
-            Self::OSAKA | Self::ARSIA => Some(u64::MAX),
+            Self::OSAKA | Self::ARSIA | Self::MANTLE_EIP8430_UPGRADE => Some(u64::MAX),
             Self::BEDROCK |
             Self::REGOLITH |
             Self::CANYON |
@@ -81,6 +87,27 @@ impl OpSpecId {
             Self::JOVIAN |
             Self::KARST |
             Self::LAGOON => None,
+        }
+    }
+
+    /// [MANTLE] Whether this fork enables native EIP-8430 transactions and precompiles.
+    /// Each new fork must explicitly choose whether it inherits native AA.
+    pub const fn has_native_aa(self) -> bool {
+        match self {
+            Self::MANTLE_EIP8430_UPGRADE => true,
+            Self::BEDROCK |
+            Self::REGOLITH |
+            Self::CANYON |
+            Self::ECOTONE |
+            Self::FJORD |
+            Self::GRANITE |
+            Self::HOLOCENE |
+            Self::ISTHMUS |
+            Self::JOVIAN |
+            Self::OSAKA |
+            Self::ARSIA |
+            Self::KARST |
+            Self::LAGOON => false,
         }
     }
 
@@ -112,6 +139,7 @@ impl FromStr for OpSpecId {
             name::JOVIAN => Ok(Self::JOVIAN),
             eth_name::OSAKA => Ok(Self::OSAKA),
             name::ARSIA => Ok(Self::ARSIA),
+            name::MANTLE_EIP8430_UPGRADE => Ok(Self::MANTLE_EIP8430_UPGRADE),
             name::KARST => Ok(Self::KARST),
             name::LAGOON => Ok(Self::LAGOON),
             _ => Err(UnknownHardfork),
@@ -133,6 +161,7 @@ impl From<OpSpecId> for &'static str {
             OpSpecId::JOVIAN => name::JOVIAN,
             OpSpecId::OSAKA => eth_name::OSAKA,
             OpSpecId::ARSIA => name::ARSIA,
+            OpSpecId::MANTLE_EIP8430_UPGRADE => name::MANTLE_EIP8430_UPGRADE,
             OpSpecId::KARST => name::KARST,
             OpSpecId::LAGOON => name::LAGOON,
         }
@@ -161,6 +190,8 @@ pub mod name {
     pub const JOVIAN: &str = "Jovian";
     /// Arsia spec name.
     pub const ARSIA: &str = "Arsia";
+    /// Mantle native account abstraction spec name.
+    pub const MANTLE_EIP8430_UPGRADE: &str = "MantleEIP8430Upgrade";
     /// Karst spec name.
     pub const KARST: &str = "Karst";
     /// Lagoon spec name.
@@ -350,6 +381,7 @@ mod tests {
         for (spec, expected) in [
             (OpSpecId::OSAKA, Some(u64::MAX)),
             (OpSpecId::ARSIA, Some(u64::MAX)),
+            (OpSpecId::MANTLE_EIP8430_UPGRADE, Some(u64::MAX)),
             (OpSpecId::KARST, None),
             (OpSpecId::LAGOON, None),
         ] {

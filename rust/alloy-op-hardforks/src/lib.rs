@@ -137,6 +137,8 @@ hardfork!(
         /// predeploy code that Hoodi's genesis left incomplete. Not scheduled on mainnet or
         /// Sepolia.
         HoodiBvmUpgrade,
+        /// [MANTLE] Native account abstraction on explicitly configured networks.
+        MantleEIP8430Upgrade,
     }
 );
 
@@ -310,6 +312,11 @@ pub trait OpHardforks: EthereumHardforks {
 
     /// Returns `true` if Mantle Arsia is active at the given timestamp.
     fn is_mantle_arsia_active_at_timestamp(&self, _timestamp: u64) -> bool {
+        false
+    }
+
+    /// [MANTLE] Native AA activation from the configured genesis timestamp.
+    fn is_mantle_eip8430_upgrade_active_at_timestamp(&self, _timestamp: u64) -> bool {
         false
     }
 

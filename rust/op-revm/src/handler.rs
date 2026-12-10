@@ -1,4 +1,6 @@
 //!Handler related to Optimism chain
+// [MANTLE] Native transaction protocol transitions.
+pub mod eip8430;
 use crate::{
     BvmEth, L1BlockInfo, OpHaltReason, OpSpecId,
     api::exec::OpContextTr,
@@ -43,12 +45,20 @@ pub struct OpHandler<EVM, ERROR, FRAME> {
     /// Mainnet handler allows us to use functions from the mainnet handler inside optimism
     /// handler. So we dont duplicate the logic
     pub mainnet: MainnetHandler<EVM, ERROR, FRAME>,
+    // [MANTLE] Set by the EVM entry point, never by the transaction.
+    eip8430_mode: crate::Eip8430ExecutionMode,
+    // [MANTLE] Owned by the handler for this execution and consumed with its result.
+    pub(crate) eip8430_outcome: Option<eip8430::Eip8430ExecutionOutcome>,
 }
 
 impl<EVM, ERROR, FRAME> OpHandler<EVM, ERROR, FRAME> {
     /// Create a new Optimism handler.
     pub fn new() -> Self {
-        Self { mainnet: MainnetHandler::default() }
+        Self::for_mode(crate::Eip8430ExecutionMode::Consensus)
+    }
+
+    pub(crate) fn for_mode(mode: crate::Eip8430ExecutionMode) -> Self {
+        Self { mainnet: MainnetHandler::default(), eip8430_mode: mode, eip8430_outcome: None }
     }
 }
 
@@ -103,11 +113,16 @@ where
         // Do not perform any extra validation for deposit transactions, they are pre-verified on
         // L1.
         let ctx = evm.ctx();
+        // [MANTLE] A new execution owns its own authorization and fee cache.
+        ctx.chain_mut().clear_tx_l1_cost();
         let tx = ctx.tx();
         let tx_type = tx.tx_type();
         // [MANTLE] Gate 0x79 before legacy transaction validation and state changes.
-        if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID {
-            return Err(OpTransactionError::NativeAaNotActive.into());
+        if tx_type == op_alloy_consensus::EIP8430_TX_TYPE_ID || tx.eip8430_input().is_some() {
+            if !ctx.cfg().spec().has_native_aa() {
+                return Err(OpTransactionError::NativeAaNotActive.into());
+            }
+            return eip8430::validate_env(ctx, self.eip8430_mode);
         }
         if tx_type == DEPOSIT_TRANSACTION_TYPE {
             // Do not allow for a system transaction to be processed if Regolith is enabled.
@@ -159,6 +174,10 @@ where
         &self,
         evm: &mut Self::Evm,
     ) -> Result<InitialAndFloorGas, Self::Error> {
+        // [MANTLE] Native intrinsic and floor include payer authentication.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::initial_gas(evm.ctx());
+        }
         let mut initial_gas = self.mainnet.validate_initial_tx_gas(evm)?;
 
         let (block, tx, cfg, journal, chain, _) = evm.ctx().all_mut();
@@ -169,7 +188,7 @@ where
             // L1 block info is stored in the context for later use.
             // and it will be reloaded from the database if it is not for the current block.
             if chain.l2_block != Some(block.number()) {
-                *chain = L1BlockInfo::try_fetch(journal.db_mut(), block.number(), spec)?;
+                *chain = L1BlockInfo::fetch_for_execution(journal, block.number(), spec)?;
             }
 
             // Reset the l2_block if the tx is set token ratio, we need reload token ratio from the
@@ -223,6 +242,10 @@ where
         _init_and_floor_gas: &mut InitialAndFloorGas,
     ) -> Result<(), Self::Error> {
         let ctx = evm.ctx();
+        // [MANTLE] Validate the selected nonce and charge the authenticated payer.
+        if ctx.tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::precharge(ctx, self.eip8430_mode);
+        }
         let is_deposit = ctx.tx().tx_type() == DEPOSIT_TRANSACTION_TYPE;
 
         if is_deposit {
@@ -331,6 +354,19 @@ where
         }
 
         Ok(())
+    }
+
+    // [MANTLE] Both execution paths initialize AA state inside the runtime checkpoint.
+    fn apply_eip7702_auth_list(
+        &self,
+        evm: &mut Self::Evm,
+        gas: &mut GasTracker,
+    ) -> Result<Option<u64>, Self::Error> {
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            eip8430::apply::<_, ERROR>(evm.ctx())?;
+            return Ok(Some(0));
+        }
+        self.mainnet.apply_eip7702_auth_list(evm, gas)
     }
 
     /// UPSTREAM-MIRROR(override): revm-handler@43.0.3 `revm_handler::Handler::tx_gas`
@@ -443,6 +479,10 @@ where
         evm: &mut Self::Evm,
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
     ) -> Result<(), Self::Error> {
+        // [MANTLE] Refund the resolved payer and distribute exactly the post-floor amount.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::fees::settle(evm.ctx(), frame_result.gas(), self.eip8430_mode);
+        }
         let additional_refund = if evm.ctx().tx().tx_type() != DEPOSIT_TRANSACTION_TYPE &&
             !evm.ctx().cfg().is_fee_charge_disabled()
         {
@@ -472,6 +512,12 @@ where
         checkpoint: JournalCheckpoint,
         gas: &mut GasTracker,
     ) -> Result<Option<FrameResult>, Self::Error> {
+        // [MANTLE] Each native root CALL runs through the ordinary frame loop.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            evm.ctx_mut().journal_mut().checkpoint_commit();
+            return eip8430::phases::execute(evm, gas, |evm, frame| self.run_exec_loop(evm, frame))
+                .map(Some);
+        }
         let (block, tx, cfg, _, chain, _) = evm.ctx().all_mut();
 
         if cfg.spec().is_enabled_in(OpSpecId::ARSIA) {
@@ -543,6 +589,11 @@ where
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
         eip7702_refund: i64,
     ) -> Result<(), Self::Error> {
+        // [MANTLE] Payer authentication gas is added after the sender refund cap.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return eip8430::fees::cap_refund(evm.ctx_ref().tx(), frame_result.gas_mut())
+                .map_err(Into::into);
+        }
         frame_result.gas_mut().record_refund(eip7702_refund);
         let (_, tx, cfg, _, chain, _) = evm.ctx().all_mut();
         let is_deposit = tx.tx_type() == DEPOSIT_TRANSACTION_TYPE;
@@ -600,6 +651,10 @@ where
         evm: &mut Self::Evm,
         frame_result: &mut <<Self::Evm as EvmTr>::Frame as FrameTr>::FrameResult,
     ) -> Result<(), Self::Error> {
+        // [MANTLE] Native fee recipients are credited together in the reimbursement hook.
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return Ok(());
+        }
         let is_deposit = evm.ctx().tx().tx_type() == DEPOSIT_TRANSACTION_TYPE;
 
         // Transfer fee to coinbase/beneficiary.
@@ -706,6 +761,10 @@ where
             exec_result
         };
 
+        // [MANTLE] A malformed native outcome must fail before the journal is committed.
+        self.eip8430_outcome = eip8430::finish(evm.ctx(), exec_result.is_success())
+            .map_err(|message| ERROR::from_string(message.into()))?;
+
         // Single cleanup for both the failed-deposit re-label and the normal path.
         evm.ctx().journal_mut().commit_tx();
         evm.ctx().chain_mut().clear_tx_l1_cost();
@@ -724,7 +783,12 @@ where
         evm: &mut Self::Evm,
         error: Self::Error,
     ) -> Result<ExecutionResult<Self::HaltReason>, Self::Error> {
-        let is_deposit = evm.ctx().tx().tx_type() == DEPOSIT_TRANSACTION_TYPE;
+        // [MANTLE] A rejected native input cannot use deposit failure recovery.
+        let is_deposit = {
+            let ctx = evm.ctx();
+            let tx = ctx.tx();
+            tx.tx_type() == DEPOSIT_TRANSACTION_TYPE && tx.eip8430_input().is_none()
+        };
         let is_tx_error = error.is_tx_error();
 
         // Deposit transaction can't fail so we manually handle it here.
@@ -839,6 +903,42 @@ where
     ERROR: EvmTrError<EVM> + From<OpTransactionError> + FromStringError + IsTxError,
 {
     type IT = EthInterpreter;
+
+    // [MANTLE] Emit one transaction root for every inspector observing native execution.
+    fn inspect_run(
+        &mut self,
+        evm: &mut Self::Evm,
+    ) -> Result<ExecutionResult<Self::HaltReason>, Self::Error> {
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            return self.inspect_eip8430_transaction(evm);
+        }
+        self.inspect_run_without_catch_error(evm).or_else(|error| self.catch_error(evm, error))
+    }
+
+    /// UPSTREAM-MIRROR(override): revm-inspector@43.0.3 `InspectorHandler::inspect_execution`
+    /// [MANTLE] Dispatch native calls through the same phase loop with inspected frames.
+    fn inspect_execution(
+        &mut self,
+        evm: &mut Self::Evm,
+        checkpoint: JournalCheckpoint,
+        gas: &mut GasTracker,
+    ) -> Result<Option<FrameResult>, Self::Error> {
+        if evm.ctx_ref().tx().tx_type() == op_alloy_consensus::EIP8430_TX_TYPE_ID {
+            evm.ctx_mut().journal_mut().checkpoint_commit();
+            return eip8430::phases::execute(evm, gas, |evm, frame| {
+                self.inspect_run_exec_loop(evm, frame)
+            })
+            .map(Some);
+        }
+        let Some(init) = self.first_frame_input(evm, gas)? else {
+            execution::runtime_oog_unwind(evm.ctx(), checkpoint)?;
+            return Ok(None);
+        };
+        evm.ctx().journal_mut().checkpoint_commit();
+        let mut result = self.inspect_run_exec_loop(evm, init)?;
+        self.last_frame_result(evm, &mut result, gas)?;
+        Ok(Some(result))
+    }
 }
 
 #[cfg(test)]
@@ -1607,6 +1707,7 @@ mod tests {
                 operator_fee_scalar: Some(U256::from(OPERATOR_FEE_SCALAR)),
                 operator_fee_constant: Some(U256::from(OPERATOR_FEE_CONST)),
                 tx_l1_cost: Some(U256::ZERO),
+                eip8430: None,
                 da_footprint_gas_scalar: Some(DA_FOOTPRINT_GAS_SCALAR as u16),
                 token_ratio: U256::ZERO,
             }

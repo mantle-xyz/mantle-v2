@@ -30,6 +30,9 @@ pub fn spec_by_timestamp_after_bedrock(chain_spec: impl OpHardforks, timestamp: 
     // Check Mantle-specific forks first so all callers (evm_env_for_op_block,
     // block executor, RPC handlers) get the correct spec automatically.
     if chain_spec.is_mantle() {
+        if chain_spec.is_mantle_eip8430_upgrade_active_at_timestamp(timestamp) {
+            return OpSpecId::MANTLE_EIP8430_UPGRADE;
+        }
         if chain_spec.is_mantle_arsia_active_at_timestamp(timestamp) {
             return OpSpecId::ARSIA;
         }
@@ -202,6 +205,7 @@ pub fn evm_env_for_op_payload(
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct FakeMantle {
+    pub(crate) aa_time: Option<u64>,
     pub(crate) arsia: bool,
     pub(crate) limb: bool,
 }
@@ -229,6 +233,9 @@ impl OpHardforks for FakeMantle {
     }
     fn is_mantle_skadi_active_at_timestamp(&self, _: u64) -> bool {
         true
+    }
+    fn is_mantle_eip8430_upgrade_active_at_timestamp(&self, timestamp: u64) -> bool {
+        self.aa_time.is_some_and(|time| timestamp >= time)
     }
     fn is_mantle_limb_active_at_timestamp(&self, _: u64) -> bool {
         self.limb
@@ -431,20 +438,46 @@ mod tests {
     /// `[MANTLE]` Tests that `spec_by_timestamp_after_bedrock` correctly resolves
     /// Mantle-specific OpSpecId variants (ARSIA, OSAKA, ISTHMUS) when `is_mantle()` is true.
     #[test]
+    fn native_aa_fork_boundary() {
+        for (time, timestamp, expected) in [
+            (None, u64::MAX, OpSpecId::ARSIA),
+            (Some(0), 0, OpSpecId::MANTLE_EIP8430_UPGRADE),
+            (Some(42), 41, OpSpecId::ARSIA),
+            (Some(42), 42, OpSpecId::MANTLE_EIP8430_UPGRADE),
+            (Some(42), 43, OpSpecId::MANTLE_EIP8430_UPGRADE),
+        ] {
+            let chain = FakeMantle { aa_time: time, arsia: true, limb: true };
+            assert_eq!(spec_by_timestamp_after_bedrock(&chain, timestamp), expected);
+        }
+        let name: &str = OpSpecId::MANTLE_EIP8430_UPGRADE.into();
+        assert_eq!(name, "MantleEIP8430Upgrade");
+        assert_eq!(name.parse::<OpSpecId>(), Ok(OpSpecId::MANTLE_EIP8430_UPGRADE));
+    }
+
+    #[test]
     fn test_mantle_spec_routing_arsia() {
         // All active → ARSIA
         assert_eq!(
-            spec_by_timestamp_after_bedrock(FakeMantle { arsia: true, limb: true }, 1000),
+            spec_by_timestamp_after_bedrock(
+                FakeMantle { aa_time: None, arsia: true, limb: true },
+                1000
+            ),
             OpSpecId::ARSIA,
         );
         // Limb only → OSAKA
         assert_eq!(
-            spec_by_timestamp_after_bedrock(FakeMantle { arsia: false, limb: true }, 1000),
+            spec_by_timestamp_after_bedrock(
+                FakeMantle { aa_time: None, arsia: false, limb: true },
+                1000
+            ),
             OpSpecId::OSAKA,
         );
         // Skadi only → ISTHMUS
         assert_eq!(
-            spec_by_timestamp_after_bedrock(FakeMantle { arsia: false, limb: false }, 1000),
+            spec_by_timestamp_after_bedrock(
+                FakeMantle { aa_time: None, arsia: false, limb: false },
+                1000
+            ),
             OpSpecId::ISTHMUS,
         );
 
@@ -655,7 +688,8 @@ mod tests {
             (false, true, OpSpecId::OSAKA),
             (false, false, OpSpecId::ISTHMUS),
         ] {
-            let env = evm_env_for_op_block(&header, FakeMantle { arsia, limb }, 5000);
+            let env =
+                evm_env_for_op_block(&header, FakeMantle { aa_time: None, arsia, limb }, 5000);
             assert_eq!(env.cfg_env.spec, expected_spec);
             assert_eq!(
                 env.cfg_env.tx_gas_limit_cap(),

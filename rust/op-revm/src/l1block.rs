@@ -58,6 +58,8 @@ pub struct L1BlockInfo {
     pub empty_ecotone_scalars: bool,
     /// Last calculated l1 fee cost. Uses as a cache between validation and pre execution stages.
     pub tx_l1_cost: Option<U256>,
+    /// [MANTLE] Native authorization and nonce transition scoped to this transaction.
+    pub eip8430: Option<crate::handler::eip8430::Eip8430TxState>,
 }
 
 impl L1BlockInfo {
@@ -131,6 +133,29 @@ impl L1BlockInfo {
             .transpose()?;
 
         Ok(())
+    }
+
+    /// [MANTLE] Successive transactions can share journal state before a database commit.
+    /// Read the visible oracle ratio without warming its storage slot.
+    pub(crate) fn fetch_for_execution<
+        J: revm::context_interface::JournalTr<State = revm::state::EvmState>,
+    >(
+        journal: &mut J,
+        number: U256,
+        spec: OpSpecId,
+    ) -> Result<Self, <J::Database as Database>::Error> {
+        let (db, state) = journal.db_and_state_mut();
+        let mut info = Self::try_fetch(db, number, spec)?;
+        if spec.has_native_aa() &&
+            let Some(oracle) = state.get(&GAS_ORACLE_CONTRACT)
+        {
+            if oracle.is_selfdestructed() {
+                info.token_ratio = U256::ZERO;
+            } else if let Some(slot) = oracle.storage.get(&TOKEN_RATIO_SLOT) {
+                info.token_ratio = slot.present_value;
+            }
+        }
+        Ok(info)
     }
 
     /// Try to fetch the L1 block info from the database.
@@ -253,6 +278,7 @@ impl L1BlockInfo {
     /// Clears the cached L1 cost of the transaction.
     pub const fn clear_tx_l1_cost(&mut self) {
         self.tx_l1_cost = None;
+        self.eip8430 = None;
     }
 
     /// Calculate additional transaction cost with `OpTxTr`.
