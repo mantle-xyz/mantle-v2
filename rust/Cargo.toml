@@ -1,7 +1,7 @@
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.99"
+rust-version = "1.100"
 authors = ["Op Stack Contributors"]
 homepage = "https://github.com/ethereum-optimism/optimism"
 repository = "https://github.com/ethereum-optimism/optimism"
@@ -37,6 +37,9 @@ members = [
 
     # Op-Revm
     "op-revm/",
+
+    # [MANTLE] OP Stack execution on evm2 (vendored from ethereum-optimism/optimism#24540).
+    "op-evm2/",
 
     # Revm execution-environment integration tests
     "revm-ee-tests/",
@@ -392,6 +395,10 @@ revm-primitives = { version = "43.0.0", default-features = false }
 revm-interpreter = { version = "43.0.2", default-features = false }
 revm-database-interface = { version = "43.0.1", default-features = false }
 op-revm = { version = "20.0.0", path = "op-revm/", default-features = false }
+# [MANTLE] evm2 replaces revm for op-reth; op-evm2 is the OP layer on top of it.
+evm2 = { version = "1.0.0", default-features = false }
+evm2-inspectors = { version = "1.0.0", default-features = false }
+op-evm2 = { version = "0.1.0", path = "op-evm2/", default-features = false }
 revm-inspectors = "0.44.3"
 
 # ==================== ALLOY ====================
