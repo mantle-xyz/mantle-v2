@@ -19,7 +19,9 @@ workspace = true
 alloy-primitives = { workspace = true, features = ["serde"] }
 
 # rpc
-jsonrpsee.workspace = true
+# [MANTLE] Server-only features here, not the workspace set: reth v2.12 builds this crate against its
+# in-tree jsonrpsee 0.26.1, which has no client support. `client` still adds the client features.
+jsonrpsee = { version = "0.26.0", features = ["server-core", "macros"] }
 
 [features]
 client = [
