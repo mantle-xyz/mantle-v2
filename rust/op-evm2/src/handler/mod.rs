@@ -1,4 +1,5 @@
 //! Contains the transaction handlers of the OP EVM.
+mod bvm_eth;
 mod deposit;
 mod fees;
 
