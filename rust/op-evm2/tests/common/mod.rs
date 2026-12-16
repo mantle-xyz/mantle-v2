@@ -293,6 +293,8 @@ pub fn run_revm_after(scenario: &Scenario, earlier: &[EarlierTx]) -> Vec<Outcome
     }
 
     let mut cfg = CfgEnv::new_with_spec(revm_spec(scenario.spec));
+    // [MANTLE] As `alloy-op-evm`'s environment sets it: Mantle's specs lift the EIP-7825 cap.
+    cfg.tx_gas_limit_cap = revm_spec(scenario.spec).tx_gas_limit_cap_override();
     cfg.chain_id = scenario.chain_id;
     cfg.disable_balance_check = !scenario.checks.balance;
     cfg.disable_fee_charge = !scenario.checks.fee_charge;

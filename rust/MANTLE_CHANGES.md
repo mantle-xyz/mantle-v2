@@ -1344,12 +1344,12 @@ affected by this tree no longer carrying a stale unbuilt copy.
 ### 3.15 `dev/eip-8141` — evm2 skeleton deltas
 
 What this tree changed so that mantle-xyz/reth `dev/eip-8141` (reth v2.12.1 on evm2) builds against
-it. Of Mantle's rules, op-evm2 carries only the Arsia spec so far.
+it. Of Mantle's rules, op-evm2 carries the Arsia spec and its EIP-7825 exemption so far.
 
 | Where | Change |
 |---|---|
 | `op-evm2/` (new workspace member) | Vendored from ethereum-optimism/optimism#24540 head `63b1867c`. `src/handler/deposit.rs` drops `state_refund: 0`, because evm2 1.0's `GasSettlement` has no such field. |
-| `op-evm2/src/spec.rs`, `src/env.rs` | `OpSpecId::ARSIA`, between `JOVIAN` and `KARST` as in op-revm, on Osaka. `spec_by_timestamp_after_bedrock` resolves it on a Mantle chain at Arsia, checked before Jovian, which is active with it. There is no spec for Mantle's Limb: only Arsia and later are implemented here. |
+| `op-evm2/src/spec.rs`, `src/env.rs`, `src/evm.rs` | `OpSpecId::ARSIA`, between `JOVIAN` and `KARST` as in op-revm, on Osaka. `spec_by_timestamp_after_bedrock` resolves it on a Mantle chain at Arsia, checked before Jovian, which is active with it. `OpVersion::new` lifts EIP-7825's transaction gas limit cap for `ARSIA` (`u64::MAX`), as op-revm's `tx_gas_limit_cap_override` does: Mantle never adopted it. There is no spec for Mantle's Limb: only Arsia and later are implemented here. |
 | `op-evm2/tests/`, `op-evm2/Cargo.toml` | The tests compare with Mantle's op-revm and alloy-op-evm instead of upstream's: `revm_spec` maps `ARSIA`; deposits carry the BVM_ETH fields (a zero `eth_value` is none, as alloy-op-evm converts it); the operator fee is compared from Arsia, with Jovian's formula; the DA footprint reference is the executor's divide-then-multiply; `block_parity`'s `every_fork_runs_a_mixed_block` also runs a Mantle chain at Arsia (`TestChain`, which needs the `alloy-hardforks` dev-dependency). The reference applies Mantle's rules on every fork, so it judges only `COMPARED_SPECS` (Arsia; add a fork when Mantle adopts it): elsewhere `op-evm2` runs on its own, through `assert_parity*` and `reference` in `common/block.rs`, and one test of a difference on Isthmus is ignored. A failure is then a rule not ported yet. |
 | `Cargo.toml` | `evm2` and `evm2-inspectors` 1.0.0 and the `op-evm2` path dependency (`[MANTLE]`); reth-core crates (`reth-codecs`, `reth-codecs-derive`, `reth-primitives-traits`, `reth-rpc-traits`, `reth-zstd-compressors`) 0.8.2 → 0.9.0, as reth v2.12.1 pins; `rust-version` 1.99 → 1.100. |
 | `rust-toolchain.toml`, `mise.toml` | Rust 1.100, evm2 1.0's MSRV. `kona/docker/apps/kona_app_generic.dockerfile` still installs 1.99.1: bump it before building kona images from this branch. |

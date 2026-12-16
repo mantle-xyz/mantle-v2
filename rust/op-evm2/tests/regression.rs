@@ -6,9 +6,9 @@ use alloy_consensus::{TxEip1559, TxEip7702, TxLegacy, transaction::Recovered};
 use alloy_eips::{eip2930::AccessListItem, eip7702::Authorization};
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, bytes};
 use common::{
-    Account, Block, EarlierTx, Evm2Run, Invalid, Outcome, Record, Scenario, State, Status,
-    assert_parity, assert_parity_after, assert_parity_run, compared, deposit, run_evm2_full,
-    run_revm,
+    Account, Block, COMPARED_SPECS, EarlierTx, Evm2Run, Invalid, Outcome, Record, Scenario, State,
+    Status, assert_parity, assert_parity_after, assert_parity_run, compared, deposit,
+    run_evm2_full, run_revm,
 };
 use evm2::{
     AccountInfo, bytecode::Bytecode, env::BlockEnv, ethereum::LazyTxEip7702, evm::InMemoryDB,
@@ -194,6 +194,24 @@ fn deposit_above_the_eip7825_gas_cap_is_accepted() {
         let mut scenario = funded(spec, eip1559(TxKind::Call(CONTRACT), 25_000_000, U256::ZERO));
         scenario.state.insert(CONTRACT, Account::with_code(code.clone()));
         assert_eq!(assert_parity(&scenario).invalid(), &Invalid::GasLimit, "{spec:?}");
+    }
+}
+
+/// `[MANTLE]` Mantle never adopted EIP-7825: a user transaction above its cap runs like the
+/// reference, with the whole limit available to execution.
+#[test]
+fn user_tx_above_the_eip7825_gas_cap_runs_on_mantle() {
+    // Return the gas left.
+    let code = bytes!("5a60005260206000f3");
+    for spec in COMPARED_SPECS {
+        let mut scenario = funded(spec, eip1559(TxKind::Call(CONTRACT), 25_000_000, U256::ZERO));
+        scenario.state.insert(CONTRACT, Account::with_code(code.clone()));
+
+        let outcome = assert_parity(&scenario);
+        let executed = outcome.executed();
+        assert_eq!(executed.status, Status::Success, "{spec:?}");
+        let gas_left = U256::from_be_slice(&executed.output);
+        assert_eq!(gas_left, U256::from(25_000_000 - 21_000 - 2), "{spec:?}");
     }
 }
 

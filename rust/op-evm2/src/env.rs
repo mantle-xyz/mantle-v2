@@ -251,6 +251,20 @@ mod tests {
         }
     }
 
+    /// `[MANTLE]` A Mantle block at Arsia is on Osaka without the EIP-7825 transaction gas limit
+    /// cap.
+    #[test]
+    fn mantle_arsia_has_no_transaction_gas_limit_cap() {
+        let chain = MantleChain { op: hardforks(OpHardfork::Jovian, &[]), arsia: 0 };
+        let header = Header { timestamp: 1, gas_limit: 60_000_000, ..Default::default() };
+
+        let env = OpEvmEnv::for_block(&header, &chain, 5000);
+
+        assert_eq!(env.spec(), OpSpecId::ARSIA);
+        assert_eq!(env.spec().into_eth_spec(), SpecId::OSAKA);
+        assert_eq!(env.version.version().tx_gas_limit_cap, u64::MAX);
+    }
+
     /// A scheduled fork changes the spec at its timestamp, and the newest active fork wins.
     #[test]
     fn spec_follows_the_schedule() {
