@@ -1187,16 +1187,16 @@ fn without_balance_check_the_sender_is_topped_up_to_the_value_but_must_pay_op_fe
 }
 
 /// A post-exec transaction succeeds without executing anything, so that a replay of the
-/// transactions of a block does not stop at it. `op-revm` has no rule for its type but that it
-/// has no DA footprint, and rejects the transaction that its gas limit of zero makes:
-/// `alloy-op-evm` answers for the transaction before `op-revm` sees it.
+/// transactions of a block does not stop at it. `op-revm` has no rule for its type, and rejects
+/// the transaction that its gas limit of zero makes: `alloy-op-evm` answers for the transaction
+/// before `op-revm` sees it, with no DA footprint.
 #[test]
 fn post_exec_transaction_executes_nothing() {
     let tx = build_post_exec_tx(100, vec![SDMGasEntry { index: 1, gas_refund: 77 }]);
     let encoded = alloy_eips::Encodable2718::encoded_2718(&tx);
     assert_eq!(encoded[0], POST_EXEC_TX_TYPE_ID);
+    // [MANTLE] Mantle's op-revm has no DA footprint helper to compare with.
     assert_eq!(encoded_tx_da_footprint(&encoded, 400), 0);
-    assert_eq!(op_revm::transaction::encoded_tx_da_footprint(&encoded, 400), 0);
 
     for spec in OpSpecId::ALL {
         let mut scenario = funded(spec, OpTypedTx::PostExec(tx.clone()));

@@ -42,6 +42,8 @@ pub const fn revm_spec(spec: OpSpecId) -> RevmOpSpecId {
         OpSpecId::HOLOCENE => RevmOpSpecId::HOLOCENE,
         OpSpecId::ISTHMUS => RevmOpSpecId::ISTHMUS,
         OpSpecId::JOVIAN => RevmOpSpecId::JOVIAN,
+        // [MANTLE] op-evm2 has no spec for Mantle's Limb (op-revm's `OSAKA`).
+        OpSpecId::ARSIA => RevmOpSpecId::ARSIA,
         OpSpecId::KARST => RevmOpSpecId::KARST,
         OpSpecId::LAGOON => RevmOpSpecId::LAGOON,
     }
@@ -422,6 +424,9 @@ fn revm_tx(caller: Address, typed: &OpTypedTx, encoded: &Bytes) -> OpTransaction
                 tx.source_hash,
                 Some(tx.mint),
                 tx.is_system_transaction,
+                // [MANTLE] BVM_ETH, as `alloy-op-evm` converts it: a zero `eth_value` is none.
+                (!tx.eth_value.is_zero()).then_some(tx.eth_value),
+                tx.eth_tx_value,
             );
         }
         _ => {}
@@ -749,6 +754,9 @@ pub const fn deposit(
         value,
         gas_limit,
         is_system_transaction: false,
+        // [MANTLE] No BVM_ETH.
+        eth_value: U256::ZERO,
+        eth_tx_value: None,
         input: Bytes::new(),
     })
 }

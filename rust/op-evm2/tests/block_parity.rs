@@ -20,8 +20,8 @@ use alloy_signer::SignerSync;
 use alloy_signer_local::PrivateKeySigner;
 use block::{
     BASE_FEE, BENEFICIARY, BlockCase, CHAIN_ID, Failure, FailureKind, MISSING_POST_EXEC_TX, Mode,
-    Refunds, Run, TxRun, assert_block_parity, compare, diff, hardforks, payload, post_exec_tx,
-    run_new, run_new_hooked, run_oracle, state_after, state_after_updates,
+    Refunds, Run, TestChain, TxRun, assert_block_parity, compare, diff, hardforks, mantle_arsia,
+    payload, post_exec_tx, run_new, run_new_hooked, run_oracle, state_after, state_after_updates,
 };
 use common::{Account, Invalid, State};
 use evm2::{
@@ -321,7 +321,7 @@ fn user_txs(chain: &impl OpHardforks, timestamp: u64) -> Vec<Recovered<OpTxEnvel
 
 /// A block on `chain` at `timestamp` with a deposit first, then the user transactions of
 /// [`user_txs`], or only deposits in a block that may contain no user transactions.
-fn mixed_block(chain: alloy_op_hardforks::OpChainHardforks, timestamp: u64) -> BlockCase {
+fn mixed_block(chain: TestChain, timestamp: u64) -> BlockCase {
     let mut case = BlockCase::new(chain, NUMBER, timestamp);
     case.state = base_state();
     case.txs.push(store_deposit(7));
@@ -355,7 +355,9 @@ fn every_fork_runs_a_mixed_block() {
     let runs = assert_all(
         OpHardfork::VARIANTS
             .iter()
-            .map(|&fork| (format!("{fork:?}"), mixed_block(hardforks(fork, &[]), TIMESTAMP))),
+            .map(|&fork| (format!("{fork:?}"), mixed_block(hardforks(fork, &[]), TIMESTAMP)))
+            // [MANTLE] Mantle's Arsia.
+            .chain([("Arsia".to_string(), mixed_block(mantle_arsia(), TIMESTAMP))]),
     );
     for (name, run) in runs {
         assert!(run.failures().is_empty(), "{name}: {:?}", run.failures());
@@ -371,7 +373,7 @@ fn every_fork_runs_a_mixed_block() {
 const CREATE_2_DEPLOYER: Address = address!("0x13b0D85CcB8bf860b6b79AF3029fCA081AE9beF2");
 
 /// The chain on which `fork` activates at [`ACTIVATION`], after the fork before it.
-fn boundary_chain(fork: OpHardfork) -> alloy_op_hardforks::OpChainHardforks {
+fn boundary_chain(fork: OpHardfork) -> TestChain {
     hardforks(OpHardfork::VARIANTS[fork.idx() - 1], &[(fork, ACTIVATION)])
 }
 

@@ -575,6 +575,9 @@ fn build_tx(params: TxParams, state: &State, basefee: u64) -> OpTypedTx {
             value,
             gas_limit,
             is_system_transaction,
+            // [MANTLE] No BVM_ETH.
+            eth_value: U256::ZERO,
+            eth_tx_value: None,
             input: input.clone(),
         })
     };

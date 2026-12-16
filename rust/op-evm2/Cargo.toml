@@ -34,6 +34,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 alloy-evm = { workspace = true, features = ["std"] }
+# [MANTLE] `EthereumHardfork`, to implement the hardfork traits for a Mantle test chain.
+alloy-hardforks.workspace = true
 alloy-op-evm = { workspace = true, features = ["std"] }
 alloy-signer.workspace = true
 alloy-signer-local.workspace = true

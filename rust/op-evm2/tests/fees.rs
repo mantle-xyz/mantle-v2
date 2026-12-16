@@ -3,17 +3,32 @@ mod common;
 
 use alloy_primitives::U256;
 use common::revm_spec;
+use op_alloy_consensus::{DEPOSIT_TX_TYPE_ID, POST_EXEC_TX_TYPE_ID};
 use op_evm2::{
     L1BlockInfo, OpSpecId,
     constants::L1_BLOCK_CONTRACT,
     transaction::{encoded_tx_da_footprint, estimate_tx_compressed_size},
 };
+use op_revm::OpSpecId as RevmOpSpecId;
 use proptest::prelude::*;
 use revm::{
     database::{CacheDB, EmptyDB},
     interpreter::Gas,
 };
 use std::convert::Infallible;
+
+/// `[MANTLE]` The DA footprint of an encoded transaction as Mantle's block executor estimates it:
+/// none for a deposit or a post-exec transaction, otherwise `alloy-op-evm`'s
+/// `jovian_da_footprint_estimation`, which divides the compressed size by 1e6 before it
+/// multiplies by the scalar. op-revm has no helper for it.
+fn mantle_da_footprint(encoded: &[u8], scalar: u64) -> u64 {
+    if matches!(encoded.first(), Some(&(DEPOSIT_TX_TYPE_ID | POST_EXEC_TX_TYPE_ID))) {
+        return 0;
+    }
+    op_revm::transaction::estimate_tx_compressed_size(encoded)
+        .saturating_div(1_000_000)
+        .saturating_mul(scalar)
+}
 
 #[test]
 fn every_spec_maps_to_the_ethereum_spec_of_op_revm() {
@@ -111,10 +126,14 @@ proptest! {
         );
         revm.clear_tx_l1_cost();
         let limit = U256::from(gas_limit);
-        prop_assert_eq!(
-            info.operator_fee_charge(&input, limit, spec),
-            revm.operator_fee_charge(&input, limit, revm_spec)
-        );
+        // [MANTLE] op-revm's handler charges the operator fee from Arsia, always with Jovian's
+        // formula, so its `operator_fee_charge` takes no spec.
+        let revm_operator_fee = if revm_spec.is_enabled_in(RevmOpSpecId::ARSIA) {
+            revm.operator_fee_charge(&input, limit)
+        } else {
+            U256::ZERO
+        };
+        prop_assert_eq!(info.operator_fee_charge(&input, limit, spec), revm_operator_fee);
 
         let mut gas = Gas::new(gas_limit);
         prop_assert!(gas.record_regular_cost(gas_used));
@@ -129,7 +148,7 @@ proptest! {
         );
         prop_assert_eq!(
             encoded_tx_da_footprint(&input, da_footprint_gas_scalar),
-            op_revm::transaction::encoded_tx_da_footprint(&input, da_footprint_gas_scalar)
+            mantle_da_footprint(&input, da_footprint_gas_scalar)
         );
     }
 }
