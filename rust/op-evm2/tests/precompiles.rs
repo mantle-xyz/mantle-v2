@@ -1,12 +1,14 @@
-//! Precompile parity between `op-evm2` and `op-revm` at every fork: the precompile sets, the
-//! behaviour of every precompile address through transactions, the OP Stack input size limits,
-//! and the limited runners that `op_evm2::precompiles` exports.
+//! Precompile parity between `op-evm2` and `op-revm` at every compared fork (`[MANTLE]`: the
+//! forks Mantle runs, see `COMPARED_SPECS`): the precompile sets, the behaviour of every
+//! precompile address through transactions, the OP Stack input size limits, and the limited
+//! runners that `op_evm2::precompiles` exports.
 mod common;
 
 use alloy_consensus::TxLegacy;
 use alloy_primitives::{Address, Bytes, TxKind, U256, address, hex};
 use common::{
-    Account, Executed, Outcome, Scenario, Status, deposit, revm_spec, run_evm2, run_revm,
+    Account, COMPARED_SPECS, Executed, Outcome, Scenario, Status, compared, deposit, revm_spec,
+    run_evm2, run_revm,
 };
 use evm2::interpreter::GasTracker;
 use op_evm2::{
@@ -176,7 +178,8 @@ fn describe(outcome: &Outcome) -> String {
 /// Runs `scenario` on both engines. Records a difference in `failures`, and returns the common
 /// result if the transaction executed on both.
 fn compare(label: &str, scenario: &Scenario, failures: &mut Vec<String>) -> Option<Executed> {
-    let revm = run_revm(scenario);
+    // [MANTLE] Off the compared specs there is no reference, and `op-evm2` runs alone.
+    let revm = if compared(scenario.spec) { run_revm(scenario) } else { run_evm2(scenario) };
     let evm2 = run_evm2(scenario);
     if evm2 != revm {
         let state = match (&evm2, &revm) {
@@ -274,7 +277,7 @@ fn check_case(spec: OpSpecId, case: &Case, failures: &mut Vec<String>) {
 #[track_caller]
 fn check_cases(cases: &Cases) {
     let mut failures = Vec::new();
-    for spec in OpSpecId::ALL {
+    for spec in COMPARED_SPECS {
         for case in &cases.0 {
             check_case(spec, case, &mut failures);
         }
@@ -1296,7 +1299,7 @@ fn p256_cases() -> Cases {
 
 #[test]
 fn precompile_sets_match() {
-    for spec in OpSpecId::ALL {
+    for spec in COMPARED_SPECS {
         let evm2: BTreeSet<Address> =
             op_precompile_map::<op_evm2::OpTx>(spec).addresses().collect();
         let revm: BTreeSet<Address> = OpPrecompiles::new_with_spec(revm_spec(spec))
@@ -1385,7 +1388,7 @@ fn modexp_parity() {
 fn modexp_pricing_per_fork() {
     let cheap = modexp(&[3], &[5], &[7]);
     let base_1025 = modexp_raw(U256::from(1025), U256::from(1), U256::from(1), &[2, 3, 5]);
-    for spec in OpSpecId::ALL {
+    for spec in COMPARED_SPECS {
         let osaka = spec.is_enabled_in(OpSpecId::KARST);
         let cost = reference(spec, MODEXP, &cheap, u64::MAX).unwrap().unwrap().0;
         assert_eq!(cost, if osaka { 500 } else { 200 }, "{spec:?}");
@@ -1421,7 +1424,7 @@ fn p256verify_parity() {
 
 #[test]
 fn p256verify_pricing_per_fork() {
-    for spec in OpSpecId::ALL {
+    for spec in COMPARED_SPECS {
         let result = reference(spec, P256VERIFY, &P256_VALID[0], u64::MAX);
         let expected = if !spec.is_enabled_in(OpSpecId::FJORD) {
             None
@@ -1526,7 +1529,7 @@ const BLS_PAIRING_LIMITED: Limited = Limited {
 /// size of each fork's own limit it also calls with the exact gas and one gas less.
 fn check_limits(limited: &Limited) {
     let mut failures = Vec::new();
-    for spec in OpSpecId::ALL {
+    for spec in COMPARED_SPECS {
         if reference(spec, limited.address, &[], 0).is_none() {
             continue;
         }
@@ -1590,7 +1593,7 @@ fn check_limits(limited: &Limited) {
 fn check_limit_with_elements(limited: &Limited, element: &[u8]) {
     assert_eq!(element.len(), limited.element);
     let mut failures = Vec::new();
-    for spec in OpSpecId::ALL {
+    for spec in COMPARED_SPECS {
         let Some(limit) = limited.limit(spec) else { continue };
         for count in [limit / limited.element, limit / limited.element + 1] {
             let input = element.repeat(count);

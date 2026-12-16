@@ -49,6 +49,16 @@ pub const fn revm_spec(spec: OpSpecId) -> RevmOpSpecId {
     }
 }
 
+/// `[MANTLE]` The specs on which `op-evm2` is compared with the reference: the ones Mantle runs.
+/// The reference applies Mantle's rules on every fork, so on the others it has no answer for
+/// `op-evm2`, which is only checked on its own there. A fork Mantle adopts is added here.
+pub const COMPARED_SPECS: [OpSpecId; 1] = [OpSpecId::ARSIA];
+
+/// `[MANTLE]` Whether `spec` is compared with the reference, see [`COMPARED_SPECS`].
+pub fn compared(spec: OpSpecId) -> bool {
+    COMPARED_SPECS.contains(&spec)
+}
+
 /// An account of the state before or after a transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Account {
@@ -701,6 +711,7 @@ pub fn diff(evm2: &Outcome, revm: &Outcome) -> String {
 }
 
 /// Runs the scenario on both engines and asserts that they agree. Returns the common outcome.
+/// `[MANTLE]` Off the [`COMPARED_SPECS`], runs `op-evm2` only.
 #[track_caller]
 pub fn assert_parity(scenario: &Scenario) -> Outcome {
     assert_parity_run(scenario).outcome
@@ -710,6 +721,9 @@ pub fn assert_parity(scenario: &Scenario) -> Outcome {
 /// `op-evm2` with its own result.
 #[track_caller]
 pub fn assert_parity_run(scenario: &Scenario) -> Evm2Run {
+    if !compared(scenario.spec) {
+        return run_evm2_full(scenario);
+    }
     let revm = run_revm(scenario);
     let evm2 = run_evm2_full(scenario);
     assert!(
@@ -724,9 +738,12 @@ pub fn assert_parity_run(scenario: &Scenario) -> Evm2Run {
 /// the engines agree on each transaction. Returns the common outcomes, in order.
 #[track_caller]
 pub fn assert_parity_after(scenario: &Scenario, earlier: &[EarlierTx]) -> Vec<Outcome> {
-    let revm = run_revm_after(scenario, earlier);
     let evm2: Vec<Outcome> =
         run_evm2_after(scenario, earlier).into_iter().map(|run| run.outcome).collect();
+    if !compared(scenario.spec) {
+        return evm2;
+    }
+    let revm = run_revm_after(scenario, earlier);
     assert_eq!(evm2.len(), revm.len(), "the engines run different numbers of transactions");
     for (index, (evm2, revm)) in evm2.iter().zip(&revm).enumerate() {
         assert!(

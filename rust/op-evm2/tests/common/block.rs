@@ -2,7 +2,7 @@
 //! `op-evm2` block executor, and reduces both runs to a form that compares.
 #![allow(dead_code, unreachable_pub)]
 
-use crate::common::{Invalid, State, evm2_invalid, revm_invalid};
+use crate::common::{Invalid, State, compared, evm2_invalid, revm_invalid};
 use alloy_consensus::{Header, TxReceipt, proofs::calculate_receipt_root, transaction::Recovered};
 use alloy_eips::{Encodable2718, eip7685::Requests};
 use alloy_evm::{
@@ -362,6 +362,12 @@ impl BlockCase {
 
     fn no_user_tx_activation_block(&self) -> bool {
         self.chain.is_no_user_tx_activation_block(self.parent_timestamp, self.timestamp)
+    }
+
+    /// `[MANTLE]` Whether the block is compared with the reference: whether its spec is one of
+    /// the `COMPARED_SPECS`.
+    pub fn compared(&self) -> bool {
+        compared(op_evm2::env::spec_by_timestamp_after_bedrock(&self.chain, self.timestamp))
     }
 
     /// A compact description of the block for failure messages.
@@ -1561,11 +1567,18 @@ pub fn count_only_committed_post_exec_txs(case: &BlockCase, oracle: &mut Run) {
     }
 }
 
+/// `[MANTLE]` The run that `case` is judged by: the reference's on a compared block, see
+/// [`BlockCase::compared`], and otherwise `op-evm2`'s own, which then only has to agree with
+/// itself.
+pub fn reference(case: &BlockCase) -> Run {
+    if case.compared() { run_oracle(case) } else { run_new(case) }
+}
+
 /// Runs `case` on both executors and returns the runs, or what differs between them. If they
 /// agree, the state updates of `op-evm2` must agree with them too. The run of the reference
 /// counts only committed post-exec transactions, see [`count_only_committed_post_exec_txs`].
 pub fn compare(case: &BlockCase) -> Result<(Run, Run), String> {
-    let (new, mut oracle) = (run_new(case), run_oracle(case));
+    let (new, mut oracle) = (run_new(case), reference(case));
     count_only_committed_post_exec_txs(case, &mut oracle);
     let mut differences = diff(&new, &oracle);
     if differences.is_empty() {

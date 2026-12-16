@@ -2,7 +2,7 @@
 mod common;
 
 use alloy_primitives::U256;
-use common::revm_spec;
+use common::{COMPARED_SPECS, revm_spec};
 use op_alloy_consensus::{DEPOSIT_TX_TYPE_ID, POST_EXEC_TX_TYPE_ID};
 use op_evm2::{
     L1BlockInfo, OpSpecId,
@@ -87,7 +87,8 @@ proptest! {
     fn l1_block_info_and_fees_agree_with_op_revm(
         slots in proptest::collection::vec(slot(), 10),
         input in encoding(),
-        spec in proptest::sample::select(OpSpecId::ALL.to_vec()),
+        // [MANTLE] Only the compared specs have a reference.
+        spec in proptest::sample::select(COMPARED_SPECS.to_vec()),
         gas_limit in any::<u64>(),
         gas_used in any::<u64>(),
         block in any::<u64>(),

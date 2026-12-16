@@ -9,7 +9,8 @@ use alloy_eips::{
 };
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, address};
 use common::{
-    Account, Block, Checks, Invalid, Outcome, Scenario, State, Status, diff, run_evm2, run_revm,
+    Account, Block, COMPARED_SPECS, Checks, Invalid, Outcome, Scenario, State, Status, diff,
+    run_evm2, run_revm,
 };
 use evm2::ethereum::LazyTxEip7702;
 use op_alloy_consensus::TxDeposit;
@@ -650,8 +651,8 @@ fn build_tx(params: TxParams, state: &State, basefee: u64) -> OpTypedTx {
 }
 
 fn scenario() -> impl Strategy<Value = Scenario> {
-    // The forks from Isthmus have the most rules, and all transaction types.
-    let spec = prop_oneof![1 => select(OpSpecId::ALL[..7].to_vec()), 1 => select(OpSpecId::ALL[7..].to_vec())];
+    // [MANTLE] Only the compared specs have a reference.
+    let spec = select(COMPARED_SPECS.to_vec());
     (spec, state(), block(), tx_params(), encoded(), checks()).prop_map(
         |(spec, mut state, block, params, encoded, checks)| {
             // Code that starts with 0xEF cannot be deployed (EIP-3541), except for an EIP-7702

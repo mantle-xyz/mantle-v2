@@ -21,7 +21,8 @@ use alloy_signer_local::PrivateKeySigner;
 use block::{
     BASE_FEE, BENEFICIARY, BlockCase, CHAIN_ID, Failure, FailureKind, MISSING_POST_EXEC_TX, Mode,
     Refunds, Run, TestChain, TxRun, assert_block_parity, compare, diff, hardforks, mantle_arsia,
-    payload, post_exec_tx, run_new, run_new_hooked, run_oracle, state_after, state_after_updates,
+    payload, post_exec_tx, reference, run_new, run_new_hooked, run_oracle, state_after,
+    state_after_updates,
 };
 use common::{Account, Invalid, State};
 use evm2::{
@@ -1018,7 +1019,13 @@ fn declined_post_exec_tx_leaves_the_block_without_it(
         invalid_payload: true,
     };
     assert_eq!(run.output, Some(Err(missing)));
-    assert!(matches!(run_oracle(&case).output, Some(Ok(_))), "the reference finishes the block");
+    // [MANTLE] A claim about the reference, which only judges the compared forks.
+    if case.compared() {
+        assert!(
+            matches!(run_oracle(&case).output, Some(Ok(_))),
+            "the reference finishes the block"
+        );
+    }
 }
 
 const FEE_VAULTS: [Address; 3] = [BASE_FEE_RECIPIENT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT];
@@ -1257,7 +1264,7 @@ fn full_refund_returns_the_fee_recipients_to_their_balances(
             case.state.insert(BASE_FEE_RECIPIENT, Account::with_balance(U256::from(1_000)));
         }
         case.txs = vec![store_deposit(1), call(SENDER, 0, LOGGER)];
-        let evm_gas_used = run_oracle(&case).executed(1).evm_gas_used;
+        let evm_gas_used = reference(&case).executed(1).evm_gas_used;
         let refunds = [(1, evm_gas_used)];
         case.mode = verify(&refunds);
         case.txs.push(post_exec_tx(NUMBER, entries(&refunds)));
@@ -1994,7 +2001,7 @@ fn comparison_reports_every_difference() {
 
     let mut other = case.clone();
     other.state.get_mut(&SENDER).unwrap().balance -= U256::from(1);
-    assert!(!diff(&run_new(&case), &run_oracle(&other)).is_empty());
+    assert!(!diff(&run_new(&case), &reference(&other)).is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2285,6 +2292,7 @@ fn committed_block(case: &BlockCase, oracle: &Run) -> BlockCase {
 /// parameters that a deposit writes reach the next transaction of a user in `op-evm2` only. The
 /// block runs like the reference up to the deposit, and without the rejected transaction.
 #[test]
+#[ignore = "[MANTLE] a difference from the reference on Isthmus, which is not compared"]
 fn fee_write_after_a_sender_rejection_is_the_only_difference() {
     let user = |from| Spec::User {
         ty: Ty::Eip1559,
@@ -2335,7 +2343,7 @@ proptest! {
         let case =
             random_block(fork, position, &accounts, &specs, &refunds, refund_mode, &declined);
         if let Err(message) = compare(&case) {
-            let oracle = run_oracle(&case);
+            let oracle = reference(&case);
             let Some(fee_write) = fee_write_after_a_sender_rejection(&specs, &oracle) else {
                 return Err(TestCaseError::fail(message));
             };
