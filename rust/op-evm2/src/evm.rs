@@ -59,6 +59,12 @@ impl OpVersion {
     pub const fn new(spec: OpSpecId, chain_id: u64) -> Self {
         let mut version = Version::new(spec.into_eth_spec());
         version.chain_id = chain_id;
+        // [MANTLE] Mantle never adopted EIP-7825, so Arsia is on Osaka without its transaction
+        // gas limit cap: mainnet block 100,437,956 has a transaction asking for 54,000,000 gas.
+        // Karst and Lagoon are OP's forks and keep the cap.
+        if matches!(spec, OpSpecId::ARSIA) {
+            version.tx_gas_limit_cap = u64::MAX;
+        }
         Self { spec, version }
     }
 
