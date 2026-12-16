@@ -18,7 +18,7 @@ when synchronizing future upstream changes via `git subtree pull`.
 | Last subtree-pull merge commit | `717ecabdf` (v1.13.0; parents `21dd57903` + bridge split `e3de989d`). v1.9.0 was `e518aabb4` (parents `26156cd16` + `169da4e9`); v1.8.0 was `341cbfc1bdb9c752454d88755483d5fe2058ee49` (parents `f81803d15` + `b6beb8e2`) |
 | Previous baseline | `kona-client/v1.9.0` @ `1286a886` / bridge split `169da4e9`. Before that: `kona-client/v1.8.0` @ `a271fd6b` / split `b6beb8e2`; `kona-client/v1.7.0` @ `64b043ea` / split `fa7ef15e`, filtered to `9ef6825f` |
 | revm | mantle-xyz/revm tag `v120-mantle.1` (revm 43.0.3 + Mantle changes; §2.1) |
-| Rust toolchain | 1.99.1 (see `rust/rust-toolchain.toml`; `mise.toml` must match) |
+| Rust toolchain | 1.100 on `dev/eip-8141`, evm2 1.0's MSRV; 1.99.1 before (§3.15). See `rust/rust-toolchain.toml`; `mise.toml` must match |
 
 **The source SHA is recorded above.** The v1.5.1 and op-reth/v2.4.2 rounds both omitted it; that
 gap is what the rest of this section used to document. Keep recording it.
@@ -117,6 +117,16 @@ The table below is kept because two of its traps are still live when auditing th
 
 ### 2.1 revm sourced from mantle-xyz/revm @ tag `v120-mantle.1`
 
+**What the fork changes.** Not Mantle's protocol rules: BVM_ETH, token_ratio, the DA footprint,
+Arsia fee validation and the Mantle forks live in `op-revm/` and `alloy-op-evm/` (§3).
+`v120-mantle.1` differs from upstream `v120` in three files under `crates/`:
+`interpreter/src/gas.rs` adds a public `Gas::set_limit`, which op-revm's token_ratio logic calls
+(`op-revm/src/handler.rs`); `context/interface/src/result.rs` documents which `Halt` logs survive
+(a failed deposit keeps its BVM_ETH `Mint` / `Transfer` logs) and gives them `serde(default)`;
+`database/src/alloydb.rs` returns errors where upstream panics or accepts malformed bytecode. None
+of them changes upstream's execution behaviour, but op-revm needs `set_limit`, so the fork stays as
+long as kona runs on op-revm.
+
 > **v1.13.0 sync:** the `[patch.crates-io]` names tag `v120-mantle.1` (commit `a61f9352`,
 > revm 43.0.3 + Mantle changes), the same tag mantle-xyz/reth `dev/amsterdam` round 2 resolves.
 > revm-handler is unchanged from 43.0.2, so the `UPSTREAM-MIRROR` tags moved to `@43.0.3` as-is.
@@ -147,10 +157,6 @@ revm-precompile, revm-primitives, revm-state
 **`op-revm` is deliberately NOT in that list** — bluealloy removed `crates/op-revm` after v107,
 so it lives here as the workspace member `op-revm/` and is wired up as
 `op-revm = { version = "20.0.0", path = "op-revm/" }`.
-
-That branch ships revm v41 plus Mantle protocol changes (ARSIA/JOVIAN hardforks,
-BVM_ETH, token_ratio, DA footprint, Arsia fee validation). This avoids re-implementing
-those changes inside `rust/op-revm/`.
 
 ⚠️ **The patch points at a mutable branch ref, not a tag or rev.** `Cargo.lock` currently pins
 `1903a86a50dde8c8148d8596f0123eadd48af7b7`. Two consequences: release builds are not
@@ -273,6 +279,13 @@ removed these two orphan modules; see §3.11.
 > pin is the justfile: `check-upstream-mirrors` stays out of `lint` because the script does not
 > understand git `[patch]` sources — that is about the patch source, not the revm version. The
 > text below is kept as the record of the pin.
+
+> **`dev/eip-8141`: the "one `op-revm`" premise below does not hold on this branch.** mantle-xyz/reth
+> `dev/eip-8141` executes with op-evm2 on evm2 1.0 (§3.15), while kona still executes with op-revm
+> on revm 43. They are two implementations of the same rules and can disagree on a state root until
+> shown equivalent. op-evm2's parity tests would show it, but they do not compile against Mantle's
+> op-revm yet. The SP1 program cannot take evm2 1.0 for now: evm2 needs Rust 1.100, and the newest
+> SP1 toolchain is 1.96 (`succinct-1.96.0-64bit-v3`, a pre-release; the latest release is 1.94).
 
 
 **Why the pin exists.** `mantle-xyz/reth` consumes this tree's `op-revm`, `alloy-op-evm` and
@@ -1021,17 +1034,18 @@ Corresponds to mantle-xyz/evm commits `707922af`, `5f383c5`, `9fe2c85`, `760129f
 
 ### 3.7b alloy-op-hardforks — Mantle fork enum + `OpHardforks` predicates
 
-⚠️ **This file carries 37 Mantle references and, until the v1.7.0 sync, had zero `[MANTLE]`
-markers and no registry entry at all.** A `grep "\[MANTLE\]"` audit could never see it; it was
+⚠️ **This file carries Mantle's fork enum and predicates and, until the v1.7.0 sync, had zero
+`[MANTLE]` markers and no registry entry at all.** A `grep "\[MANTLE\]"` audit could never see it; it was
 found only because it surfaced as a merge conflict. If a future sync takes upstream's side here,
 Mantle loses its fork enum *and* the trait predicates §3.4 depends on.
 
 | File | Change |
 |---|---|
-| `alloy-op-hardforks/src/lib.rs` | `hardfork!(MantleHardfork { Skadi, Limb, Arsia })` plus `from_chain_and_timestamp`, `mantle_mainnet()`, `mantle_sepolia()`, and the `MANTLE_*_TIMESTAMP` constants. |
+| `alloy-op-hardforks/src/lib.rs` | `hardfork!(MantleHardfork { Skadi, Limb, Arsia, HoodiBvmUpgrade })` plus `from_chain_and_timestamp`, `mantle_mainnet()`, `mantle_sepolia()`. `HoodiBvmUpgrade` is Mantle Hoodi only: it writes the BVM_ETH and LegacyERC20MNT predeploy code that Hoodi's genesis left incomplete. |
 | same | `MANTLE_META_TX_PREFIX` (32-byte tag, permanently disabled since MantleEverest) + `is_mantle_meta_tx`. |
-| same (`OpHardforks` trait) | Default methods `is_mantle`, `is_mantle_skadi_active_at_timestamp`, `is_mantle_limb_active_at_timestamp`, `is_mantle_arsia_active_at_timestamp`, all returning `false`. **These defaults are the trap described in §2.2** — an implementor that forgets to override them is silently treated as a non-Mantle chain. |
+| same (`OpHardforks` trait) | Default methods `is_mantle`, `is_mantle_skadi_active_at_timestamp`, `is_mantle_limb_active_at_timestamp`, `is_mantle_arsia_active_at_timestamp`, `is_mantle_elysium_active_at_timestamp`, `is_mantle_hoodi_bvm_upgrade_active_at_timestamp`, all returning `false`. **These defaults are the trap described in §2.2** — an implementor that forgets to override them is silently treated as a non-Mantle chain. |
 | same (tests) | `mantle_timestamp_constants` pins the fork ordering with `const { assert!(..) }`, so a bad activation timestamp fails the *build*, not just `cargo test`. |
+| `alloy-op-hardforks/src/mantle/{mainnet,sepolia,hoodi}.rs` | The `MANTLE_*_TIMESTAMP` constants, including `MANTLE_HOODI_BVM_UPGRADE_TIMESTAMP`. |
 
 ### 3.8 kona-client fpvm — `OpSpecId` match exhaustiveness
 
@@ -1326,6 +1340,19 @@ affected by this tree no longer carrying a stale unbuilt copy.
 | `deny.toml` | Upstream's `[advisories]` (`unmaintained = "none"`, `RUSTSEC-2026-0387`) | Mantle's three ignores were all unmaintained-crate advisories, which upstream no longer checks |
 | `justfile` | Kept ours; `test` gains upstream's `test-custom-embeds`; `KONA_DIR` defined | Upstream defines `KONA_DIR` next to the cannon prestate recipes, which this justfile omits |
 | `Cargo.toml` | `alloy-eip7928` back to upstream's line | revm 43.0.3 itself requires `>= 0.4.11` |
+
+### 3.15 `dev/eip-8141` — evm2 skeleton deltas
+
+What this tree changed so that mantle-xyz/reth `dev/eip-8141` (reth v2.12.1 on evm2) builds against
+it. op-evm2 carries no Mantle rule yet.
+
+| Where | Change |
+|---|---|
+| `op-evm2/` (new workspace member) | Vendored from ethereum-optimism/optimism#24540 head `63b1867c`. One file differs: `src/handler/deposit.rs` drops `state_refund: 0`, because evm2 1.0's `GasSettlement` has no such field. Its tests do not compile against Mantle's op-revm: they were written against upstream's. |
+| `Cargo.toml` | `evm2` and `evm2-inspectors` 1.0.0 and the `op-evm2` path dependency (`[MANTLE]`); reth-core crates (`reth-codecs`, `reth-codecs-derive`, `reth-primitives-traits`, `reth-rpc-traits`, `reth-zstd-compressors`) 0.8.2 → 0.9.0, as reth v2.12.1 pins; `rust-version` 1.99 → 1.100. |
+| `rust-toolchain.toml`, `mise.toml` | Rust 1.100, evm2 1.0's MSRV. `kona/docker/apps/kona_app_generic.dockerfile` still installs 1.99.1: bump it before building kona images from this branch. |
+| `op-alloy/crates/consensus/src/alloy_compat.rs` | alloy-network 2.8 made `UnknownTypedTransaction.fields` private, so it uses `into_fields()` / `fields_mut()`. |
+| `op-alloy/crates/rpc-jsonrpsee/Cargo.toml` | `jsonrpsee` 0.26 with `server-core` and `macros` only (`[MANTLE]`): reth v2.12 builds this crate against its in-tree, server-only jsonrpsee 0.26.1. |
 
 ## 4. Sync workflow
 
