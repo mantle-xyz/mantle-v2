@@ -50,19 +50,11 @@ optimism_package:
         extra_params: []
         game_type: 1
         proposal_interval: 10m
-  challengers:
-    challenger:
-      enabled: true
-      image: {{ localDockerImage "op-challenger" }}
-      participants: "*"
-      cannon_prestates_url: {{ localPrestate.URL }}
-      cannon_trace_types: ["cannon", "permissioned"]
+  challengers: {}
   op_contract_deployer_params:
     image: {{ localDockerImage "op-deployer" }}
     l1_artifacts_locator: {{ localContractArtifacts "l1" }}
     l2_artifacts_locator: {{ localContractArtifacts "l2" }}
-    overrides:
-      faultGameAbsolutePrestate: {{ localPrestate.Hashes.prestate_mt64 }}
   global_log_level: "info"
   global_node_selectors: {}
   global_tolerations: []

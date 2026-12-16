@@ -4,8 +4,6 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-
-	"github.com/ethereum-optimism/optimism/op-challenger/game/fault/types"
 )
 
 type ClaimData struct {
@@ -16,28 +14,6 @@ type ClaimData struct {
 	Claim       common.Hash
 	Position    *big.Int
 	Clock       *big.Int
-}
-
-type Claim struct {
-	Value common.Hash
-	Bond  *big.Int
-	types.Position
-	CounteredBy         common.Address
-	Claimant            common.Address
-	Clock               types.Clock
-	ParentContractIndex int
-}
-
-func (d ClaimData) Decode() Claim {
-	return Claim{
-		Value:               d.Claim,
-		Position:            types.NewPositionFromGIndex(d.Position),
-		Bond:                d.Bond,
-		CounteredBy:         d.CounteredBy,
-		Claimant:            d.Claimant,
-		Clock:               types.DecodeClock(d.Clock),
-		ParentContractIndex: int(d.ParentIndex.Int64()),
-	}
 }
 
 type FaultDisputeGame struct {

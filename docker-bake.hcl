@@ -6,10 +6,6 @@ variable "REPOSITORY" {
   default = "oplabs-tools-artifacts/images"
 }
 
-variable "KONA_VERSION" {
-  default = "none"
-}
-
 variable "GIT_COMMIT" {
   default = "dev"
 }
@@ -49,18 +45,6 @@ variable "OP_PROPOSER_VERSION" {
   default = "${GIT_VERSION}"
 }
 
-variable "OP_CHALLENGER_VERSION" {
-  default = "${GIT_VERSION}"
-}
-
-variable "OP_DISPUTE_MON_VERSION" {
-  default = "${GIT_VERSION}"
-}
-
-variable "OP_PROGRAM_VERSION" {
-  default = "${GIT_VERSION}"
-}
-
 variable "OP_SUPERVISOR_VERSION" {
   default = "${GIT_VERSION}"
 }
@@ -70,10 +54,6 @@ variable "OP_SUPERNODE_VERSION" {
 }
 
 variable "OP_TEST_SEQUENCER_VERSION" {
-  default = "${GIT_VERSION}"
-}
-
-variable "CANNON_VERSION" {
   default = "${GIT_VERSION}"
 }
 
@@ -137,33 +117,6 @@ target "op-proposer" {
   tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/op-proposer:${tag}"]
 }
 
-target "op-challenger" {
-  dockerfile = "ops/docker/op-stack-go/Dockerfile"
-  context = "."
-  args = {
-    GIT_COMMIT = "${GIT_COMMIT}"
-    GIT_DATE = "${GIT_DATE}"
-    OP_CHALLENGER_VERSION = "${OP_CHALLENGER_VERSION}"
-    KONA_VERSION="${KONA_VERSION}"
-  }
-  target = "op-challenger-target"
-  platforms = split(",", PLATFORMS)
-  tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/op-challenger:${tag}"]
-}
-
-target "op-dispute-mon" {
-  dockerfile = "ops/docker/op-stack-go/Dockerfile"
-  context = "."
-  args = {
-    GIT_COMMIT = "${GIT_COMMIT}"
-    GIT_DATE = "${GIT_DATE}"
-    OP_DISPUTE_MON_VERSION = "${OP_DISPUTE_MON_VERSION}"
-  }
-  target = "op-dispute-mon-target"
-  platforms = split(",", PLATFORMS)
-  tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/op-dispute-mon:${tag}"]
-}
-
 target "op-conductor" {
   dockerfile = "ops/docker/op-stack-go/Dockerfile"
   context = "."
@@ -187,19 +140,6 @@ target "da-server" {
   target = "da-server-target"
   platforms = split(",", PLATFORMS)
   tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/da-server:${tag}"]
-}
-
-target "op-program" {
-  dockerfile = "ops/docker/op-stack-go/Dockerfile"
-  context = "."
-  args = {
-    GIT_COMMIT = "${GIT_COMMIT}"
-    GIT_DATE = "${GIT_DATE}"
-    OP_PROGRAM_VERSION = "${OP_PROGRAM_VERSION}"
-  }
-  target = "op-program-target"
-  platforms = split(",", PLATFORMS)
-  tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/op-program:${tag}"]
 }
 
 target "op-supervisor" {
@@ -239,19 +179,6 @@ target "op-test-sequencer" {
   target = "op-test-sequencer-target"
   platforms = split(",", PLATFORMS)
   tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/op-test-sequencer:${tag}"]
-}
-
-target "cannon" {
-  dockerfile = "ops/docker/op-stack-go/Dockerfile"
-  context = "."
-  args = {
-    GIT_COMMIT = "${GIT_COMMIT}"
-    GIT_DATE = "${GIT_DATE}"
-    CANNON_VERSION = "${CANNON_VERSION}"
-  }
-  target = "cannon-target"
-  platforms = split(",", PLATFORMS)
-  tags = [for tag in split(",", IMAGE_TAGS) : "${REGISTRY}/${REPOSITORY}/cannon:${tag}"]
 }
 
 target "holocene-deployer" {
