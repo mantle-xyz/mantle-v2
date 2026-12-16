@@ -7,7 +7,8 @@ use alloy_eips::{eip2930::AccessListItem, eip7702::Authorization};
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, bytes};
 use common::{
     Account, Block, EarlierTx, Evm2Run, Invalid, Outcome, Record, Scenario, State, Status,
-    assert_parity, assert_parity_after, assert_parity_run, deposit, run_evm2_full, run_revm,
+    assert_parity, assert_parity_after, assert_parity_run, compared, deposit, run_evm2_full,
+    run_revm,
 };
 use evm2::{
     AccountInfo, bytecode::Bytecode, env::BlockEnv, ethereum::LazyTxEip7702, evm::InMemoryDB,
@@ -1187,16 +1188,16 @@ fn without_balance_check_the_sender_is_topped_up_to_the_value_but_must_pay_op_fe
 }
 
 /// A post-exec transaction succeeds without executing anything, so that a replay of the
-/// transactions of a block does not stop at it. `op-revm` has no rule for its type but that it
-/// has no DA footprint, and rejects the transaction that its gas limit of zero makes:
-/// `alloy-op-evm` answers for the transaction before `op-revm` sees it.
+/// transactions of a block does not stop at it. `op-revm` has no rule for its type, and rejects
+/// the transaction that its gas limit of zero makes: `alloy-op-evm` answers for the transaction
+/// before `op-revm` sees it, with no DA footprint.
 #[test]
 fn post_exec_transaction_executes_nothing() {
     let tx = build_post_exec_tx(100, vec![SDMGasEntry { index: 1, gas_refund: 77 }]);
     let encoded = alloy_eips::Encodable2718::encoded_2718(&tx);
     assert_eq!(encoded[0], POST_EXEC_TX_TYPE_ID);
+    // [MANTLE] Mantle's op-revm has no DA footprint helper to compare with.
     assert_eq!(encoded_tx_da_footprint(&encoded, 400), 0);
-    assert_eq!(op_revm::transaction::encoded_tx_da_footprint(&encoded, 400), 0);
 
     for spec in OpSpecId::ALL {
         let mut scenario = funded(spec, OpTypedTx::PostExec(tx.clone()));
@@ -1211,7 +1212,10 @@ fn post_exec_transaction_executes_nothing() {
         assert!(executed.logs.is_empty() && executed.output.is_empty(), "{spec:?}");
         assert_eq!(executed.state, scenario.state, "{spec:?}");
         assert_eq!(run.result.unwrap().ext, Default::default(), "{spec:?}");
-        assert!(matches!(run_revm(&scenario), Outcome::Invalid(_)), "{spec:?}");
+        // [MANTLE] Claims about the reference hold on the compared specs only.
+        if compared(spec) {
+            assert!(matches!(run_revm(&scenario), Outcome::Invalid(_)), "{spec:?}");
+        }
     }
 }
 
@@ -1287,8 +1291,10 @@ fn payment_without_balance_check_counts_the_gas_price() {
         scenario.tx = transfer_with_fee_cap(true, 1 << 108, U256::ZERO);
         let error = run_evm2_full(&scenario).error.expect("the transaction is invalid");
         assert!(error.external_ref::<PaymentOverflow>().is_some(), "{spec:?}: {error:?}");
-        let revm = std::panic::catch_unwind(|| run_revm(&scenario));
-        assert!(revm.is_err(), "{spec:?}: {revm:?}");
+        if compared(spec) {
+            let revm = std::panic::catch_unwind(|| run_revm(&scenario));
+            assert!(revm.is_err(), "{spec:?}: {revm:?}");
+        }
     }
 }
 
@@ -1321,11 +1327,13 @@ fn transfer_above_256_bits_caps_the_balance() {
         let mut scenario = funded(spec, eip1559(TxKind::Call(TARGET), 100_000, value));
         scenario.state.insert(TARGET, Account::with_balance(U256::MAX - U256::from(2)));
 
-        let revm = run_revm(&scenario);
         let evm2 = run_evm2_full(&scenario).outcome;
 
-        assert_eq!(revm.executed().status, Status::Halt, "{spec:?}");
-        assert_eq!(balance(&revm, TARGET), U256::MAX - U256::from(2), "{spec:?}");
+        if compared(spec) {
+            let revm = run_revm(&scenario);
+            assert_eq!(revm.executed().status, Status::Halt, "{spec:?}");
+            assert_eq!(balance(&revm, TARGET), U256::MAX - U256::from(2), "{spec:?}");
+        }
         assert_eq!(evm2.executed().status, Status::Success, "{spec:?}");
         assert_eq!(balance(&evm2, TARGET), U256::MAX, "{spec:?}");
     }
@@ -1342,11 +1350,13 @@ fn endowment_above_256_bits_wraps_the_balance() {
         let created = assert_parity(&scenario).executed().created.expect("the creation succeeds");
         scenario.state.insert(created, Account::with_balance(U256::MAX - U256::from(2)));
 
-        let revm = run_revm(&scenario);
         let evm2 = run_evm2_full(&scenario).outcome;
 
-        assert_eq!(revm.executed().status, Status::Halt, "{spec:?}");
-        assert_eq!(balance(&revm, created), U256::MAX - U256::from(2), "{spec:?}");
+        if compared(spec) {
+            let revm = run_revm(&scenario);
+            assert_eq!(revm.executed().status, Status::Halt, "{spec:?}");
+            assert_eq!(balance(&revm, created), U256::MAX - U256::from(2), "{spec:?}");
+        }
         assert_eq!(evm2.executed().status, Status::Success, "{spec:?}");
         assert_eq!(balance(&evm2, created), U256::from(2), "{spec:?}");
     }

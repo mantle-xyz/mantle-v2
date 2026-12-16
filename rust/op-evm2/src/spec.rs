@@ -24,6 +24,9 @@ pub enum OpSpecId {
     ISTHMUS,
     /// Jovian spec id.
     JOVIAN,
+    /// `[MANTLE]` Arsia spec id. Before Karst, so that a Mantle chain at Arsia never enables the
+    /// rules of Karst or Lagoon.
+    ARSIA,
     /// Karst spec id.
     KARST,
     /// Lagoon spec id.
@@ -42,9 +45,10 @@ impl OpSpecId {
             Self::CANYON => SpecId::SHANGHAI,
             Self::ECOTONE | Self::FJORD | Self::GRANITE | Self::HOLOCENE => SpecId::CANCUN,
             Self::ISTHMUS | Self::JOVIAN => SpecId::PRAGUE,
+            // [MANTLE] Arsia comes after Mantle's Limb, which brought Osaka.
             // Lagoon (the hardfork that activates interop) is newer than Karst, so its eth base
             // must not be older than Karst's (OSAKA).
-            Self::KARST | Self::LAGOON => SpecId::OSAKA,
+            Self::ARSIA | Self::KARST | Self::LAGOON => SpecId::OSAKA,
         }
     }
 
@@ -85,7 +89,8 @@ macro_rules! all_specs {
 }
 
 all_specs![
-    BEDROCK, REGOLITH, CANYON, ECOTONE, FJORD, GRANITE, HOLOCENE, ISTHMUS, JOVIAN, KARST, LAGOON,
+    BEDROCK, REGOLITH, CANYON, ECOTONE, FJORD, GRANITE, HOLOCENE, ISTHMUS, JOVIAN, ARSIA, KARST,
+    LAGOON,
 ];
 
 impl From<OpSpecId> for SpecId {
@@ -101,22 +106,28 @@ pub(crate) mod tests {
     use alloy_op_hardforks::OpHardfork;
 
     /// Defines `FORK_CHRONOLOGY` as the listed pairs of a fork and its spec. It does not
-    /// compile unless the forks are [`OpHardfork::VARIANTS`] and the specs [`OpSpecId::ALL`],
-    /// both oldest first.
+    /// compile unless the forks are [`OpHardfork::VARIANTS`] and the specs [`OpSpecId::ALL`]
+    /// without Mantle's `ARSIA`, both oldest first.
     macro_rules! fork_chronology {
         ($(($fork:ident, $spec:ident)),+ $(,)?) => {
             /// The OP forks with their specs, oldest first.
-            pub(crate) const FORK_CHRONOLOGY: [(OpHardfork, OpSpecId); OpSpecId::ALL.len()] =
+            pub(crate) const FORK_CHRONOLOGY: [(OpHardfork, OpSpecId); OpHardfork::VARIANTS.len()] =
                 [$((OpHardfork::$fork, OpSpecId::$spec)),+];
 
             const _: () = {
-                assert!(FORK_CHRONOLOGY.len() == OpHardfork::VARIANTS.len());
+                // [MANTLE] `ARSIA` is the one spec without an OP fork.
+                assert!(FORK_CHRONOLOGY.len() + 1 == OpSpecId::ALL.len());
                 let mut index = 0;
+                let mut spec_index = 0;
                 while index < FORK_CHRONOLOGY.len() {
+                    if OpSpecId::ALL[spec_index] as u8 == OpSpecId::ARSIA as u8 {
+                        spec_index += 1;
+                    }
                     let (fork, spec) = FORK_CHRONOLOGY[index];
                     assert!(fork.idx() == OpHardfork::VARIANTS[index].idx());
-                    assert!(spec as u8 == OpSpecId::ALL[index] as u8);
+                    assert!(spec as u8 == OpSpecId::ALL[spec_index] as u8);
                     index += 1;
+                    spec_index += 1;
                 }
             };
         };
@@ -290,6 +301,14 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    /// `[MANTLE]` Arsia is on Osaka, after Jovian and before Karst.
+    #[test]
+    fn arsia_is_on_osaka_between_jovian_and_karst() {
+        assert_eq!(OpSpecId::ARSIA.into_eth_spec(), SpecId::OSAKA);
+        assert!(OpSpecId::ARSIA.is_enabled_in(OpSpecId::JOVIAN));
+        assert!(!OpSpecId::ARSIA.is_enabled_in(OpSpecId::KARST));
     }
 
     #[test]

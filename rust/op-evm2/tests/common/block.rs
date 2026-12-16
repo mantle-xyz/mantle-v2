@@ -2,7 +2,7 @@
 //! `op-evm2` block executor, and reduces both runs to a form that compares.
 #![allow(dead_code, unreachable_pub)]
 
-use crate::common::{Invalid, State, evm2_invalid, revm_invalid};
+use crate::common::{Invalid, State, compared, evm2_invalid, revm_invalid};
 use alloy_consensus::{Header, TxReceipt, proofs::calculate_receipt_root, transaction::Recovered};
 use alloy_eips::{Encodable2718, eip7685::Requests};
 use alloy_evm::{
@@ -12,6 +12,7 @@ use alloy_evm::{
         BlockValidationError as OracleValidation, CommitChanges as OracleCommit,
     },
 };
+use alloy_hardforks::EthereumHardfork;
 use alloy_op_evm::{
     OpEvmFactory, OpTxError,
     block::{OpAlloyReceiptBuilder, OpBlockExecutionError as OracleOpError},
@@ -21,7 +22,9 @@ use alloy_op_evm::{
         RevertToCheckpointError as OracleRevertError,
     },
 };
-use alloy_op_hardforks::{ForkCondition, OpChainHardforks, OpHardfork, OpHardforks};
+use alloy_op_hardforks::{
+    EthereumHardforks, ForkCondition, OpChainHardforks, OpHardfork, OpHardforks,
+};
 use alloy_primitives::{Address, B256, Bytes, KECCAK256_EMPTY, U256, keccak256};
 use core::any::Any;
 use evm2::{
@@ -62,8 +65,8 @@ pub const CHAIN_ID: u64 = 10;
 
 /// Returns a chain on which every fork through `genesis` is active from genesis, each
 /// `scheduled` fork activates at its timestamp, and every other fork never activates.
-pub fn hardforks(genesis: OpHardfork, scheduled: &[(OpHardfork, u64)]) -> OpChainHardforks {
-    OpChainHardforks::new(OpHardfork::VARIANTS.iter().map(|&fork| {
+pub fn hardforks(genesis: OpHardfork, scheduled: &[(OpHardfork, u64)]) -> TestChain {
+    let op = OpChainHardforks::new(OpHardfork::VARIANTS.iter().map(|&fork| {
         let condition = if fork == OpHardfork::Bedrock {
             ForkCondition::Block(0)
         } else if fork <= genesis {
@@ -74,7 +77,56 @@ pub fn hardforks(genesis: OpHardfork, scheduled: &[(OpHardfork, u64)]) -> OpChai
             ForkCondition::Never
         };
         (fork, condition)
-    }))
+    }));
+    TestChain { op, mantle_arsia: None }
+}
+
+/// `[MANTLE]` A Mantle chain at Arsia from genesis: Canyon through Jovian activate with Arsia, and
+/// Skadi and Limb before it.
+pub fn mantle_arsia() -> TestChain {
+    TestChain { mantle_arsia: Some(0), ..hardforks(OpHardfork::Jovian, &[]) }
+}
+
+/// An OP chain, or a Mantle chain from `mantle_arsia` on.
+#[derive(Clone, Debug)]
+pub struct TestChain {
+    pub op: OpChainHardforks,
+    /// `[MANTLE]` When Skadi, Limb and Arsia are active on a Mantle chain.
+    pub mantle_arsia: Option<u64>,
+}
+
+impl TestChain {
+    fn mantle_at(&self, timestamp: u64) -> bool {
+        self.mantle_arsia.is_some_and(|arsia| timestamp >= arsia)
+    }
+}
+
+impl EthereumHardforks for TestChain {
+    fn ethereum_fork_activation(&self, fork: EthereumHardfork) -> ForkCondition {
+        self.op.ethereum_fork_activation(fork)
+    }
+}
+
+impl OpHardforks for TestChain {
+    fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
+        self.op.op_fork_activation(fork)
+    }
+
+    fn is_mantle(&self) -> bool {
+        self.mantle_arsia.is_some()
+    }
+
+    fn is_mantle_skadi_active_at_timestamp(&self, timestamp: u64) -> bool {
+        self.mantle_at(timestamp)
+    }
+
+    fn is_mantle_limb_active_at_timestamp(&self, timestamp: u64) -> bool {
+        self.mantle_at(timestamp)
+    }
+
+    fn is_mantle_arsia_active_at_timestamp(&self, timestamp: u64) -> bool {
+        self.mantle_at(timestamp)
+    }
 }
 
 /// Fixed refunds that a block producer proposes, by transaction index. `growing` adds that much
@@ -235,7 +287,7 @@ pub enum Mode {
 /// A block and the state before it.
 #[derive(Clone, Debug)]
 pub struct BlockCase {
-    pub chain: OpChainHardforks,
+    pub chain: TestChain,
     pub number: u64,
     pub timestamp: u64,
     pub parent_timestamp: u64,
@@ -265,7 +317,7 @@ pub const BEACON_ROOT: B256 = B256::repeat_byte(0x22);
 
 impl BlockCase {
     /// Block `number` at `timestamp` on `chain`, two seconds after its parent.
-    pub const fn new(chain: OpChainHardforks, number: u64, timestamp: u64) -> Self {
+    pub const fn new(chain: TestChain, number: u64, timestamp: u64) -> Self {
         Self {
             chain,
             number,
@@ -310,6 +362,12 @@ impl BlockCase {
 
     fn no_user_tx_activation_block(&self) -> bool {
         self.chain.is_no_user_tx_activation_block(self.parent_timestamp, self.timestamp)
+    }
+
+    /// `[MANTLE]` Whether the block is compared with the reference: whether its spec is one of
+    /// the `COMPARED_SPECS`.
+    pub fn compared(&self) -> bool {
+        compared(op_evm2::env::spec_by_timestamp_after_bedrock(&self.chain, self.timestamp))
     }
 
     /// A compact description of the block for failure messages.
@@ -1509,11 +1567,18 @@ pub fn count_only_committed_post_exec_txs(case: &BlockCase, oracle: &mut Run) {
     }
 }
 
+/// `[MANTLE]` The run that `case` is judged by: the reference's on a compared block, see
+/// [`BlockCase::compared`], and otherwise `op-evm2`'s own, which then only has to agree with
+/// itself.
+pub fn reference(case: &BlockCase) -> Run {
+    if case.compared() { run_oracle(case) } else { run_new(case) }
+}
+
 /// Runs `case` on both executors and returns the runs, or what differs between them. If they
 /// agree, the state updates of `op-evm2` must agree with them too. The run of the reference
 /// counts only committed post-exec transactions, see [`count_only_committed_post_exec_txs`].
 pub fn compare(case: &BlockCase) -> Result<(Run, Run), String> {
-    let (new, mut oracle) = (run_new(case), run_oracle(case));
+    let (new, mut oracle) = (run_new(case), reference(case));
     count_only_committed_post_exec_txs(case, &mut oracle);
     let mut differences = diff(&new, &oracle);
     if differences.is_empty() {

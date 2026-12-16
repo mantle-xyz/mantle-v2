@@ -27,6 +27,9 @@ pub fn spec_by_timestamp_after_bedrock(chain_spec: impl OpHardforks, timestamp: 
     check_forks! {
         is_lagoon_active_at_timestamp => LAGOON,
         is_karst_active_at_timestamp => KARST,
+        // [MANTLE] Jovian is active with Arsia, so Arsia goes before it. Mantle's forks before
+        // Arsia are not implemented here.
+        is_mantle_arsia_active_at_timestamp => ARSIA,
         is_jovian_active_at_timestamp => JOVIAN,
         is_isthmus_active_at_timestamp => ISTHMUS,
         is_holocene_active_at_timestamp => HOLOCENE,
@@ -140,7 +143,11 @@ pub struct NextBlockEnvAttributes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{precompiles::op_precompiles, spec::tests::FORK_CHRONOLOGY, test_utils::hardforks};
+    use crate::{
+        precompiles::op_precompiles,
+        spec::tests::FORK_CHRONOLOGY,
+        test_utils::{MantleChain, hardforks},
+    };
     use alloy_consensus::Header;
     use alloy_eips::eip7825::MAX_TX_GAS_LIMIT_OSAKA;
     use alloy_op_hardforks::{ForkCondition, OpChainHardforks, OpHardfork};
@@ -161,6 +168,21 @@ mod tests {
     #[case(OpHardfork::Lagoon, OpSpecId::LAGOON)]
     fn spec_is_the_active_fork(#[case] fork: OpHardfork, #[case] spec: OpSpecId) {
         assert_eq!(spec_by_timestamp_after_bedrock(hardforks(fork, &[]), 0), spec);
+    }
+
+    /// `[MANTLE]` A Mantle chain runs Arsia from its activation, where Canyon through Jovian
+    /// activate with it.
+    #[test]
+    fn mantle_chain_runs_arsia_from_its_activation() {
+        let aligned: Vec<_> = OpHardfork::VARIANTS
+            .iter()
+            .filter(|&&fork| (OpHardfork::Canyon..=OpHardfork::Jovian).contains(&fork))
+            .map(|&fork| (fork, 1_000))
+            .collect();
+        let chain = MantleChain { op: hardforks(OpHardfork::Regolith, &aligned), arsia: 1_000 };
+
+        assert_eq!(spec_by_timestamp_after_bedrock(&chain, 999), OpSpecId::REGOLITH);
+        assert_eq!(spec_by_timestamp_after_bedrock(&chain, 1_000), OpSpecId::ARSIA);
     }
 
     /// A chain with the forks of the chronology up to `last`, the fork at `idx` at the timestamp
