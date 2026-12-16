@@ -12,7 +12,6 @@
 !/packages/contracts-bedrock
 !/op-conductor
 !/op-node
-!/op-preimage
 !/op-proposer
 !/op-service
 !/op-supervisor
