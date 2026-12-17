@@ -40,6 +40,8 @@ use op_alloy_consensus::{
 mod canyon;
 use canyon::{CREATE_2_DEPLOYER_ADDRESS, CREATE_2_DEPLOYER_CODE, CREATE_2_DEPLOYER_CODE_HASH};
 
+mod hoodi_bvm_upgrade;
+
 mod error;
 pub use error::{OpBlockExecutionError, is_invalid_payload_error};
 
@@ -80,12 +82,15 @@ struct ForkRules {
     jovian: bool,
     /// `[MANTLE]` Whether the spec is Mantle's, see [`OpSpecId::is_mantle`].
     mantle: bool,
+    /// `[MANTLE]` Whether the block is the first of `HoodiBvmUpgrade` on Mantle Hoodi, which
+    /// writes the code of `BVM_ETH` and `LegacyERC20MNT`.
+    hoodi_bvm_upgrade: bool,
 }
 
 impl ForkRules {
     /// Returns the rules of a block at `timestamp` that executes with `spec`. The chain's
     /// hardforks only tell whether the block is the first of a fork, which `spec` cannot.
-    fn new(spec: OpSpecId, chain_spec: impl OpHardforks, timestamp: u64) -> Self {
+    fn new(spec: OpSpecId, chain_spec: impl OpHardforks, chain_id: u64, timestamp: u64) -> Self {
         let has = |fork| spec.is_enabled_in(fork);
         let eth_spec = spec.into_eth_spec();
         let canyon = has(OpSpecId::CANYON);
@@ -103,6 +108,11 @@ impl ForkRules {
             prague: eth_spec.enables(SpecId::PRAGUE),
             jovian: has(OpSpecId::JOVIAN),
             mantle,
+            hoodi_bvm_upgrade: hoodi_bvm_upgrade::is_activation_block(
+                &chain_spec,
+                chain_id,
+                timestamp,
+            ),
         }
     }
 }
@@ -157,10 +167,15 @@ impl<X: AsOpTx> core::fmt::Debug for OpBlockExecutor<'_, X> {
 impl<'a, X: AsOpTx> OpBlockExecutor<'a, X> {
     /// Creates the executor of the block that `evm` is built for, on the chain with the
     /// hardforks `chain_spec`. The rules of the block follow the spec of `evm`, and only whether
-    /// the block is the first of Canyon follows `chain_spec`.
+    /// the block is the first of Canyon follows `chain_spec`. `[MANTLE]` So does whether it is the
+    /// first of `HoodiBvmUpgrade`, on the chain of the EVM's chain id.
     pub fn new(evm: OpEvm<'a, X>, ctx: OpBlockExecutionCtx, chain_spec: impl OpHardforks) -> Self {
-        let rules =
-            ForkRules::new(evm.config_spec_id(), chain_spec, evm.block().timestamp.saturating_to());
+        let rules = ForkRules::new(
+            evm.config_spec_id(),
+            chain_spec,
+            evm.version().chain_id,
+            evm.block().timestamp.saturating_to(),
+        );
         let post_exec = PostExecState::new(ctx.post_exec_mode.clone());
         Self {
             evm,
@@ -363,6 +378,21 @@ impl<'a, X: AsOpTx> OpBlockExecutor<'a, X> {
         after.code = Some(Bytecode::new_legacy(Bytes::from_static(&CREATE_2_DEPLOYER_CODE)));
         let mut state = PendingState::default();
         state.insert_account(CREATE_2_DEPLOYER_ADDRESS, before, Some(after));
+        self.commit_pending_state(&state);
+        Ok(())
+    }
+
+    /// `[MANTLE]` Sets the code of `BVM_ETH` and `LegacyERC20MNT`, which `HoodiBvmUpgrade` writes
+    /// in its first block on Mantle Hoodi, in one commit as alloy-op-evm does.
+    fn write_hoodi_bvm_predeploys(&mut self) -> Result<(), BlockExecutionError> {
+        let mut state = PendingState::default();
+        for (address, code_hash, code) in hoodi_bvm_upgrade::PREDEPLOYS {
+            let before = self.evm.read_account_info(&address).map_err(map_database_error)?;
+            let mut after = before.clone().unwrap_or_default();
+            after.code_hash = code_hash;
+            after.code = Some(Bytecode::new_legacy(Bytes::from_static(code)));
+            state.insert_account(address, before, Some(after));
+        }
         self.commit_pending_state(&state);
         Ok(())
     }
@@ -606,6 +636,8 @@ impl<'a, X: AsOpTx> BlockExecutor for OpBlockExecutor<'a, X> {
     /// Makes the EIP-2935 call before the EIP-4788 call, the reverse of upstream, with
     /// upstream's conditions for each, and then deploys the create2 deployer in the first block
     /// of Canyon. Re-check the conditions of both calls.
+    ///
+    /// `[MANTLE]` Last, writes the code of `HoodiBvmUpgrade` in its first block on Mantle Hoodi.
     fn apply_pre_execution_changes(&mut self) -> Result<(), BlockExecutionError> {
         self.check_post_exec_payload()?;
         let is_genesis = self.block_number() == 0;
@@ -631,6 +663,9 @@ impl<'a, X: AsOpTx> BlockExecutor for OpBlockExecutor<'a, X> {
 
         if self.rules.canyon_transition {
             self.deploy_create2_deployer()?;
+        }
+        if self.rules.hoodi_bvm_upgrade {
+            self.write_hoodi_bvm_predeploys()?;
         }
         Ok(())
     }

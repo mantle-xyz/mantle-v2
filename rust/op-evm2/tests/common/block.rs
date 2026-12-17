@@ -23,7 +23,8 @@ use alloy_op_evm::{
     },
 };
 use alloy_op_hardforks::{
-    EthereumHardforks, ForkCondition, OpChainHardforks, OpHardfork, OpHardforks,
+    EthereumHardforks, ForkCondition, MANTLE_HOODI_CHAIN_ID, OpChainHardforks, OpHardfork,
+    OpHardforks,
 };
 use alloy_primitives::{Address, B256, Bytes, KECCAK256_EMPTY, U256, keccak256};
 use core::any::Any;
@@ -78,7 +79,7 @@ pub fn hardforks(genesis: OpHardfork, scheduled: &[(OpHardfork, u64)]) -> TestCh
         };
         (fork, condition)
     }));
-    TestChain { op, mantle_arsia: None }
+    TestChain { op, chain_id: CHAIN_ID, mantle_arsia: None, hoodi_bvm_upgrade: None }
 }
 
 /// `[MANTLE]` A Mantle chain at Arsia from genesis: Canyon through Jovian activate with Arsia, and
@@ -98,12 +99,26 @@ pub fn mantle_arsia_at(timestamp: u64) -> TestChain {
     TestChain { mantle_arsia: Some(timestamp), ..hardforks(OpHardfork::Regolith, &aligned) }
 }
 
+/// `[MANTLE]` Mantle Hoodi at Arsia from genesis, on which `HoodiBvmUpgrade` activates at
+/// `timestamp`.
+pub fn mantle_hoodi_bvm_upgrade_at(timestamp: u64) -> TestChain {
+    TestChain {
+        chain_id: MANTLE_HOODI_CHAIN_ID,
+        hoodi_bvm_upgrade: Some(timestamp),
+        ..mantle_arsia()
+    }
+}
+
 /// An OP chain, or a Mantle chain from `mantle_arsia` on.
 #[derive(Clone, Debug)]
 pub struct TestChain {
     pub op: OpChainHardforks,
+    /// `[MANTLE]` The chain id of the EVM, which tells Mantle Hoodi.
+    pub chain_id: u64,
     /// `[MANTLE]` When Skadi, Limb and Arsia are active on a Mantle chain.
     pub mantle_arsia: Option<u64>,
+    /// `[MANTLE]` When `HoodiBvmUpgrade` is active, on Mantle Hoodi.
+    pub hoodi_bvm_upgrade: Option<u64>,
 }
 
 impl TestChain {
@@ -137,6 +152,10 @@ impl OpHardforks for TestChain {
 
     fn is_mantle_arsia_active_at_timestamp(&self, timestamp: u64) -> bool {
         self.mantle_at(timestamp)
+    }
+
+    fn is_mantle_hoodi_bvm_upgrade_active_at_timestamp(&self, timestamp: u64) -> bool {
+        self.hoodi_bvm_upgrade.is_some_and(|upgrade| timestamp >= upgrade)
     }
 }
 
@@ -894,7 +913,7 @@ fn oracle_seen(
 pub fn run_oracle_with<F: PostExecRefundPolicyFactory>(case: &BlockCase, factory: F) -> Run {
     let mut db = oracle_db(&case.state);
     let header = case.header();
-    let env = alloy_op_evm::evm_env_for_op_block(&header, &case.chain, CHAIN_ID);
+    let env = alloy_op_evm::evm_env_for_op_block(&header, &case.chain, case.chain.chain_id);
     let evm = OpEvmFactory::<alloy_op_evm::OpTx, F>::new(factory).create_evm(&mut db, env);
     let ctx = alloy_op_evm::OpBlockExecutionCtx {
         parent_hash: PARENT_HASH,
@@ -1182,7 +1201,7 @@ fn new_seen(tx_gas_used: u64, state: TxStateChanges<'_>, accounts: [Address; 5])
 /// refunds of its mode, if any.
 pub fn new_executor(case: &BlockCase) -> op_evm2::OpBlockExecutor<'static> {
     let header = case.header();
-    let env = OpEvmEnv::for_block(&header, &case.chain, CHAIN_ID);
+    let env = OpEvmEnv::for_block(&header, &case.chain, case.chain.chain_id);
     let evm = env.into_evm(new_db(&case.state), op_precompiles);
     let ctx = OpBlockExecutionCtx {
         parent_hash: PARENT_HASH,
