@@ -1389,7 +1389,8 @@ fn modexp_pricing_per_fork() {
     let cheap = modexp(&[3], &[5], &[7]);
     let base_1025 = modexp_raw(U256::from(1025), U256::from(1), U256::from(1), &[2, 3, 5]);
     for spec in COMPARED_SPECS {
-        let osaka = spec.is_enabled_in(OpSpecId::KARST);
+        // [MANTLE] Mantle's specs have Osaka's MODEXP.
+        let osaka = spec.is_enabled_in(OpSpecId::KARST) || spec.is_mantle();
         let cost = reference(spec, MODEXP, &cheap, u64::MAX).unwrap().unwrap().0;
         assert_eq!(cost, if osaka { 500 } else { 200 }, "{spec:?}");
         let result = reference(spec, MODEXP, &base_1025, u64::MAX).unwrap();
@@ -1428,7 +1429,8 @@ fn p256verify_pricing_per_fork() {
         let result = reference(spec, P256VERIFY, &P256_VALID[0], u64::MAX);
         let expected = if !spec.is_enabled_in(OpSpecId::FJORD) {
             None
-        } else if spec.is_enabled_in(OpSpecId::KARST) {
+        } else if spec.is_enabled_in(OpSpecId::KARST) || spec.is_mantle() {
+            // [MANTLE] Mantle's specs have Osaka's P256VERIFY.
             Some(6900)
         } else {
             Some(3450)
@@ -1483,7 +1485,9 @@ impl Limited {
     }
 
     fn accepts(&self, spec: OpSpecId, size: usize) -> bool {
-        size.is_multiple_of(self.element) && self.limit(spec).is_none_or(|limit| size <= limit)
+        // [MANTLE] Mantle's specs have no input size limit.
+        size.is_multiple_of(self.element) &&
+            (spec.is_mantle() || self.limit(spec).is_none_or(|limit| size <= limit))
     }
 }
 

@@ -202,6 +202,10 @@ pub(super) fn execute<X: AsOpTx>(
         result.total_gas_spent =
             if tx.is_system_transaction && result.status { 0 } else { tx.gas_limit };
     }
+    // [MANTLE] A deposit gets no gas refund, as in op-geth.
+    if mantle {
+        result.refunded = 0;
+    }
     // [MANTLE] A deposit that reverts or halts in execution is failed, but keeps the state before
     // execution, the BVM_ETH mint and transfer with their logs, as op-geth does. Like op-revm,
     // which reports it as a halt, it returns no output.

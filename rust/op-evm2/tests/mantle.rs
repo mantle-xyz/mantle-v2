@@ -1,6 +1,7 @@
 //! `[MANTLE]` Mantle's rules on the compared specs, against the reference: the `BVM_ETH` of a
 //! deposit, the checks that op-geth makes before it executes a deposit, the deposits that fail
-//! before or in execution, and the fees, which the token ratio of `GasOracle` scales.
+//! before or in execution, the gas refund that a deposit does not get, and the fees, which the
+//! token ratio of `GasOracle` scales.
 mod common;
 
 use alloy_consensus::TxEip1559;
@@ -236,6 +237,21 @@ fn execution_finds_bvm_eth_cold() {
         };
 
         assert_eq!(gas_left(7), gas_left(0), "{spec:?}");
+    }
+}
+
+/// A deposit gets no gas refund, as in op-geth.
+#[test]
+fn deposit_gets_no_gas_refund() {
+    // Clear slot 0, which earns a refund.
+    let code = bytes!("600060005500");
+    for spec in COMPARED_SPECS {
+        let mut scenario = scenario(spec, deposit(TxKind::Call(TARGET), 0, None), 0, code.clone());
+        scenario.state.get_mut(&TARGET).unwrap().storage.insert(U256::ZERO, U256::from(1));
+        let run = assert_parity_run(&scenario);
+
+        assert_eq!(run.outcome.executed().status, Status::Success, "{spec:?}");
+        assert_eq!(run.result.as_ref().expect("the deposit executes").refunded, 0);
     }
 }
 
