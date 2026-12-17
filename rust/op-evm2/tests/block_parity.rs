@@ -21,8 +21,8 @@ use alloy_signer_local::PrivateKeySigner;
 use block::{
     BASE_FEE, BENEFICIARY, BlockCase, CHAIN_ID, Failure, FailureKind, MISSING_POST_EXEC_TX, Mode,
     Refunds, Run, TestChain, TxRun, assert_block_parity, compare, diff, hardforks, mantle_arsia,
-    payload, post_exec_tx, reference, run_new, run_new_hooked, run_oracle, state_after,
-    state_after_updates,
+    mantle_arsia_at, payload, post_exec_tx, reference, run_new, run_new_hooked, run_oracle,
+    state_after, state_after_updates,
 };
 use common::{Account, Invalid, State};
 use evm2::{
@@ -515,6 +515,21 @@ fn every_fork_boundary_runs_a_mixed_block() {
     for ((fork, timestamp, probes), (name, run)) in keys.into_iter().zip(assert_all(cases)) {
         assert!(run.failures().is_empty(), "{name}: {:?}", run.failures());
         check_fork_features(fork, timestamp, &run, probes);
+    }
+}
+
+/// `[MANTLE]` On Mantle, Canyon through Jovian activate with Arsia. The last block before it, its
+/// activation block, of deposits only, and the block after it run like the reference: no block
+/// deploys the create2 deployer, and no deposit receipt carries a version.
+#[test]
+fn mantle_arsia_boundary_runs_a_mixed_block() {
+    let cases = POSITIONS.map(|(position, timestamp)| {
+        (format!("Arsia {position}"), mixed_block(mantle_arsia_at(ACTIVATION), timestamp))
+    });
+    for (name, run) in assert_all(cases) {
+        assert!(run.failures().is_empty(), "{name}: {:?}", run.failures());
+        assert!(run.account(CREATE_2_DEPLOYER).is_none(), "{name}");
+        assert_eq!(deposit_receipt(&run, 0).deposit_receipt_version, None, "{name}");
     }
 }
 
