@@ -17,7 +17,10 @@ use evm2::{
 use op_alloy_consensus::{POST_EXEC_TX_TYPE_ID, SDMGasEntry, TxDeposit, build_post_exec_tx};
 use op_evm2::{
     DepositFailure, L1BlockInfo, OpEvmTypes, OpSpecId, OpTx, OpTypedTx, OpVersion, PaymentOverflow,
-    constants::{BASE_FEE_RECIPIENT, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
+    constants::{
+        BASE_FEE_RECIPIENT, GAS_ORACLE_CONTRACT, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT,
+        OPERATOR_FEE_RECIPIENT, TOKEN_RATIO_SLOT,
+    },
     op_evm, op_precompiles,
     transaction::encoded_tx_da_footprint,
 };
@@ -71,12 +74,19 @@ const fn failed_deposit(run: &Evm2Run) -> Option<DepositFailure> {
 /// The L1 fee parameters that `scenario` has in the `L1Block` contract.
 fn l1_block_info(scenario: &Scenario) -> L1BlockInfo {
     let storage = &scenario.state[&L1_BLOCK_CONTRACT].storage;
-    L1BlockInfo::try_fetch(
+    let mut info = L1BlockInfo::try_fetch(
         |slot| Ok::<_, Infallible>(storage.get(&slot).copied().unwrap_or_default()),
         U256::from(scenario.block.number),
         scenario.spec,
     )
-    .unwrap()
+    .unwrap();
+    // [MANTLE] As the EVM reads it on Mantle's specs.
+    if scenario.spec.is_mantle() {
+        let gas_oracle = scenario.state.get(&GAS_ORACLE_CONTRACT);
+        let ratio = gas_oracle.and_then(|account| account.storage.get(&TOKEN_RATIO_SLOT));
+        info.token_ratio = ratio.copied().unwrap_or_default();
+    }
+    info
 }
 
 fn balance(outcome: &Outcome, address: Address) -> U256 {
@@ -1050,6 +1060,8 @@ fn sender_who_can_pay_gas_but_not_the_l1_fee_is_rejected() {
         scenario.set_l1_block_slot(U256::from(1), U256::from(1_000_000));
         scenario.set_l1_block_slot(U256::from(6), U256::from(1_000_000));
         scenario.set_l1_block_slot(U256::from(3), U256::from(1_000_000) << 96);
+        // [MANTLE] With a token ratio of 1, Mantle's L1 data fee is the OP fee.
+        scenario.set_token_ratio(U256::from(1));
         let l1_fee = l1_block_info(&scenario).calculate_tx_l1_cost(&scenario.encoded, spec);
         assert!(!l1_fee.is_zero(), "{spec:?}");
         let max_gas_fee = U256::from(GAS_LIMIT * 10);
@@ -1194,6 +1206,8 @@ fn unfunded_sender_executes_without_fee_charge() {
         scenario.set_l1_block_slot(U256::from(1), U256::from(1_000_000));
         scenario.set_l1_block_slot(U256::from(6), U256::from(1_000_000));
         scenario.set_l1_block_slot(U256::from(3), U256::from(1_000_000) << 96);
+        // [MANTLE] With a token ratio of 1, Mantle's L1 data fee is the OP fee.
+        scenario.set_token_ratio(U256::from(1));
         scenario.checks.balance = false;
         scenario.checks.fee_charge = false;
 
@@ -1223,6 +1237,8 @@ fn without_balance_check_the_sender_is_topped_up_to_the_value_but_must_pay_op_fe
         scenario.set_l1_block_slot(U256::from(1), U256::from(1_000_000));
         scenario.set_l1_block_slot(U256::from(6), U256::from(1_000_000));
         scenario.set_l1_block_slot(U256::from(3), U256::from(1_000_000) << 96);
+        // [MANTLE] With a token ratio of 1, Mantle's L1 data fee is the OP fee.
+        scenario.set_token_ratio(U256::from(1));
         assert_eq!(assert_parity(&scenario).invalid(), &Invalid::Funds, "{spec:?}");
     }
 }
