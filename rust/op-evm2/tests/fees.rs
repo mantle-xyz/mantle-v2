@@ -6,8 +6,11 @@ use common::{COMPARED_SPECS, revm_spec};
 use op_alloy_consensus::{DEPOSIT_TX_TYPE_ID, POST_EXEC_TX_TYPE_ID};
 use op_evm2::{
     L1BlockInfo, OpSpecId,
-    constants::L1_BLOCK_CONTRACT,
-    transaction::{encoded_tx_da_footprint, estimate_tx_compressed_size},
+    constants::{GAS_ORACLE_CONTRACT, L1_BLOCK_CONTRACT, TOKEN_RATIO_SLOT},
+    transaction::{
+        encoded_tx_da_footprint, estimate_tx_compressed_size,
+        estimate_tx_compressed_size_with_delta,
+    },
 };
 use op_revm::OpSpecId as RevmOpSpecId;
 use proptest::prelude::*;
@@ -93,6 +96,9 @@ proptest! {
         gas_used in any::<u64>(),
         block in any::<u64>(),
         da_footprint_gas_scalar in prop_oneof![any::<u16>().prop_map(u64::from), any::<u64>()],
+        // [MANTLE] The `GasOracle` token ratio, and the FastLZ delta of an RPC estimate.
+        token_ratio in slot(),
+        fastlz_delta in prop_oneof![Just(0u64), Just(80u64), any::<u64>()],
     ) {
         let gas_used = gas_used % gas_limit.saturating_add(1).max(1);
         let block = U256::from(block);
@@ -100,10 +106,14 @@ proptest! {
         for (index, value) in slots.iter().enumerate() {
             db.insert_account_storage(L1_BLOCK_CONTRACT, U256::from(index), *value).unwrap();
         }
+        db.insert_account_storage(GAS_ORACLE_CONTRACT, TOKEN_RATIO_SLOT, token_ratio).unwrap();
         let storage = |slot: U256| Ok::<_, Infallible>(slots[slot.to::<usize>()]);
 
-        let info = L1BlockInfo::try_fetch(storage, block, spec).unwrap();
+        let mut info = L1BlockInfo::try_fetch(storage, block, spec).unwrap();
+        // [MANTLE] As the EVM reads it next to the `L1Block` slots.
+        info.token_ratio = token_ratio;
         let mut revm = op_revm::L1BlockInfo::try_fetch(&mut db, block, revm_spec(spec)).unwrap();
+        prop_assert_eq!(info.token_ratio, revm.token_ratio);
         prop_assert_eq!(info.l2_block, revm.l2_block);
         prop_assert_eq!(info.l1_base_fee, revm.l1_base_fee);
         prop_assert_eq!(info.l1_fee_overhead, revm.l1_fee_overhead);
@@ -126,6 +136,10 @@ proptest! {
             revm.calculate_tx_l1_cost(&input, revm_spec)
         );
         revm.clear_tx_l1_cost();
+        prop_assert_eq!(
+            info.calculate_tx_l1_cost_for_estimate(&input, spec, fastlz_delta),
+            revm.calculate_tx_l1_cost_for_estimate(&input, revm_spec, fastlz_delta)
+        );
         let limit = U256::from(gas_limit);
         // [MANTLE] op-revm's handler charges the operator fee from Arsia, always with Jovian's
         // formula, so its `operator_fee_charge` takes no spec.
@@ -146,6 +160,10 @@ proptest! {
         prop_assert_eq!(
             estimate_tx_compressed_size(&input),
             op_revm::transaction::estimate_tx_compressed_size(&input)
+        );
+        prop_assert_eq!(
+            estimate_tx_compressed_size_with_delta(&input, fastlz_delta),
+            op_revm::transaction::estimate_tx_compressed_size_with_delta(&input, fastlz_delta)
         );
         prop_assert_eq!(
             encoded_tx_da_footprint(&input, da_footprint_gas_scalar),

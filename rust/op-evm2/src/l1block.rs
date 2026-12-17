@@ -9,7 +9,7 @@ use crate::{
         OPERATOR_FEE_CONSTANT_OFFSET, OPERATOR_FEE_JOVIAN_MULTIPLIER, OPERATOR_FEE_SCALAR_DECIMAL,
         OPERATOR_FEE_SCALAR_OFFSET, OPERATOR_FEE_SCALARS_SLOT,
     },
-    transaction::estimate_tx_compressed_size,
+    transaction::{estimate_tx_compressed_size, estimate_tx_compressed_size_with_delta},
 };
 use alloy_primitives::U256;
 use op_alloy_consensus::DEPOSIT_TX_TYPE_ID;
@@ -44,6 +44,10 @@ pub struct L1BlockInfo {
     pub da_footprint_gas_scalar: Option<u16>,
     /// True if Ecotone is activated, but the L1 fee scalars have not yet been set.
     pub empty_ecotone_scalars: bool,
+    /// `[MANTLE]` The token ratio of the `GasOracle` contract, the price of ETH in MNT, which
+    /// scales the L1 data fee on Mantle's specs. The EVM reads it with the other parameters; a
+    /// caller that computes Mantle's L1 data fee by itself sets it.
+    pub token_ratio: U256,
 }
 
 impl L1BlockInfo {
@@ -184,6 +188,22 @@ impl L1BlockInfo {
         self.tx_l1_cost_of(tx.encoded(), || tx.estimated_compressed_size(), spec_id)
     }
 
+    /// `[MANTLE]` Returns the L1 data fee that an RPC estimate charges the transaction with
+    /// EIP-2718 encoding `input`: [`Self::calculate_tx_l1_cost`] with `fastlz_delta` added to
+    /// its `FastLZ` length, see [`estimate_tx_compressed_size_with_delta`].
+    pub fn calculate_tx_l1_cost_for_estimate(
+        &self,
+        input: &[u8],
+        spec_id: OpSpecId,
+        fastlz_delta: u64,
+    ) -> U256 {
+        self.tx_l1_cost_of(
+            input,
+            || estimate_tx_compressed_size_with_delta(input, fastlz_delta),
+            spec_id,
+        )
+    }
+
     /// Returns the L1 data fee of the transaction with EIP-2718 encoding `input`, whose
     /// [`estimate_tx_compressed_size`] is `compressed_size`.
     fn tx_l1_cost_of(
@@ -194,6 +214,10 @@ impl L1BlockInfo {
     ) -> U256 {
         if is_fee_exempt(input) {
             U256::ZERO
+        } else if spec_id.is_mantle() {
+            // [MANTLE] Fjord's fee scaled by the token ratio, as op-revm's
+            // `calculate_tx_l1_cost_arsia` computes it.
+            self.calculate_tx_l1_cost_fjord(compressed_size).saturating_mul(self.token_ratio)
         } else if spec_id.is_enabled_in(OpSpecId::FJORD) {
             self.calculate_tx_l1_cost_fjord(compressed_size)
         } else if spec_id.is_enabled_in(OpSpecId::ECOTONE) {

@@ -1,7 +1,10 @@
 //! The OP Stack fees of the Ethereum transaction types.
 use crate::{
     AsOpTx, L1BlockInfo, OpEvm, OpEvmTypes, OpTxResult,
-    constants::{BASE_FEE_RECIPIENT, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
+    constants::{
+        BASE_FEE_RECIPIENT, GAS_ORACLE_CONTRACT, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT,
+        OPERATOR_FEE_RECIPIENT, TOKEN_RATIO_SLOT,
+    },
 };
 use alloy_consensus::Transaction;
 use alloy_primitives::{Address, U256};
@@ -61,11 +64,16 @@ impl<X: AsOpTx> TxHandlerHooks<OpEvmTypes<X>> for OpTxHandlerHooks {
             let state = host.state_mut();
             // An untracked read keeps the `L1Block` slots out of the transaction's warm set and
             // out of its state, which access lists are built from.
-            let info = L1BlockInfo::try_fetch(
+            let mut info = L1BlockInfo::try_fetch(
                 |slot| state.storage_slot_untracked(&L1_BLOCK_CONTRACT, &slot),
                 block_number,
                 spec,
             )?;
+            // [MANTLE] The token ratio of `GasOracle` scales the L1 data fee.
+            if spec.is_mantle() {
+                info.token_ratio =
+                    state.storage_slot_untracked(&GAS_ORACLE_CONTRACT, &TOKEN_RATIO_SLOT)?;
+            }
             host.ext_mut().l1_block_info = info;
         }
 
@@ -75,6 +83,11 @@ impl<X: AsOpTx> TxHandlerHooks<OpEvmTypes<X>> for OpTxHandlerHooks {
             info.operator_fee_charge(envelope.encoded(), U256::from(envelope.gas_limit()), spec);
         let op_fees = l1_cost.saturating_add(operator_fee);
         host.ext_mut().tx_l1_cost = l1_cost;
+        // [MANTLE] A transaction to `GasOracle` may set the token ratio, so the next transaction
+        // reads the parameters again, as op-revm does. This one keeps the ratio before it.
+        if spec.is_mantle() && envelope.to() == Some(GAS_ORACLE_CONTRACT) {
+            host.ext_mut().l1_block_info.l2_block = None;
+        }
 
         let has_fee_charge = host.feature(EvmFeatures::FEE_CHARGE);
         let has_balance_check = host.feature(EvmFeatures::BALANCE_CHECK);

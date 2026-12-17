@@ -33,6 +33,18 @@ fn compressed_size_estimate(fastlz_size: u32) -> u64 {
         .max(MIN_TX_SIZE_SCALED)
 }
 
+/// `[MANTLE]` Like [`estimate_tx_compressed_size`], with `fastlz_delta` added to the `FastLZ`
+/// length: an RPC estimate adds 80 for the signature of the unsigned transaction it estimates,
+/// as op-geth does.
+pub fn estimate_tx_compressed_size_with_delta(input: &[u8], fastlz_delta: u64) -> u64 {
+    // The formula of `compressed_size_estimate`, on a length that may not fit in 32 bits.
+    u64::from(flz_compress_len(input))
+        .saturating_add(fastlz_delta)
+        .saturating_mul(L1_COST_FASTLZ_COEF)
+        .saturating_sub(L1_COST_INTERCEPT)
+        .max(MIN_TX_SIZE_SCALED)
+}
+
 /// Computes a transaction's DA footprint from its EIP-2718 encoding, or zero for a deposit or
 /// post-exec transaction.
 ///

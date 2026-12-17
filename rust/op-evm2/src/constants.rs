@@ -71,3 +71,10 @@ pub const L1_BLOCK_CONTRACT: Address = address!("0x42000000000000000000000000000
 
 /// `[MANTLE]` The address of the `BVM_ETH` contract, the ERC-20 token of the ETH bridged to Mantle.
 pub const BVM_ETH: Address = address!("0xdEAddEaDdeadDEadDEADDEAddEADDEAddead1111");
+
+/// `[MANTLE]` The address of the `GasOracle` contract, which holds the token ratio.
+pub const GAS_ORACLE_CONTRACT: Address = address!("0x420000000000000000000000000000000000000F");
+
+/// `[MANTLE]` The `GasOracle` slot of the token ratio, the price of ETH in MNT that scales the L1
+/// data fee.
+pub const TOKEN_RATIO_SLOT: U256 = U256::ZERO;

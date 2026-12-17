@@ -10,7 +10,8 @@ use evm2::{
 };
 use op_evm2::{
     OpEvmTypes, OpSpecId, OpTx, OpTxResult, OpTypedTx, OpVersion, PaymentOverflow,
-    constants::L1_BLOCK_CONTRACT, op_evm, op_precompiles,
+    constants::{GAS_ORACLE_CONTRACT, L1_BLOCK_CONTRACT, TOKEN_RATIO_SLOT},
+    op_evm, op_precompiles,
 };
 use op_revm::{
     DefaultOp, OpBuilder, OpHaltReason, OpSpecId as RevmOpSpecId, OpTransaction,
@@ -171,6 +172,12 @@ impl Scenario {
     /// Sets a storage slot of the `L1Block` contract.
     pub fn set_l1_block_slot(&mut self, slot: U256, value: U256) {
         self.state.entry(L1_BLOCK_CONTRACT).or_default().storage.insert(slot, value);
+    }
+
+    /// `[MANTLE]` Sets the token ratio of the `GasOracle` contract, which scales the L1 data fee
+    /// on Mantle's specs.
+    pub fn set_token_ratio(&mut self, ratio: U256) {
+        self.state.entry(GAS_ORACLE_CONTRACT).or_default().storage.insert(TOKEN_RATIO_SLOT, ratio);
     }
 
     /// The transactions of a run that executes `earlier` before the scenario's own, in order.

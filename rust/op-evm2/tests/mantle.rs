@@ -1,14 +1,24 @@
-//! `[MANTLE]` Mantle's deposit rules on the compared specs, against the reference: the `BVM_ETH`
-//! of a deposit, the checks that op-geth makes before it executes a deposit, and the deposits
-//! that fail before or in execution.
+//! `[MANTLE]` Mantle's rules on the compared specs, against the reference: the `BVM_ETH` of a
+//! deposit, the checks that op-geth makes before it executes a deposit, the deposits that fail
+//! before or in execution, and the fees, which the token ratio of `GasOracle` scales.
 mod common;
 
+use alloy_consensus::TxEip1559;
 use alloy_primitives::{
     Address, B256, Bytes, Log, LogData, TxKind, U256, address, bytes, keccak256,
 };
-use common::{Account, COMPARED_SPECS, Evm2Run, Scenario, Status, assert_parity_run};
+use common::{
+    Account, COMPARED_SPECS, EarlierTx, Evm2Run, Scenario, Status, assert_parity_after,
+    assert_parity_run, run_evm2_after,
+};
 use op_alloy_consensus::TxDeposit;
-use op_evm2::{DepositFailure, OpSpecId, OpTypedTx, constants::BVM_ETH};
+use op_evm2::{
+    DepositFailure, OpSpecId, OpTypedTx,
+    constants::{
+        BVM_ETH, GAS_ORACLE_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT,
+        OPERATOR_FEE_SCALARS_SLOT,
+    },
+};
 
 const SENDER: Address = address!("0x00000000000000000000000000000000000000a1");
 const TARGET: Address = address!("0x00000000000000000000000000000000000000c1");
@@ -226,5 +236,137 @@ fn execution_finds_bvm_eth_cold() {
         };
 
         assert_eq!(gas_left(7), gas_left(0), "{spec:?}");
+    }
+}
+
+const DEPOSITOR: Address = address!("0x00000000000000000000000000000000000000d1");
+const FUNDS: U256 = U256::from_limbs([1_000_000_000_000_000_000, 0, 0, 0]);
+
+/// An EIP-1559 call of `to` from [`SENDER`] with `nonce`, `gas_limit` and `input`.
+fn user_tx(to: Address, nonce: u64, gas_limit: u64, input: Bytes) -> OpTypedTx {
+    OpTypedTx::Eip1559(TxEip1559 {
+        chain_id: 10,
+        nonce,
+        gas_limit,
+        max_fee_per_gas: 10,
+        max_priority_fee_per_gas: 2,
+        to: TxKind::Call(to),
+        input,
+        ..Default::default()
+    })
+}
+
+/// An encoding of 100 bytes that is not a deposit's, which the fees are computed from.
+fn encoded() -> Bytes {
+    [&[0x02][..], &[0xab; 99]].concat().into()
+}
+
+fn word(value: u64) -> Bytes {
+    U256::from(value).to_be_bytes::<32>().to_vec().into()
+}
+
+/// `tx` on `spec` from [`SENDER`], who has [`FUNDS`], at a base fee of 7, with an L1 base fee and
+/// an Ecotone scalar, and the token ratio `ratio`. `GasOracle` stores the first calldata word as
+/// the ratio, as `setTokenRatio` does.
+fn fee_scenario(spec: OpSpecId, tx: OpTypedTx, ratio: u64) -> Scenario {
+    let mut scenario = Scenario::new(spec, SENDER, tx);
+    scenario.block.basefee = 7;
+    scenario.encoded = encoded();
+    scenario.state.insert(SENDER, Account::with_balance(FUNDS));
+    scenario.set_l1_block_slot(U256::from(1), U256::from(1_000_000));
+    scenario.set_l1_block_slot(U256::from(3), U256::from(1_000_000) << 96);
+    scenario.state.insert(GAS_ORACLE_CONTRACT, Account::with_code(bytes!("600035600055")));
+    scenario.set_token_ratio(U256::from(ratio));
+    scenario
+}
+
+fn l1_fees(scenario: &Scenario, earlier: &[EarlierTx]) -> Vec<U256> {
+    assert_parity_after(scenario, earlier);
+    let runs = run_evm2_after(scenario, earlier);
+    runs.iter()
+        .map(|run| run.result.as_ref().map_or(U256::ZERO, |result| result.ext.l1_fee))
+        .collect()
+}
+
+/// The L1 data fee is Fjord's fee times the token ratio, and goes to the L1 fee vault.
+#[test]
+fn l1_data_fee_scales_with_the_token_ratio() {
+    for spec in COMPARED_SPECS {
+        let fee = |ratio| {
+            let scenario = fee_scenario(spec, user_tx(TARGET, 0, 50_000, Bytes::new()), ratio);
+            let run = assert_parity_run(&scenario);
+            let l1_fee = run.result.as_ref().expect("the call executes").ext.l1_fee;
+            let vault = run.outcome.executed().state.get(&L1_FEE_RECIPIENT);
+            assert_eq!(vault.map_or(U256::ZERO, |vault| vault.balance), l1_fee);
+            l1_fee
+        };
+
+        assert_eq!(fee(0), U256::ZERO, "{spec:?}");
+        assert!(!fee(1).is_zero(), "{spec:?}");
+        assert_eq!(fee(3_000), fee(1) * U256::from(3_000), "{spec:?}");
+    }
+}
+
+/// A transaction to `GasOracle` that sets the token ratio pays the ratio before it, and the next
+/// transaction of the block pays the new one: the transaction to `GasOracle` makes the EVM read
+/// the fee parameters again.
+#[test]
+fn token_ratio_set_in_a_block_applies_from_the_next_transaction() {
+    for spec in COMPARED_SPECS {
+        let set_ratio = EarlierTx {
+            caller: SENDER,
+            tx: user_tx(GAS_ORACLE_CONTRACT, 0, 100_000, word(5)),
+            encoded: encoded(),
+        };
+        let scenario = fee_scenario(spec, user_tx(TARGET, 1, 50_000, Bytes::new()), 1);
+
+        let fees = l1_fees(&scenario, &[set_ratio]);
+
+        assert!(!fees[0].is_zero(), "{spec:?}");
+        assert_eq!(fees[1], fees[0] * U256::from(5), "{spec:?}");
+    }
+}
+
+/// A token ratio that a deposit sets applies from the next block only: a deposit does not make
+/// the EVM read the fee parameters again.
+#[test]
+fn token_ratio_set_by_a_deposit_waits_for_the_next_block() {
+    for spec in COMPARED_SPECS {
+        let first = EarlierTx {
+            caller: SENDER,
+            tx: user_tx(TARGET, 0, 50_000, Bytes::new()),
+            encoded: encoded(),
+        };
+        let deposit = OpTypedTx::Deposit(TxDeposit {
+            from: DEPOSITOR,
+            input: word(5),
+            gas_limit: 100_000,
+            ..deposit(TxKind::Call(GAS_ORACLE_CONTRACT), 0, None)
+        });
+        let set_ratio = EarlierTx { caller: DEPOSITOR, tx: deposit, encoded: Bytes::new() };
+        let scenario = fee_scenario(spec, user_tx(TARGET, 1, 50_000, Bytes::new()), 1);
+
+        let fees = l1_fees(&scenario, &[first, set_ratio]);
+
+        assert_eq!(fees[2], fees[0], "{spec:?}");
+    }
+}
+
+/// The operator fee is Jovian's for the gas used, after a reservation for the gas limit, and goes
+/// to the operator fee vault.
+#[test]
+fn operator_fee_is_charged_for_the_gas_used() {
+    for spec in COMPARED_SPECS {
+        let mut scenario = fee_scenario(spec, user_tx(TARGET, 0, 100_000, Bytes::new()), 1);
+        // A scalar of 2 and a constant of 1000.
+        scenario
+            .set_l1_block_slot(OPERATOR_FEE_SCALARS_SLOT, (U256::from(2) << 64) | U256::from(1000));
+
+        let run = assert_parity_run(&scenario);
+
+        let executed = run.outcome.executed();
+        let operator_fee = U256::from(executed.gas_used * 2 * 100 + 1000);
+        assert_eq!(run.result.as_ref().unwrap().ext.operator_fee, operator_fee, "{spec:?}");
+        assert_eq!(executed.state[&OPERATOR_FEE_RECIPIENT].balance, operator_fee);
     }
 }
