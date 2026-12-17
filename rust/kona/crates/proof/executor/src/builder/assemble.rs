@@ -6,25 +6,26 @@ use crate::{
     util::{encode_holocene_eip_1559_params, encode_jovian_eip_1559_params},
 };
 use alloc::vec::Vec;
-use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, Header, Sealed, TxReceipt};
-use alloy_eips::{Encodable2718, eip7685::EMPTY_REQUESTS_HASH};
-use alloy_evm::{EvmFactory, block::BlockExecutionResult};
-use alloy_op_evm::block::receipt_builder::OpReceiptBuilder;
+use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, Eip2718EncodableReceipt, Header, Sealed, TxReceipt};
+use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
 use alloy_primitives::{B256, Sealable, U256, logs_bloom};
 use alloy_trie::EMPTY_ROOT_HASH;
 use kona_genesis::RollupConfig;
 use kona_mpt::{TrieHinter, ordered_trie_with_encoder};
 use kona_protocol::{OutputRoot, Predeploys};
+use op_alloy_consensus::OpReceipt;
 use op_alloy_rpc_types_engine::OpPayloadAttributes;
-use revm::{context::BlockEnv, database::BundleState};
+// [MANTLE] op-evm2's block environment and evm2's block changeset, in place of revm's.
+use evm2::{
+    block::{BlockExecutionResult, BundleState},
+    evm::env::BlockEnv,
+};
+use op_evm2::OpEvmTypes;
 
-impl<P, H, Evm, R> StatelessL2Builder<'_, P, H, Evm, R>
+impl<P, H, F> StatelessL2Builder<'_, P, H, F>
 where
     P: TrieDBProvider,
     H: TrieHinter,
-    Evm: EvmFactory,
-    R: OpReceiptBuilder,
-    R::Receipt: Encodable2718,
 {
     /// Seals the block executed from the given [`OpPayloadAttributes`] and [`BlockEnv`], returning
     /// the computed [Header].
@@ -32,8 +33,8 @@ where
         &mut self,
         attrs: &OpPayloadAttributes,
         parent_hash: B256,
-        block_env: &BlockEnv,
-        ex_result: &BlockExecutionResult<R::Receipt>,
+        block_env: &BlockEnv<OpEvmTypes>,
+        ex_result: &BlockExecutionResult<OpReceipt>,
         bundle: BundleState,
     ) -> ExecutorResult<Sealed<Header>> {
         let timestamp = block_env.timestamp.saturating_to::<u64>();
@@ -48,12 +49,7 @@ where
             |tx, buf| buf.put_slice(tx.as_ref()),
         )
         .root();
-        let receipts_root = compute_receipts_root(
-            self.factory.receipt_builder(),
-            &ex_result.receipts,
-            self.config,
-            timestamp,
-        );
+        let receipts_root = compute_receipts_root(&ex_result.receipts, self.config, timestamp);
         // [MANTLE] Skadi turns on the Shanghai/Cancun/Prague header shape ahead of the OP forks,
         // which `AlignOpWithMantle` pins to `mantle_arsia_time`
         // (`op-chain-ops/genesis/mantle_config.go::alignEthWithMantle` sets
@@ -127,7 +123,7 @@ where
             timestamp,
             mix_hash: attrs.payload_attributes.prev_randao,
             nonce: Default::default(),
-            base_fee_per_gas: Some(block_env.basefee),
+            base_fee_per_gas: Some(block_env.basefee.saturating_to()),
             blob_gas_used,
             excess_blob_gas: excess_blob_gas.and_then(|x| x.try_into().ok()),
             parent_beacon_block_root: attrs.payload_attributes.parent_beacon_block_root,
@@ -192,27 +188,21 @@ where
 
 /// Computes the receipts root from the given set of receipts.
 ///
-/// Generic over the receipt builder so non-OP receipt shapes (e.g. Celo's CIP-64 receipt) can
-/// plug in their own [`OpReceiptBuilder`]. From Regolith activation up to (but not including)
-/// Canyon activation, op-geth/op-erigon compute the receipts-trie root from a deposit-receipt
-/// encoding that omits the deposit nonce; this function reproduces that encoding by delegating
-/// nonce-stripping to [`OpReceiptBuilder::strip_deposit_nonce`], which OP Stack implementations
-/// override and other chains inherit as a no-op.
+/// From Regolith activation up to (but not including) Canyon activation, op-geth/op-erigon compute
+/// the receipts-trie root from a deposit-receipt encoding that omits the deposit nonce.
+/// `[MANTLE]` On op-evm2 the receipts are [`OpReceipt`]s and there is no receipt builder to
+/// delegate the stripping to (upstream's `OpReceiptBuilder::strip_deposit_nonce`): this function
+/// strips the nonce itself, on Mantle only.
 ///
 /// `[MANTLE]` On a Mantle chain the stripping is unconditional, so `_timestamp` is unused there.
 /// The parameter is kept to hold upstream's signature — a future Mantle fork that changes the
 /// receipt encoding will need it back, and keeping it avoids a gratuitous merge conflict on the
 /// next subtree sync.
-pub fn compute_receipts_root<R>(
-    receipt_builder: &R,
-    receipts: &[R::Receipt],
+pub fn compute_receipts_root(
+    receipts: &[OpReceipt],
     config: &RollupConfig,
     _timestamp: u64,
-) -> B256
-where
-    R: OpReceiptBuilder,
-    R::Receipt: Encodable2718,
-{
+) -> B256 {
     // [MANTLE] **Consensus.** Upstream gates deposit-nonce stripping on the OP Regolith..Canyon
     // window (`is_regolith_active(timestamp) && !is_canyon_active(timestamp)`). Mantle strips for
     // the chain's whole history instead.
@@ -249,27 +239,33 @@ where
             .iter()
             .cloned()
             .map(|mut receipt| {
-                receipt_builder.strip_deposit_nonce(&mut receipt);
+                if let OpReceipt::Deposit(deposit) = &mut receipt {
+                    deposit.deposit_nonce = None;
+                }
                 receipt
             })
             .collect::<Vec<_>>();
-
-        ordered_trie_with_encoder(receipts.as_ref(), |receipt, mut buf| {
-            receipt.encode_2718(&mut buf)
-        })
-        .root()
+        receipts_trie_root(&receipts)
     } else {
-        ordered_trie_with_encoder(receipts, |receipt, mut buf| receipt.encode_2718(&mut buf)).root()
+        receipts_trie_root(receipts)
     }
+}
+
+/// The root of the receipts trie: each receipt's EIP-2718 encoding with its logs bloom, as the
+/// receipt envelope encodes it.
+fn receipts_trie_root(receipts: &[OpReceipt]) -> B256 {
+    ordered_trie_with_encoder(receipts, |receipt, buf| {
+        receipt.eip2718_encode_with_bloom(&receipt.bloom(), buf)
+    })
+    .root()
 }
 
 #[cfg(test)]
 mod mantle_receipts_root_tests {
     use super::compute_receipts_root;
     use alloy_consensus::{Receipt, ReceiptWithBloom};
-    use alloy_op_evm::block::OpAlloyReceiptBuilder;
     use kona_genesis::{HardForkConfig, MantleHardForkConfig, RollupConfig};
-    use op_alloy_consensus::{OpDepositReceipt, OpReceiptEnvelope};
+    use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpReceiptEnvelope};
 
     /// A Mantle config whose Skadi and Arsia activations are far apart, so a timestamp-dependent
     /// gate cannot accidentally agree with an unconditional one.
@@ -292,15 +288,12 @@ mod mantle_receipts_root_tests {
         }
     }
 
-    fn deposit_receipt_with_nonce() -> OpReceiptEnvelope {
-        OpReceiptEnvelope::Deposit(ReceiptWithBloom::new(
-            OpDepositReceipt {
-                inner: Receipt { status: true.into(), cumulative_gas_used: 21_000, logs: vec![] },
-                deposit_nonce: Some(0xdead_beef),
-                deposit_receipt_version: None,
-            },
-            Default::default(),
-        ))
+    fn deposit_receipt_with_nonce() -> OpReceipt {
+        OpReceipt::Deposit(OpDepositReceipt {
+            inner: Receipt { status: true.into(), cumulative_gas_used: 21_000, logs: vec![] },
+            deposit_nonce: Some(0xdead_beef),
+            deposit_receipt_version: None,
+        })
     }
 
     /// `[MANTLE]` **Consensus regression guard for the pre-Skadi `receipts_root`.**
@@ -315,12 +308,11 @@ mod mantle_receipts_root_tests {
     #[test]
     fn mantle_strips_deposit_nonce_at_every_height() {
         let config = mantle_config();
-        let builder = OpAlloyReceiptBuilder::default();
         let receipts = [deposit_receipt_with_nonce()];
 
         // 0 and 39 are pre-Skadi, 40..99 is the `[Skadi, Arsia)` window, 100+ is post-Arsia.
         let roots = [0u64, 39, 40, 70, 99, 100, 1_000]
-            .map(|ts| compute_receipts_root(&builder, &receipts, &config, ts));
+            .map(|ts| compute_receipts_root(&receipts, &config, ts));
 
         assert!(
             roots.iter().all(|r| *r == roots[0]),
@@ -330,17 +322,24 @@ mod mantle_receipts_root_tests {
         // ...and it is the *stripped* encoding, not merely a consistent one. Build the same root
         // from a receipt that never carried a nonce and require equality.
         let mut stripped = deposit_receipt_with_nonce();
-        if let OpReceiptEnvelope::Deposit(d) = &mut stripped {
-            d.receipt.deposit_nonce = None;
+        if let OpReceipt::Deposit(d) = &mut stripped {
+            d.deposit_nonce = None;
         }
-        let stripped_root = compute_receipts_root(&builder, &[stripped], &config, 0);
+        let stripped_root = compute_receipts_root(&[stripped], &config, 0);
         assert_eq!(roots[0], stripped_root, "Mantle must strip the deposit nonce");
 
         // Negative control baked in: the un-stripped encoding is a *different* root, so the
         // assertion above is not vacuously true for this fixture.
+        // The envelope is the canonical receipt encoding, so the un-stripped root built from it
+        // also checks that `compute_receipts_root` encodes `OpReceipt` as the envelope does.
         let unstripped_root = {
             use alloy_eips::Encodable2718;
-            kona_mpt::ordered_trie_with_encoder(&receipts, |r, mut buf| r.encode_2718(&mut buf))
+            let envelopes = receipts.map(|receipt| {
+                let OpReceipt::Deposit(deposit) = receipt else { unreachable!() };
+                let bloom = alloy_primitives::logs_bloom(deposit.inner.logs.iter());
+                OpReceiptEnvelope::Deposit(ReceiptWithBloom::new(deposit, bloom))
+            });
+            kona_mpt::ordered_trie_with_encoder(&envelopes, |r, mut buf| r.encode_2718(&mut buf))
                 .root()
         };
         assert_ne!(

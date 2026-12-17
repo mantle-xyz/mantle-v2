@@ -1,18 +1,14 @@
 //! Test utilities for the `kona-hardforks` crate.
 
+use alloc::vec::Vec;
+use alloy_consensus::transaction::Recovered;
 use alloy_eips::Encodable2718;
-use alloy_primitives::{Address, B256, keccak256};
-use op_alloy_consensus::{OpTxType, TxDeposit};
-use op_revm::{DefaultOp, OpSpecId, transaction::deposit::DepositTransactionParts};
-use revm::{
-    Context, ExecuteCommitEvm, MainBuilder,
-    context::{
-        CfgEnv,
-        result::{ExecutionResult, Output},
-    },
-    database::{CacheDB, EmptyDB},
-    interpreter::Host,
-};
+use alloy_primitives::{Address, B256, U256, keccak256};
+// [MANTLE] Runs the upgrade deposits on evm2 through op-evm2, the executor of the node and of the
+// proof, in place of op-revm.
+use evm2::evm::{InMemoryDB, env::BlockEnv};
+use op_alloy_consensus::TxDeposit;
+use op_evm2::{OpEvmTypes, OpSpecId, OpTx, OpTypedTx, OpVersion, op_evm, op_precompiles};
 
 /// Runs an upgrade deposit transaction that deploys a contract in an in-memory EVM, and checks that
 /// the contract deploys to the expected address and with the expected codehash.
@@ -21,46 +17,26 @@ pub(crate) fn check_deployment_code(
     expected_address: Address,
     expected_code_hash: B256,
 ) {
-    let ctx = Context::op()
-        .with_cfg(CfgEnv::new_with_spec(OpSpecId::LAGOON))
-        .modify_tx_chained(|tx| {
-            // Deposit + OP meta
-            tx.deposit = DepositTransactionParts {
-                source_hash: deployment_tx.source_hash,
-                mint: Some(deployment_tx.mint),
-                is_system_transaction: deployment_tx.is_system_transaction,
-                // [MANTLE] BVM_ETH: TxDeposit.eth_value (u128) -> DepositTransactionParts
-                // .eth_value (Option<u128>), 0 meaning "no mint". Same convention as
-                // alloy-op-evm's `FromTxWithEncoded<TxDeposit>`.
-                eth_value: (deployment_tx.eth_value != 0).then_some(deployment_tx.eth_value),
-                eth_tx_value: deployment_tx.eth_tx_value,
-            };
-            tx.enveloped_tx = Some(deployment_tx.encoded_2718().into());
+    let from = deployment_tx.from;
+    let encoded = deployment_tx.encoded_2718().into();
+    let tx = Recovered::new_unchecked(OpTx::new(OpTypedTx::Deposit(deployment_tx), encoded), from);
 
-            // Base meta
-            tx.base.tx_type = OpTxType::Deposit as u8;
-            tx.base.caller = deployment_tx.from;
-            tx.base.kind = deployment_tx.to;
-            tx.base.value = deployment_tx.value;
-            tx.base.gas_limit = deployment_tx.gas_limit;
-            tx.base.data = deployment_tx.input;
-        })
-        .with_db(CacheDB::<EmptyDB>::default());
-    let mut evm = ctx.build_mainnet();
+    let mut db = InMemoryDB::default();
+    let block = BlockEnv::<OpEvmTypes> { gas_limit: U256::from(u64::MAX), ..Default::default() };
+    let mut evm = op_evm(OpVersion::new(OpSpecId::LAGOON, 1), block, &mut db, op_precompiles);
+    let executed = evm.transact(&tx).expect("Failed to run deployment transaction").detach();
+    assert!(executed.result.status, "Failed to deploy contract: {:?}", executed.result);
 
-    let res = evm.replay_commit().expect("Failed to run deployment transaction");
-
-    let address = match res {
-        ExecutionResult::Success { output: Output::Create(_, Some(address)), .. } => {
-            assert_eq!(address, expected_address, "Contract deployed to an unexpected address");
-            address
-        }
-        ExecutionResult::Success { output: Output::Create(_, None), .. } => {
-            panic!("Contract deployed to the zero address");
-        }
-        res => panic!("Failed to deploy contract: {res:?}"),
+    let deployed = executed
+        .pending_state
+        .account_changes()
+        .filter(|account| account.created)
+        .filter_map(|account| Some((account.address, account.code?.1.original_bytes())))
+        .collect::<Vec<_>>();
+    let [(address, code)] = deployed.as_slice() else {
+        panic!("Expected one deployed contract, got {deployed:?}");
     };
-
-    let code = evm.load_account_code(address).expect("Account does not exist");
-    assert_eq!(keccak256(code.as_ref()), expected_code_hash);
+    assert_ne!(*address, Address::ZERO, "Contract deployed to the zero address");
+    assert_eq!(*address, expected_address, "Contract deployed to an unexpected address");
+    assert_eq!(keccak256(code), expected_code_hash);
 }

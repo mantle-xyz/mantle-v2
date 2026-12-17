@@ -9,18 +9,16 @@ use crate::{
 };
 use alloy_consensus::{BlockHeader, Header};
 use alloy_eips::{calc_next_block_base_fee, eip1559::BaseFeeParams};
-use alloy_evm::{EvmEnv, EvmFactory, eth::NextEvmEnvAttributes};
-use alloy_op_evm::evm_env_for_op_next_block;
 use kona_genesis::RollupConfig;
 use kona_mpt::TrieHinter;
 use op_alloy_rpc_types_engine::OpPayloadAttributes;
-use op_revm::OpSpecId;
+// [MANTLE] op-evm2's block environment, in place of alloy-op-evm's `evm_env_for_op_next_block`.
+use op_evm2::{NextBlockEnvAttributes, OpEvmEnv};
 
-impl<P, H, Evm, R> StatelessL2Builder<'_, P, H, Evm, R>
+impl<P, H, F> StatelessL2Builder<'_, P, H, F>
 where
     P: TrieDBProvider,
     H: TrieHinter,
-    Evm: EvmFactory,
 {
     /// Returns the active [`EvmEnv`] for the executor.
     pub(crate) fn evm_env(
@@ -29,7 +27,7 @@ where
         payload_attrs: &OpPayloadAttributes,
         base_fee_params: &BaseFeeParams,
         min_base_fee: u64,
-    ) -> ExecutorResult<EvmEnv<OpSpecId>> {
+    ) -> ExecutorResult<OpEvmEnv> {
         let gas_limit = payload_attrs.gas_limit.ok_or(ExecutorError::MissingGasLimit)?;
         // [MANTLE] Pre-Arsia blocks inherit the parent's base fee instead of recomputing it.
         // Upstream recomputes unconditionally; the v1.7.0 refactor folded the old
@@ -43,19 +41,18 @@ where
                 .unwrap_or_default()
         };
 
-        // [MANTLE] The EIP-7825 exemption arrives through `evm_env_for_op_next_block`, which
-        // delegates to `alloy_op_evm::env::evm_env_for_op` and applies
-        // `OpSpecId::tx_gas_limit_cap_override` there. The proof executor must agree with the
-        // sequencer on this, or a block carrying a transaction above the cap proves invalid.
-        // Do not rebuild `CfgEnv` by hand here — that path would bypass the override.
-        Ok(evm_env_for_op_next_block(
+        // [MANTLE] The EIP-7825 exemption arrives through op-evm2's `OpVersion::new`, which lifts
+        // the transaction gas limit cap on Mantle's specs as op-revm's
+        // `tx_gas_limit_cap_override` did. The proof executor must agree with the sequencer on
+        // this, or a block carrying a transaction above the cap proves invalid. Do not build the
+        // `BlockEnv` by hand here — that path would bypass the spec resolution and the override.
+        Ok(OpEvmEnv::for_next_block(
             parent_header,
-            NextEvmEnvAttributes {
+            NextBlockEnvAttributes {
                 timestamp: payload_attrs.payload_attributes.timestamp,
                 suggested_fee_recipient: payload_attrs.payload_attributes.suggested_fee_recipient,
                 prev_randao: payload_attrs.payload_attributes.prev_randao,
                 gas_limit,
-                slot_number: None,
             },
             next_block_base_fee,
             self.config,

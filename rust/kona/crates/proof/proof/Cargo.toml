@@ -34,10 +34,6 @@ alloy-trie.workspace = true
 op-alloy-consensus.workspace = true
 op-alloy-rpc-types-engine = { workspace = true, features = ["serde"] }
 
-# Execution
-op-revm.workspace = true
-alloy-op-evm.workspace = true
-alloy-evm = { workspace = true }
 
 # General
 lru.workspace = true
@@ -68,8 +64,6 @@ rayon.workspace = true
 std = [
 	"alloy-consensus/std",
 	"alloy-eips/std",
-	"alloy-evm/std",
-	"alloy-op-evm/std",
 	"alloy-primitives/std",
 	"alloy-rlp/std",
 	"alloy-trie/std",
@@ -83,7 +77,6 @@ std = [
 	"kona-registry/std",
 	"op-alloy-consensus/std",
 	"op-alloy-rpc-types-engine/std",
-	"op-revm/std",
 	"serde/std",
 	"serde_json/std",
 	"spin/std",

@@ -23,6 +23,3 @@ pub mod eth;
 
 #[cfg(feature = "single")]
 pub mod single;
-
-#[cfg(feature = "interop")]
-pub mod interop;

@@ -5,7 +5,6 @@ use crate::{BlockBuildingOutcome, ExecutorResult, StatelessL2Builder, TrieDBProv
 // (Chain helpers for chain-id construction, URL parsing for the HTTP fetcher).
 use alloy_chains::Chain;
 use alloy_consensus::Header;
-use alloy_op_evm::OpEvmFactory;
 use alloy_primitives::{B256, Bytes, Sealable};
 use alloy_provider::{Provider, RootProvider, network::primitives::BlockTransactions};
 use alloy_rlp::Decodable;
@@ -65,14 +64,12 @@ pub async fn load_test_fixture(fixture_path: PathBuf) -> LoadedExecutorTestFixtu
 pub fn execute_loaded_fixture(
     loaded: LoadedExecutorTestFixture,
     sdm_active_override: Option<bool>,
-) -> ExecutorResult<BlockBuildingOutcome<op_alloy_consensus::OpReceiptEnvelope>> {
+) -> ExecutorResult<BlockBuildingOutcome<op_alloy_consensus::OpReceipt>> {
     let LoadedExecutorTestFixture { fixture_dir: _fixture_dir, fixture, provider } = loaded;
     let ExecutorTestFixture { rollup_config, parent_header, executing_payload, .. } = fixture;
 
     let mut executor = StatelessL2Builder::new(
         &rollup_config,
-        OpEvmFactory::<alloy_op_evm::OpTx>::default(),
-        alloy_op_evm::block::OpAlloyReceiptBuilder::default(),
         provider,
         NoopTrieHinter,
         parent_header.seal_slow(),
@@ -373,14 +370,8 @@ impl ExecutorTestFixtureCreator {
         // [MANTLE] Capture the block number before `self` is moved into the builder
         // so the failure branches below can still report which block failed.
         let block_number = self.block_number;
-        let mut executor = StatelessL2Builder::new(
-            &rollup_config,
-            OpEvmFactory::<alloy_op_evm::OpTx>::default(),
-            alloy_op_evm::block::OpAlloyReceiptBuilder::default(),
-            self,
-            NoopTrieHinter,
-            parent_header,
-        );
+        let mut executor =
+            StatelessL2Builder::new(&rollup_config, self, NoopTrieHinter, parent_header);
         // [MANTLE] Do not panic on a failed block execution (e.g. `InvalidChainId`,
         // validation errors). Record the failure and let the caller tally it so a
         // single bad block does not abort a multi-block run.

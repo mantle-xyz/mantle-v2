@@ -6,29 +6,60 @@
 
 use crate::{ExecutorError, ExecutorResult, TrieDB, TrieDBError, TrieDBProvider};
 use alloc::{string::ToString, vec::Vec};
-use alloy_consensus::{Header, Sealed, crypto::RecoveryError};
-use alloy_eips::Encodable2718;
-use alloy_evm::{
-    EvmFactory, FromRecoveredTx, FromTxWithEncoded, RecoveredTx,
-    block::{BlockExecutionResult, BlockExecutor, BlockExecutorFactory},
-};
-use alloy_op_evm::{
-    OpBlockExecutionCtx, OpBlockExecutorFactory, PostExecMode,
-    block::{OpTxEnv, receipt_builder::OpReceiptBuilder},
-};
+use alloy_consensus::{Header, Sealed, crypto::RecoveryError, transaction::Recovered};
 use alloy_op_hardforks::OpHardforks;
 use core::fmt::Debug;
+// [MANTLE] Block execution on evm2 through op-evm2, the executor mantle-xyz/reth runs, in place of
+// revm through op-revm and alloy-op-evm. op-evm2 carries Mantle's rules itself, so there is no
+// EVM factory or receipt builder to plug in: only the precompiles, which a zkVM program replaces
+// with accelerated ones.
+use evm2::{
+    block::{BlockExecutionResult, BlockExecutor},
+    evm::{Db, precompile::PrecompileProvider},
+};
 use kona_genesis::RollupConfig;
 use kona_mpt::TrieHinter;
 use op_alloy_consensus::{
-    OpTxEnvelope, parse_post_exec_payload_from_transactions, validate_post_exec_entry_count,
+    OpReceipt, parse_post_exec_payload_from_transactions, validate_post_exec_entry_count,
 };
 use op_alloy_rpc_types_engine::OpPayloadAttributes;
-use op_revm::OpSpecId;
-use revm::{
-    context::BlockEnv,
-    database::{State, states::bundle_state::BundleRetention},
+use op_evm2::{
+    OpBlockExecutionCtx, OpBlockExecutor, OpEvmTypes, OpSpecId, OpTx, PostExecMode, op_precompiles,
 };
+
+/// The precompiles of each [`OpSpecId`] that the [`StatelessL2Builder`] installs in its EVM.
+///
+/// Implemented for any `Fn(OpSpecId) -> P` where `P` is an evm2 [`PrecompileProvider`]: the
+/// default is [`op_evm2::op_precompiles`]; a zkVM program passes precompiles that it accelerates.
+///
+/// An implementation is part of consensus. It must:
+/// - return, for every spec, exactly the precompiles and gas costs of `op_precompiles(spec)`, with
+///   the same input limits: only how they compute may differ;
+/// - report a failure to obtain a result, such as a preimage the host does not serve, as
+///   `PrecompileError::Fatal`. A `Halt` or `Revert` is an ordinary failed call that the block
+///   commits, so a host that withholds a preimage would steer the proven state.
+pub trait OpPrecompilesFactory {
+    /// The precompiles of a spec.
+    type Precompiles: PrecompileProvider<OpEvmTypes>;
+
+    /// Returns the precompiles of `spec`.
+    fn precompiles(&self, spec: OpSpecId) -> Self::Precompiles;
+}
+
+impl<F, P> OpPrecompilesFactory for F
+where
+    F: Fn(OpSpecId) -> P,
+    P: PrecompileProvider<OpEvmTypes>,
+{
+    type Precompiles = P;
+
+    fn precompiles(&self, spec: OpSpecId) -> P {
+        self(spec)
+    }
+}
+
+/// The default precompiles of the [`StatelessL2Builder`]: op-evm2's, unaccelerated.
+pub type DefaultOpPrecompiles = fn(OpSpecId) -> evm2::Precompiles<OpEvmTypes>;
 
 /// Stateless OP Stack L2 block builder that derives state from trie proofs during execution.
 ///
@@ -75,97 +106,65 @@ use revm::{
 ///
 /// * `P` - Trie database provider implementing [`TrieDBProvider`]
 /// * `H` - Trie hinter implementing [`TrieHinter`] for state access optimization
-/// * `Evm` - EVM factory implementing [`EvmFactory`] for execution environment creation
-/// * `R` - Receipt builder implementing [`OpReceiptBuilder`]. OP Stack callers pass
-///   `OpAlloyReceiptBuilder`; chains that produce non-`OpReceiptEnvelope` receipts (e.g. Celo's
-///   CIP-64 receipt) plug in their own builder.
+/// * `F` - The precompiles to install, see [`OpPrecompilesFactory`]
 #[derive(Debug)]
-pub struct StatelessL2Builder<'a, P, H, Evm, R>
+pub struct StatelessL2Builder<'a, P, H, F = DefaultOpPrecompiles>
 where
     P: TrieDBProvider,
     H: TrieHinter,
-    Evm: EvmFactory,
 {
     /// The rollup configuration containing chain parameters and activation heights.
-    ///
-    /// Provides access to network-specific parameters including gas limits,
-    /// hard fork activation heights, and system addresses needed for proper
-    /// L2 block execution and validation.
     pub(crate) config: &'a RollupConfig,
     /// The trie database providing stateless access to L2 state via Merkle proofs.
-    ///
-    /// The [`TrieDB`] serves as the primary interface for state access during
-    /// execution, resolving account and storage queries using witness data
-    /// and cryptographic proofs rather than a traditional state database.
     pub(crate) trie_db: TrieDB<P, H>,
-    /// The block executor factory for creating OP Stack execution environments.
-    ///
-    /// This factory creates specialized OP Stack execution environments that
-    /// understand OP-specific transaction types, system calls, and state
-    /// management required for proper L2 block execution.
-    pub(crate) factory: OpBlockExecutorFactory<R, RollupConfig, Evm>,
+    /// The precompiles of each spec.
+    pub(crate) precompiles: F,
     /// Test-only override for SDM activation while the fork is not yet scheduled.
     #[cfg(any(test, feature = "test-utils"))]
     pub(crate) sdm_active_override: Option<bool>,
 }
 
-impl<'a, P, H, Evm, R> StatelessL2Builder<'a, P, H, Evm, R>
+impl<'a, P, H> StatelessL2Builder<'a, P, H>
 where
     P: TrieDBProvider + Debug,
     H: TrieHinter + Debug,
-    Evm: EvmFactory<Spec = OpSpecId, BlockEnv = BlockEnv> + 'static,
-    <Evm as EvmFactory>::Tx:
-        FromTxWithEncoded<OpTxEnvelope> + FromRecoveredTx<OpTxEnvelope> + OpTxEnv,
-    R: OpReceiptBuilder<Transaction = OpTxEnvelope> + 'static,
-    R::Receipt: Encodable2718,
-    OpBlockExecutorFactory<R, RollupConfig, Evm>: for<'b> BlockExecutorFactory<
-            EvmFactory = Evm,
-            ExecutionCtx<'b> = OpBlockExecutionCtx,
-            Transaction = OpTxEnvelope,
-            Receipt = R::Receipt,
-        >,
 {
-    /// Creates a new stateless L2 block builder instance.
-    ///
-    /// Initializes the builder with the necessary components for stateless block execution
-    /// including the trie database, execution factory, and rollup configuration.
+    /// Creates a new stateless L2 block builder with op-evm2's precompiles.
     ///
     /// # Arguments
     /// * `config` - Rollup configuration with chain parameters and activation heights
-    /// * `evm_factory` - EVM factory for creating execution environments
-    /// * `receipt_builder` - Receipt builder selecting the receipt envelope shape
     /// * `provider` - Trie database provider for state access
     /// * `hinter` - Trie hinter for optimizing state access patterns
     /// * `parent_header` - Sealed header of the parent block to build upon
-    ///
-    /// # Returns
-    /// A new [`StatelessL2Builder`] ready for block building operations
-    ///
-    /// # Usage
-    /// ```rust,ignore
-    /// let builder = StatelessL2Builder::new(
-    ///     &rollup_config,
-    ///     evm_factory,
-    ///     receipt_builder,
-    ///     trie_provider,
-    ///     trie_hinter,
-    ///     parent_header,
-    /// );
-    /// ```
     pub fn new(
         config: &'a RollupConfig,
-        evm_factory: Evm,
-        receipt_builder: R,
+        provider: P,
+        hinter: H,
+        parent_header: Sealed<Header>,
+    ) -> Self {
+        Self::with_precompiles(config, op_precompiles, provider, hinter, parent_header)
+    }
+}
+
+impl<'a, P, H, F> StatelessL2Builder<'a, P, H, F>
+where
+    P: TrieDBProvider + Debug,
+    H: TrieHinter + Debug,
+    F: OpPrecompilesFactory,
+{
+    /// Creates a new stateless L2 block builder that installs the precompiles of `precompiles`.
+    pub fn with_precompiles(
+        config: &'a RollupConfig,
+        precompiles: F,
         provider: P,
         hinter: H,
         parent_header: Sealed<Header>,
     ) -> Self {
         let trie_db = TrieDB::new(parent_header, provider, hinter);
-        let factory = OpBlockExecutorFactory::new(receipt_builder, config.clone(), evm_factory);
         Self {
             config,
             trie_db,
-            factory,
+            precompiles,
             #[cfg(any(test, feature = "test-utils"))]
             sdm_active_override: None,
         }
@@ -251,7 +250,7 @@ where
     pub fn build_block(
         &mut self,
         attrs: OpPayloadAttributes,
-    ) -> ExecutorResult<BlockBuildingOutcome<R::Receipt>> {
+    ) -> ExecutorResult<BlockBuildingOutcome<OpReceipt>> {
         // Step 1. Set up the execution environment.
         let (base_fee_params, min_base_fee) = Self::active_base_fee_params(
             self.config,
@@ -264,12 +263,10 @@ where
             &base_fee_params,
             min_base_fee,
         )?;
-        let block_env = evm_env.block_env().clone();
-        // [MANTLE] Upstream v1.7.0 dropped kona-genesis's `revm` feature, taking
-        // `RollupConfig::{spec_id, revm_spec_id, mantle_spec_id}` with it; spec resolution now
-        // lives solely in `alloy_op_evm::spec_by_timestamp_after_bedrock`. Log the spec that
-        // `evm_env` actually resolved instead of recomputing it — one source of truth.
-        let resolved_spec = evm_env.cfg_env.spec;
+        let block_env = evm_env.block;
+        // [MANTLE] Log the spec that `evm_env` resolved (op-evm2's
+        // `spec_by_timestamp_after_bedrock`) instead of recomputing it — one source of truth.
+        let resolved_spec = evm_env.spec();
         let parent_hash = self.trie_db.parent_block_header().seal();
         // Computed here, before `self.trie_db` is borrowed mutably below.
         let no_user_tx_activation_block = self.config.is_no_user_tx_activation_block(
@@ -290,7 +287,7 @@ where
             target: "block_builder",
             block_number = %block_env.number,
             block_timestamp = %block_env.timestamp,
-            block_gas_limit = block_env.gas_limit,
+            block_gas_limit = %block_env.gas_limit,
             spec_id = ?resolved_spec,
             transactions = attrs.transactions.as_ref().map_or(0, |txs| txs.len()),
             "Beginning block building."
@@ -299,11 +296,7 @@ where
         // Compute SDM activation before borrowing `self.trie_db` mutably below.
         let sdm_active = self.is_sdm_active(block_env.timestamp.saturating_to());
 
-        // Step 2. Create the executor, using the trie database.
-        let mut state =
-            State::builder().with_database(&mut self.trie_db).with_bundle_update().build();
-        let evm = self.factory.evm_factory().create_evm(&mut state, evm_env);
-        // Step 3. Decode and validate the block transactions within the payload attributes.
+        // Step 2. Decode and validate the block transactions within the payload attributes.
         validate_post_exec_entry_count(attrs.transactions.as_deref().unwrap_or_default())
             .map_err(|err| ExecutorError::InvalidPostExecPayload(err.to_string()))?;
         let transactions = attrs
@@ -311,7 +304,7 @@ where
             .collect::<Result<Vec<_>, RecoveryError>>()
             .map_err(ExecutorError::Recovery)?;
         let post_exec_mode = parse_post_exec_payload_from_transactions(
-            transactions.iter().map(RecoveredTx::tx),
+            transactions.iter().map(|tx| tx.value().inner()),
             block_env.number.saturating_to(),
             sdm_active,
         )
@@ -327,21 +320,36 @@ where
             extra_data: Default::default(),
             post_exec_mode,
         };
-        let executor = self.factory.create_executor(evm, ctx);
 
-        let ex_result = executor.execute_block(transactions.iter())?;
+        // Step 3. Create the executor on the trie database, and execute the block. op-evm2's
+        // executor tracks the block's state transitions itself and returns them on `finish`.
+        let precompiles = &self.precompiles;
+        let evm =
+            evm_env.into_evm(Db::new(&mut self.trie_db), |spec| precompiles.precompiles(spec));
+        let mut executor = OpBlockExecutor::new(evm, ctx, self.config);
+        executor.apply_pre_execution_changes()?;
+        for tx in &transactions {
+            let encoded = tx.encoded_bytes().clone();
+            let recovered = tx.value();
+            // The L1 data fee is charged on the transaction's encoding, which `OpTx` carries.
+            let evm_tx = Recovered::new_unchecked(
+                OpTx::from_encoded(recovered.inner().clone(), encoded),
+                recovered.signer(),
+            );
+            executor.execute_transaction((evm_tx, recovered.inner()))?;
+        }
+        let output = executor.finish()?;
+        let ex_result = output.result;
 
         info!(
             target: "block_builder",
             gas_used = ex_result.gas_used,
-            gas_limit = block_env.gas_limit,
+            gas_limit = %block_env.gas_limit,
             "Finished block building. Beginning sealing job."
         );
 
-        // Step 4. Merge state transitions and seal the block.
-        state.merge_transitions(BundleRetention::Reverts);
-        let bundle = state.take_bundle();
-        let header = self.seal_block(&attrs, parent_hash, &block_env, &ex_result, bundle)?;
+        // Step 4. Seal the block, applying the block's changeset to the trie.
+        let header = self.seal_block(&attrs, parent_hash, &block_env, &ex_result, output.state)?;
 
         info!(
             target: "block_builder",
