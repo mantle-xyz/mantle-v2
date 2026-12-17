@@ -81,7 +81,9 @@ pub struct SingleChainHost {
     /// contains a `kvformat` marker file, that format is used instead of this value.
     #[arg(long, default_value = "directory", env)]
     pub data_format: DataFormat,
-    /// Run the client program natively.
+    /// Run the client program natively. `[MANTLE]` Not supported: the client program was removed
+    /// (`MANTLE_CHANGES.md` §3.16), so the host exits with an error. Kept because op-succinct sets
+    /// this field.
     #[arg(long, conflicts_with = "server", required_unless_present = "server")]
     pub native: bool,
     /// Run in pre-image server mode without executing any client program. If not provided, the

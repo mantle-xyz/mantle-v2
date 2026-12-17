@@ -9,7 +9,6 @@ Optimism monorepo (`ethereum-optimism/optimism`).
 
 ## What is here
 
-- `bin/client`: fault proof program for prover targets.
 - `bin/host`: native preimage-oracle host program.
 - `bin/node`: Rust rollup-node implementation.
 - `crates/protocol/*`: derivation, genesis, hardfork, interop, registry, and

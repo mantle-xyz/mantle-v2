@@ -31,6 +31,13 @@ use op_evm2::{
 ///
 /// Implemented for any `Fn(OpSpecId) -> P` where `P` is an evm2 [`PrecompileProvider`]: the
 /// default is [`op_evm2::op_precompiles`]; a zkVM program passes precompiles that it accelerates.
+///
+/// An implementation is part of consensus. It must:
+/// - return, for every spec, exactly the precompiles and gas costs of `op_precompiles(spec)`, with
+///   the same input limits: only how they compute may differ;
+/// - report a failure to obtain a result, such as a preimage the host does not serve, as
+///   `PrecompileError::Fatal`. A `Halt` or `Revert` is an ordinary failed call that the block
+///   commits, so a host that withholds a preimage would steer the proven state.
 pub trait OpPrecompilesFactory {
     /// The precompiles of a spec.
     type Precompiles: PrecompileProvider<OpEvmTypes>;

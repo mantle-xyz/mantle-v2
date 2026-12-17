@@ -188,12 +188,11 @@ where
 
 /// Computes the receipts root from the given set of receipts.
 ///
-/// Generic over the receipt builder so non-OP receipt shapes (e.g. Celo's CIP-64 receipt) can
-/// plug in their own [`OpReceiptBuilder`]. From Regolith activation up to (but not including)
-/// Canyon activation, op-geth/op-erigon compute the receipts-trie root from a deposit-receipt
-/// encoding that omits the deposit nonce; this function reproduces that encoding by delegating
-/// nonce-stripping to [`OpReceiptBuilder::strip_deposit_nonce`], which OP Stack implementations
-/// override and other chains inherit as a no-op.
+/// From Regolith activation up to (but not including) Canyon activation, op-geth/op-erigon compute
+/// the receipts-trie root from a deposit-receipt encoding that omits the deposit nonce.
+/// `[MANTLE]` On op-evm2 the receipts are [`OpReceipt`]s and there is no receipt builder to
+/// delegate the stripping to (upstream's `OpReceiptBuilder::strip_deposit_nonce`): this function
+/// strips the nonce itself, on Mantle only.
 ///
 /// `[MANTLE]` On a Mantle chain the stripping is unconditional, so `_timestamp` is unused there.
 /// The parameter is kept to hold upstream's signature — a future Mantle fork that changes the

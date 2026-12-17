@@ -218,12 +218,12 @@ check-no-std:
 
   no_std_packages=(
     # proof crates
-    kona-client
+    # [MANTLE] No kona-client or kona-proof-interop: both were removed when the executor moved
+    # to evm2 (MANTLE_CHANGES.md §3.16).
     kona-executor
     kona-mpt
     kona-preimage
     kona-proof
-    kona-proof-interop
 
     # protocol crates
     kona-genesis
@@ -247,6 +247,11 @@ check-no-std:
     # at all, so it was missing here. A no_std-only breakage (bare `Vec` with no
     # `use std::vec::Vec;`) did in fact slip through before this line existed.
     op-revm
+
+    # evm2
+    # [MANTLE] op-evm2 is the executor of kona-executor (§3.16), so a no_std breakage in it breaks
+    # the proof program.
+    op-evm2
 
     # op-alloy
     op-alloy

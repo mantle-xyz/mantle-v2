@@ -96,14 +96,29 @@ fn execute_loaded_fixture_with_balances(
     (outcome, balances)
 }
 
+// [MANTLE] The fixtures that executing on op-evm2 reproduces. The rest are below.
 #[rstest]
 #[tokio::test]
-// [MANTLE] Re-enable once op-evm2 matches the chain on these blocks: evm2 is still in development,
-// so its block hashes differ, and five fixtures are pre-Arsia, which op-evm2 does not implement.
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
 async fn test_statelessly_execute_block(
     #[base_dir = "./testdata"]
     #[files("*.tar.gz")]
+    #[exclude(r"block-(25552264|26157064|28000000|34065622|36438664)\.tar\.gz$")]
+    path: PathBuf,
+) {
+    run_test_fixture(path).await;
+}
+
+// [MANTLE] The fixtures op-evm2 does not reproduce yet: 25552264 and 28000000 seal a different
+// header, 26157064 and 34065622 read a node their witness does not carry, and 36438664 fails too.
+// All but 36438664 are pre-Arsia, which op-evm2 does not implement. Re-enable a block once it
+// executes; keep both lists disjoint and together covering `testdata/`.
+#[rstest]
+#[tokio::test]
+#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
+async fn test_statelessly_execute_block_evm2_pending(
+    #[base_dir = "./testdata"]
+    #[files("*.tar.gz")]
+    #[exclude(r"block-(2300046|2400046|2480006|2500056|2505056|2510026|2510900|2510901|25552263)\.tar\.gz$")]
     path: PathBuf,
 ) {
     run_test_fixture(path).await;

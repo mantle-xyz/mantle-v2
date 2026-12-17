@@ -185,6 +185,24 @@ where
             .map(Some)
     }
 
+    /// Caches the storage root of `address` from the parent state if it is not cached yet: the
+    /// account's storage root, or the empty root for an account that does not exist.
+    ///
+    /// `[MANTLE]` evm2 reads storage without loading the account first (`CacheDB::get_storage`
+    /// calls [`Database::get_storage`] straight away for an account it has not cached), where
+    /// revm always went through `basic`, which is what filled `storage_roots`. Without this, a
+    /// slot of an account nothing in the block has loaded reads zero; op-evm2 reads `GasOracle`'s
+    /// token ratio that way before every transaction on Mantle.
+    fn load_storage_root(&mut self, address: &Address) -> TrieDBResult<()> {
+        if !self.storage_roots.contains_key(address) {
+            let storage_root = self
+                .get_trie_account(address)?
+                .map_or(EMPTY_ROOT_HASH, |account| account.storage_root);
+            self.storage_roots.insert(*address, TrieNode::new_blinded(storage_root));
+        }
+        Ok(())
+    }
+
     /// Modifies the accounts in the storage trie with the given [`BundleState`] changeset.
     ///
     /// ## Takes
@@ -233,7 +251,12 @@ where
                 ..Default::default()
             };
 
-            // Update the account's storage root
+            // Update the account's storage root. A destroyed account's storage was wiped above and
+            // starts from the empty root; any other account starts from its root in the parent
+            // state, whether or not the block loaded it through `get_account`.
+            if !bundle_account.was_destroyed() {
+                self.load_storage_root(address)?;
+            }
             let acc_storage_root = self
                 .storage_roots
                 .entry(*address)
@@ -362,14 +385,11 @@ where
             .hint_storage_proof(address, index, self.parent_block_header.hash())
             .map_err(|e| TrieDBError::Provider(e.to_string()))?;
 
-        // Fetch the account's storage root from the cache. If storage is being accessed, the
-        // account should have been loaded into the cache by the `basic` method. If the account was
-        // non-existing, the storage root will not be present.
+        // Fetch the account's storage root, loading it from the parent state if the account was
+        // not loaded first. A non-existing account has the empty root, so its slots read zero.
+        self.load_storage_root(&address)?;
         match self.storage_roots.get_mut(&address) {
-            None => {
-                // If the storage root for the account does not exist, return zero.
-                Ok(U256::ZERO)
-            }
+            None => Ok(U256::ZERO),
             Some(storage_root) => {
                 // Fetch the storage slot from the trie.
                 let hashed_slot_key = keccak256(index.to_be_bytes::<32>().as_slice());
@@ -717,5 +737,86 @@ mod tests {
             .expect("committing a DestroyedChanged account must not need its sibling's node");
 
         assert_eq!(root, new_test_db().state_root(&two_accounts(2)).unwrap());
+    }
+
+    /// A parent state holding one account with two storage slots, and a `TrieDB` on top of it
+    /// whose provider serves every node of both tries.
+    fn db_over_account_with_storage(address: Address) -> TrieDB<WitnessProvider, NoopTrieHinter> {
+        let mut parent = new_test_db();
+        let parent_root =
+            parent.state_root(&bundle_with_account(address, account_with_slots(9))).unwrap();
+        let mut nodes = HashMap::default();
+        record_preimages(parent.root(), &mut nodes);
+        record_preimages(&parent.storage_roots()[&address], &mut nodes);
+        TrieDB::new(
+            Header { state_root: parent_root, ..Default::default() }.seal_slow(),
+            WitnessProvider { nodes, withheld: B256::ZERO },
+            NoopTrieHinter,
+        )
+    }
+
+    /// A live account with slot 1 = 7 and slot 2 = `slot_2`, all written as changes.
+    fn account_with_slots(slot_2: u64) -> BundleAccount {
+        let storage = [
+            (U256::from(1u64), StorageSlot::new_changed(U256::ZERO, U256::from(7u64))),
+            (U256::from(2u64), StorageSlot::new_changed(U256::ZERO, U256::from(slot_2))),
+        ]
+        .into_iter()
+        .collect();
+        BundleAccount::new(
+            None,
+            Some(AccountInfo { balance: U256::from(1u64), ..Default::default() }),
+            storage,
+            AccountStatus::InMemoryChange,
+        )
+    }
+
+    // evm2 reads a slot without loading its account first: `State::storage_slot_untracked` goes
+    // to `CacheDB::get_storage`, which calls `get_storage` straight away for an account it has
+    // not cached. op-evm2 reads `GasOracle`'s token ratio that way before every transaction on
+    // Mantle. revm always loaded the account first, which is what filled `storage_roots`.
+    #[test]
+    fn test_storage_read_before_account_load() {
+        let address = Address::repeat_byte(0x0c);
+        let mut db = db_over_account_with_storage(address);
+
+        assert_eq!(db.get_storage(&address, &U256::from(1u64)).unwrap(), U256::from(7u64));
+        assert_eq!(db.get_storage(&address, &U256::from(2u64)).unwrap(), U256::from(9u64));
+        assert_eq!(db.get_storage(&address, &U256::from(3u64)).unwrap(), U256::ZERO);
+        // An account that is not in the trie still reads zero.
+        assert_eq!(
+            db.get_storage(&Address::repeat_byte(0x0d), &U256::from(1u64)).unwrap(),
+            U256::ZERO
+        );
+    }
+
+    // Committing a storage change for an account the block never loaded through `get_account`
+    // must start from the account's storage root in the parent state, not the empty root.
+    #[test]
+    fn test_storage_change_without_account_load() {
+        let address = Address::repeat_byte(0x0c);
+        let mut db = db_over_account_with_storage(address);
+
+        let mut storage = HashMap::default();
+        storage.insert(
+            U256::from(2u64),
+            StorageSlot::new_changed(U256::from(9u64), U256::from(10u64)),
+        );
+        let root = db
+            .state_root(&bundle_with_account(
+                address,
+                BundleAccount::new(
+                    Some(AccountInfo { balance: U256::from(1u64), ..Default::default() }),
+                    Some(AccountInfo { balance: U256::from(1u64), ..Default::default() }),
+                    storage,
+                    AccountStatus::Changed,
+                ),
+            ))
+            .unwrap();
+
+        let expected = new_test_db()
+            .state_root(&bundle_with_account(address, account_with_slots(10)))
+            .unwrap();
+        assert_eq!(root, expected);
     }
 }

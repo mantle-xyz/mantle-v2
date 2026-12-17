@@ -27,7 +27,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Kona provides OP Stack types, components, and services built in Rust, organized into several major categories:
 
 ### Binaries (`bin/`)
-- **`client`**: The fault proof program that executes state transitions on a prover
 - **`host`**: Native program serving as the Preimage Oracle server
 - **`node`**: Rollup Node implementation with flexible chain ID support
 
@@ -42,7 +41,6 @@ Kona provides OP Stack types, components, and services built in Rust, organized 
 ### Proof (`crates/proof/`)
 - **`executor`**: `no_std` stateless block executor
 - **`proof`**: High-level OP Stack state transition proof SDK
-- **`proof-interop`**: Extension of `kona-proof` with interop support
 - **`mpt`**: Merkle Patricia Trie utilities for client program
 - **`preimage`**: High-level PreimageOracle ABI interfaces
 - **`std-fpvm`**: Platform-specific Fault Proof VM kernel APIs
