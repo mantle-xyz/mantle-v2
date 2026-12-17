@@ -84,7 +84,18 @@ pub fn hardforks(genesis: OpHardfork, scheduled: &[(OpHardfork, u64)]) -> TestCh
 /// `[MANTLE]` A Mantle chain at Arsia from genesis: Canyon through Jovian activate with Arsia, and
 /// Skadi and Limb before it.
 pub fn mantle_arsia() -> TestChain {
-    TestChain { mantle_arsia: Some(0), ..hardforks(OpHardfork::Jovian, &[]) }
+    mantle_arsia_at(0)
+}
+
+/// `[MANTLE]` A Mantle chain on which Arsia activates at `timestamp`, with Canyon through Jovian,
+/// as Mantle aligns them.
+pub fn mantle_arsia_at(timestamp: u64) -> TestChain {
+    let aligned: Vec<_> = OpHardfork::VARIANTS
+        .iter()
+        .filter(|&&fork| (OpHardfork::Canyon..=OpHardfork::Jovian).contains(&fork))
+        .map(|&fork| (fork, timestamp))
+        .collect();
+    TestChain { mantle_arsia: Some(timestamp), ..hardforks(OpHardfork::Regolith, &aligned) }
 }
 
 /// An OP chain, or a Mantle chain from `mantle_arsia` on.

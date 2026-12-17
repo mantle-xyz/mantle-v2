@@ -78,6 +78,8 @@ struct ForkRules {
     cancun: bool,
     prague: bool,
     jovian: bool,
+    /// `[MANTLE]` Whether the spec is Mantle's, see [`OpSpecId::is_mantle`].
+    mantle: bool,
 }
 
 impl ForkRules {
@@ -87,16 +89,20 @@ impl ForkRules {
         let has = |fork| spec.is_enabled_in(fork);
         let eth_spec = spec.into_eth_spec();
         let canyon = has(OpSpecId::CANYON);
+        let mantle = spec.is_mantle();
         Self {
             regolith: has(OpSpecId::REGOLITH),
             canyon,
             // The block time is 2 seconds or less, so the parent is at most that far back. A
             // chain with Canyon from genesis deploys the contract in its genesis state.
+            // [MANTLE] Canyon comes with Arsia on Mantle, which deploys no create2 deployer.
             canyon_transition: canyon &&
+                !mantle &&
                 !chain_spec.is_canyon_active_at_timestamp(timestamp.saturating_sub(2)),
             cancun: eth_spec.enables(SpecId::CANCUN),
             prague: eth_spec.enables(SpecId::PRAGUE),
             jovian: has(OpSpecId::JOVIAN),
+            mantle,
         }
     }
 }
@@ -791,8 +797,8 @@ impl<'a, X: AsOpTx> BlockExecutor for OpBlockExecutor<'a, X> {
                 // From Regolith the receipt carries the sender's nonce before the deposit.
                 deposit_nonce: result.ext.deposit_nonce.filter(|_| self.rules.regolith),
                 // From Canyon the receipt hash covers the deposit nonce, which this version
-                // marks.
-                deposit_receipt_version: self.rules.canyon.then_some(1),
+                // marks. [MANTLE] Mantle's receipts never carry the version, as op-geth's.
+                deposit_receipt_version: (self.rules.canyon && !self.rules.mantle).then_some(1),
             }),
         });
 
