@@ -68,3 +68,6 @@ pub const BASE_FEE_RECIPIENT: Address = address!("0x4200000000000000000000000000
 
 /// The address of the `L1Block` contract.
 pub const L1_BLOCK_CONTRACT: Address = address!("0x4200000000000000000000000000000000000015");
+
+/// `[MANTLE]` The address of the `BVM_ETH` contract, the ERC-20 token of the ETH bridged to Mantle.
+pub const BVM_ETH: Address = address!("0xdEAddEaDdeadDEadDEADDEAddEADDEAddead1111");

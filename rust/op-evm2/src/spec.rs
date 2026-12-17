@@ -57,6 +57,12 @@ impl OpSpecId {
         other as u8 <= self as u8
     }
 
+    /// `[MANTLE]` Whether the spec is one of Mantle's, on which Mantle's rules apply. The order of
+    /// the specs cannot tell: OP's Karst and Lagoon come after Arsia.
+    pub const fn is_mantle(self) -> bool {
+        matches!(self, Self::ARSIA)
+    }
+
     /// The position of the [`OpSpecId`] in [`OpSpecId::ALL`].
     pub(crate) const fn index(self) -> usize {
         self as usize - Self::BEDROCK as usize
@@ -309,6 +315,14 @@ pub(crate) mod tests {
         assert_eq!(OpSpecId::ARSIA.into_eth_spec(), SpecId::OSAKA);
         assert!(OpSpecId::ARSIA.is_enabled_in(OpSpecId::JOVIAN));
         assert!(!OpSpecId::ARSIA.is_enabled_in(OpSpecId::KARST));
+    }
+
+    /// `[MANTLE]` Arsia is the only spec of Mantle's.
+    #[test]
+    fn only_arsia_is_mantle() {
+        for spec in OpSpecId::ALL {
+            assert_eq!(spec.is_mantle(), spec == OpSpecId::ARSIA, "{spec:?}");
+        }
     }
 
     #[test]

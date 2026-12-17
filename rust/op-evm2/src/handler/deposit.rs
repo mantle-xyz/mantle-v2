@@ -1,14 +1,15 @@
 //! The handler of deposit transactions.
+use super::bvm_eth;
 use crate::{
     AsOpTx, DepositFailure, OpEvm, OpEvmTypes, OpSpecId, OpTxResult, result::OpTxResultExt,
 };
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use evm2::{
     EvmFeatures,
     env::TxEnvExt,
     ethereum::{
         execute_initial_frame, finalize_gas, intrinsic_and_floor_gas, prepare_initial_frame,
-        validate_floor_gas, validate_intrinsic_gas, warm_base_accounts,
+        validate_create_initcode, validate_floor_gas, validate_intrinsic_gas, warm_base_accounts,
     },
     evm::StateCheckpoint,
     handler::GasSettlement,
@@ -67,9 +68,19 @@ pub(super) fn prepare<X: AsOpTx>(
     }
 
     let start = host.state().checkpoint();
+    let mantle = host.config_spec_id().is_mantle();
+    // [MANTLE] BVM_ETH moves first, at the sender's nonce before the deposit, as in op-geth. A
+    // transfer that the sender cannot cover fails the deposit before execution.
+    if mantle {
+        let nonce = host.state_mut().account(&caller)?.nonce();
+        if !bvm_eth::deposit(host, caller, tx, nonce)? {
+            let failure = DepositFailure::BvmEthTransferExceedsBalance;
+            return Ok(Prepared::Failed(rolled_back(host, start, failure)));
+        }
+    }
     // Like the top-up of any other sender, this one does not depend on the top-up feature.
     let tops_up_balance = !host.feature(EvmFeatures::BALANCE_CHECK);
-    let sender_nonce = {
+    let (sender_nonce, balance) = {
         let mut sender = host.state_mut().account(&caller)?;
         let mut balance = sender.balance().saturating_add(tx.mint);
         if tops_up_balance {
@@ -89,13 +100,38 @@ pub(super) fn prepare<X: AsOpTx>(
         if tx.to.is_call() || balance >= tx.value {
             sender.bump_nonce();
         }
-        nonce
+        (nonce, balance)
     };
     warm_base_accounts(host, tx.to);
+
+    // [MANTLE] op-geth checks the init code size and the value before it executes a deposit, so
+    // that either fails the deposit before execution.
+    if mantle {
+        if validate_create_initcode(host.version(), tx.to, &tx.input).is_err() {
+            let failure = DepositFailure::InitCodeSizeLimit;
+            return Ok(Prepared::Failed(rolled_back(host, start, failure)));
+        }
+        if balance < tx.value {
+            let failure = DepositFailure::ValueExceedsBalance;
+            return Ok(Prepared::Failed(rolled_back(host, start, failure)));
+        }
+    }
 
     // The intrinsic gas check above leaves the gas limit at least the intrinsic gas.
     let execution_gas_limit = tx.gas_limit - intrinsic;
     Ok(Prepared::Valid { start, sender_nonce, execution_gas_limit, floor_gas })
+}
+
+/// `[MANTLE]` Undoes what the deposit changed since `start`, so that it fails before execution
+/// with `failure`.
+fn rolled_back<X: AsOpTx>(
+    host: &mut OpEvm<'_, X>,
+    start: StateCheckpoint,
+    failure: DepositFailure,
+) -> DepositFailure {
+    let features = host.version().features;
+    host.state_mut().rollback(start, features);
+    failure
 }
 
 /// Executes a deposit that [`prepare`] has prepared.
@@ -136,9 +172,10 @@ pub(super) fn execute<X: AsOpTx>(
     let result = execute_initial_frame(host, frame, &mut tx_gas, execution_gas_limit, 0)?;
 
     let is_regolith = is_regolith(host);
+    let mantle = host.config_spec_id().is_mantle();
     // Every unsuccessful end other than the REVERT opcode is a halt, including the ends before
     // the frame ran, such as a sender that cannot fund the value.
-    if is_regolith && !result.is_success() && result.stop != InstrStop::Revert {
+    if is_regolith && !mantle && !result.is_success() && result.stop != InstrStop::Revert {
         // The deposit is reverted like a frame is, so that what outlasts the revert of a frame
         // outlasts a failed deposit: the touch of the RIPEMD-160 precompile, which deletes an
         // empty account at its address, and the record of the accounts and slots that were read.
@@ -165,6 +202,18 @@ pub(super) fn execute<X: AsOpTx>(
         result.total_gas_spent =
             if tx.is_system_transaction && result.status { 0 } else { tx.gas_limit };
     }
+    // [MANTLE] A deposit that reverts or halts in execution is failed, but keeps the state before
+    // execution, the BVM_ETH mint and transfer with their logs, as op-geth does. Like op-revm,
+    // which reports it as a halt, it returns no output.
+    if mantle && !result.status {
+        let failure = if result.stop == InstrStop::Revert {
+            DepositFailure::Reverted
+        } else {
+            DepositFailure::Halted
+        };
+        result.ext.failed_deposit = Some(failure);
+        result.output = Bytes::new();
+    }
     result.ext.deposit_nonce = Some(sender_nonce);
     Ok(result)
 }
@@ -184,11 +233,19 @@ fn failed_deposit<X: AsOpTx>(
     // Before Regolith a system transaction reports no gas.
     let gas_used = if is_regolith(host) || !tx.is_system_transaction { tx.gas_limit } else { 0 };
 
-    let mut sender = host.state_mut().account(&caller)?;
-    let deposit_nonce = sender.nonce();
-    sender.bump_nonce();
-    let balance = sender.balance().saturating_add(tx.mint);
-    sender.set_balance(balance);
+    let deposit_nonce = {
+        let mut sender = host.state_mut().account(&caller)?;
+        let deposit_nonce = sender.nonce();
+        sender.bump_nonce();
+        let balance = sender.balance().saturating_add(tx.mint);
+        sender.set_balance(balance);
+        deposit_nonce
+    };
+    // [MANTLE] The deposit still mints its BVM_ETH, with the `Mint` log, but moves none: op-geth
+    // reverts it to a snapshot taken after the mint.
+    if host.config_spec_id().is_mantle() {
+        bvm_eth::mint(host, caller, tx)?;
+    }
     Ok(OpTxResult {
         status: false,
         total_gas_spent: gas_used,

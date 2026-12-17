@@ -100,7 +100,13 @@ fn deposit_with_unfundable_value_is_a_failed_deposit_with_mint_and_nonce() {
             assert_eq!(executed.gas_used, 100_000);
             let sender = Account { balance: U256::from(15), nonce: 8, ..Default::default() };
             assert_eq!(executed.state, State::from([(CALLER, sender)]));
-            assert_eq!(failed_deposit(&run), Some(DepositFailure::Halted));
+            // [MANTLE] op-geth fails it before execution.
+            let failure = if spec.is_mantle() {
+                DepositFailure::ValueExceedsBalance
+            } else {
+                DepositFailure::Halted
+            };
+            assert_eq!(failed_deposit(&run), Some(failure));
         }
     }
 }
@@ -165,10 +171,17 @@ fn reverted_deposit_is_not_a_failed_deposit() {
         let run = assert_parity_run(&scenario);
         let outcome = &run.outcome;
         let executed = outcome.executed();
-        assert_eq!(executed.status, Status::Revert, "{spec:?}");
-        assert_eq!(executed.output, Bytes::from(U256::from(0xaa).to_be_bytes::<32>()));
+        // [MANTLE] Mantle counts a reverted deposit as failed, without its output, but keeps the
+        // state before execution and the gas that it used.
+        let (status, output, failure) = if spec.is_mantle() {
+            (Status::FailedDeposit, Bytes::new(), Some(DepositFailure::Reverted))
+        } else {
+            (Status::Revert, Bytes::from(U256::from(0xaa).to_be_bytes::<32>()), None)
+        };
+        assert_eq!(executed.status, status, "{spec:?}");
+        assert_eq!(executed.output, output);
         assert_eq!(executed.state[&CALLER].balance, U256::from(10));
-        assert_eq!(failed_deposit(&run), None);
+        assert_eq!(failed_deposit(&run), failure);
         // Before Regolith a deposit uses its whole gas limit.
         let uses_all_gas = !spec.is_enabled_in(OpSpecId::REGOLITH);
         assert_eq!(executed.gas_used == 100_000, uses_all_gas, "{spec:?}");
@@ -648,7 +661,8 @@ fn creation_deposit_address_derives_from_the_sender_nonce() {
 }
 
 /// No init code size check is performed on a deposit: L1 constrains its size. The init code is
-/// still metered.
+/// still metered. `[MANTLE]` Except on Mantle's specs, where op-geth checks the size, and a
+/// deposit over the limit fails before execution.
 ///
 /// <https://specs.optimism.io/protocol/deposits.html#execution>
 #[test]
@@ -669,17 +683,25 @@ fn deposit_creation_is_exempt_from_the_init_code_size_limit() {
         let run = assert_parity_run(&scenario);
         let outcome = &run.outcome;
         let executed = outcome.executed();
-        assert_eq!(executed.status, Status::Success, "{spec:?}");
-        let created = executed.created.expect("the deposit creates a contract");
-        assert_eq!(executed.state[&created].nonce, 1);
-        assert_eq!(failed_deposit(&run), None);
-        let gas_used = if spec.is_enabled_in(OpSpecId::ISTHMUS) {
-            // The calldata floor.
-            21_000 + INIT_CODE_SIZE * 10
+        if spec.is_mantle() {
+            assert_eq!(executed.status, Status::FailedDeposit, "{spec:?}");
+            assert_eq!(executed.created, None);
+            assert_eq!(executed.state[&CALLER].nonce, 1);
+            assert_eq!(executed.gas_used, 2_000_000);
+            assert_eq!(failed_deposit(&run), Some(DepositFailure::InitCodeSizeLimit));
         } else {
-            53_000 + INIT_CODE_SIZE * 4 + INIT_CODE_SIZE.div_ceil(32) * 2
-        };
-        assert_eq!(executed.gas_used, gas_used, "{spec:?}");
+            assert_eq!(executed.status, Status::Success, "{spec:?}");
+            let created = executed.created.expect("the deposit creates a contract");
+            assert_eq!(executed.state[&created].nonce, 1);
+            assert_eq!(failed_deposit(&run), None);
+            let gas_used = if spec.is_enabled_in(OpSpecId::ISTHMUS) {
+                // The calldata floor.
+                21_000 + INIT_CODE_SIZE * 10
+            } else {
+                53_000 + INIT_CODE_SIZE * 4 + INIT_CODE_SIZE.div_ceil(32) * 2
+            };
+            assert_eq!(executed.gas_used, gas_used, "{spec:?}");
+        }
 
         // Any other transaction with this init code is invalid.
         let mut tx = eip1559(TxKind::Create, 2_000_000, U256::ZERO);

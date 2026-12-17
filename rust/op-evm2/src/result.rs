@@ -13,6 +13,11 @@ pub struct OpTxResultExt {
     /// result's stop reason only records how execution ended, or out of gas for a deposit that
     /// did not execute: a consumer must read this field to tell a failed deposit from a
     /// transaction that halted.
+    ///
+    /// `[MANTLE]` On Mantle's specs a deposit that fails before execution also mints its `BVM_ETH`
+    /// `eth_value`, with the `Mint` log, but moves none. One that reverts or halts in execution
+    /// is failed too, but keeps the state before execution, the `BVM_ETH` mint and transfer with
+    /// their logs, and reports the gas it used and no output, as op-geth does.
     pub failed_deposit: Option<DepositFailure>,
     /// The sender's nonce before the transaction, if the transaction is a deposit. A sender that
     /// does not exist has the nonce zero.
@@ -38,4 +43,16 @@ pub enum DepositFailure {
     /// Execution halted, from Regolith. This includes a sender that cannot fund the value.
     #[error("deposit transaction halted post-regolith")]
     Halted,
+    /// `[MANTLE]` Execution reverted, on Mantle's specs, which count a reverted deposit as failed.
+    #[error("deposit transaction reverted")]
+    Reverted,
+    /// `[MANTLE]` The sender holds less `BVM_ETH` than the deposit's `eth_tx_value`.
+    #[error("deposit eth_tx_value exceeds the sender's BVM_ETH balance")]
+    BvmEthTransferExceedsBalance,
+    /// `[MANTLE]` The init code of a creation exceeds the EIP-3860 limit.
+    #[error("deposit init code exceeds the size limit")]
+    InitCodeSizeLimit,
+    /// `[MANTLE]` The sender cannot fund the value after the mint.
+    #[error("deposit value exceeds the sender's balance after the mint")]
+    ValueExceedsBalance,
 }
