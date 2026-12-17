@@ -38,8 +38,10 @@ serde_json.workspace = true
 [dev-dependencies]
 alloy-primitives = { workspace = true, features = ["rand", "arbitrary"] }
 anyhow.workspace = true
-revm.workspace = true
-op-revm.workspace = true
+# [MANTLE] Runs the upgrade deposits on op-evm2 (`test_utils`).
+evm2.workspace = true
+op-evm2 = { workspace = true, features = ["std"] }
+alloy-consensus.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 

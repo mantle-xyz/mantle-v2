@@ -1,9 +1,9 @@
 //! Regression tests for invalid payloads and execution failures in the derivation driver.
 
 use alloy_consensus::{Header, Sealed};
-use alloy_evm::block::{BlockExecutionError, BlockValidationError};
 use alloy_primitives::{B256, Bytes};
 use async_trait::async_trait;
+use evm2::block::{BlockExecutionError, BlockValidationError};
 use kona_derive::{
     OriginProvider, Pipeline, PipelineError, PipelineErrorKind, PipelineResult, Signal,
     SignalReceiver, StepResult,

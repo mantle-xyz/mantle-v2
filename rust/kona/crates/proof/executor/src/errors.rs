@@ -5,11 +5,12 @@
 //! database operation errors.
 
 use alloc::string::String;
-use alloy_evm::block::BlockExecutionError;
-use alloy_op_evm::block::is_invalid_payload_error;
+// [MANTLE] evm2's block errors and op-evm2's classification of them, in place of alloy-evm's and
+// alloy-op-evm's: the same shapes, and the same rule for which errors make a block invalid.
+use evm2::block::BlockExecutionError;
 use kona_mpt::TrieNodeError;
 use op_alloy_consensus::EIP1559ParamError;
-use revm::context::DBErrorMarker;
+use op_evm2::is_invalid_payload_error;
 use thiserror::Error;
 
 /// Errors that can occur when validating EIP-1559 parameters from block header extra data.
@@ -226,9 +227,8 @@ impl ExecutorError {
 #[cfg(test)]
 mod classification_tests {
     use super::*;
-    use alloc::boxed::Box;
-    use alloy_evm::block::{BlockValidationError, InternalBlockExecutionError};
-    use alloy_op_evm::block::OpBlockExecutionError;
+    use evm2::block::{BlockValidationError, InternalBlockExecutionError};
+    use op_evm2::OpBlockExecutionError;
 
     #[test]
     fn only_invalid_payload_errors_allow_deposit_only_replacement() {
@@ -253,8 +253,8 @@ mod classification_tests {
             (
                 "post-exec payload",
                 ExecutorError::ExecutionError(BlockExecutionError::Validation(
-                    BlockValidationError::Other(Box::new(
-                        OpBlockExecutionError::InvalidPostExecPayload("invalid".into()),
+                    BlockValidationError::other(OpBlockExecutionError::InvalidPostExecPayload(
+                        "invalid".into(),
                     )),
                 )),
                 true,
@@ -286,19 +286,21 @@ mod classification_tests {
                 )),
                 false,
             ),
+            // [MANTLE] evm2 has no builder deposit or exit request system calls (alloy-evm's
+            // `Builder*RequestsContractCall`); its request system calls are classified the same.
             (
-                "builder deposit requests",
+                "withdrawal requests",
                 ExecutorError::ExecutionError(BlockExecutionError::Validation(
-                    BlockValidationError::BuilderDepositRequestsContractCall {
+                    BlockValidationError::WithdrawalRequestsContractCall {
                         message: "system call failure".into(),
                     },
                 )),
                 false,
             ),
             (
-                "builder exit requests",
+                "consolidation requests",
                 ExecutorError::ExecutionError(BlockExecutionError::Validation(
-                    BlockValidationError::BuilderExitRequestsContractCall {
+                    BlockValidationError::ConsolidationRequestsContractCall {
                         message: "system call failure".into(),
                     },
                 )),
@@ -421,8 +423,6 @@ pub enum TrieDBError {
     #[error("Trie provider error: {0}")]
     Provider(String),
 }
-
-impl DBErrorMarker for TrieDBError {}
 
 impl From<EIP1559ParamError> for ExecutorError {
     fn from(err: EIP1559ParamError) -> Self {

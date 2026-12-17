@@ -21,7 +21,6 @@ kona-protocol.workspace = true
 # Alloy
 alloy-consensus.workspace = true
 alloy-primitives.workspace = true
-alloy-evm = { workspace = true }
 
 # OP Alloy
 op-alloy-consensus.workspace = true
@@ -34,4 +33,6 @@ thiserror .workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# [MANTLE] evm2's block errors, which the executor reports since it runs on op-evm2.
+evm2 = { workspace = true, features = ["block"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

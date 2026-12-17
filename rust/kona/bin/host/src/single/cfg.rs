@@ -13,10 +13,7 @@ use alloy_provider::RootProvider;
 use clap::Parser;
 use kona_cli::cli_styles;
 use kona_genesis::{L1ChainConfig, RollupConfig};
-use kona_preimage::{
-    BidirectionalChannel, Channel, HintReader, HintWriter, OracleReader, OracleServer,
-    VerifyingPreimageFetcher,
-};
+use kona_preimage::{Channel, HintReader, OracleServer, VerifyingPreimageFetcher};
 use kona_proof::HintType;
 use kona_providers_alloy::{OnlineBeaconClient, OnlineBlobProvider};
 use kona_std_fpvm::{FileChannel, FileDescriptor};
@@ -166,7 +163,13 @@ impl SingleChainHost {
 
             self.start_server(hint, preimage).await?.await?
         } else {
-            self.start_native().await
+            // [MANTLE] Native mode ran the FPVM client program (`kona-client`) in-process. Mantle
+            // proves blocks with op-succinct's SP1 program, which drives this host in server mode
+            // only, so the client was removed. The flag is kept so callers that set it still
+            // build.
+            Err(SingleChainHostError::Other(
+                "native mode is not supported: run the host with --server",
+            ))
         }
     }
 
@@ -214,24 +217,6 @@ impl SingleChainHost {
         };
 
         Ok(task_handle)
-    }
-
-    /// Starts the host in native mode, running both the client and preimage server in the same
-    /// process.
-    async fn start_native(&self) -> Result<(), SingleChainHostError> {
-        let hint = BidirectionalChannel::new()?;
-        let preimage = BidirectionalChannel::new()?;
-
-        let server_task = self.start_server(hint.host, preimage.host).await?;
-        let client_task = task::spawn(kona_client::single::run(
-            OracleReader::new(preimage.client),
-            HintWriter::new(hint.client),
-        ));
-
-        let (_, client_result) = tokio::try_join!(server_task, client_task)?;
-
-        // Bubble up the exit status of the client program if execution completes.
-        std::process::exit(client_result.is_err() as i32)
     }
 
     /// Returns `true` if the host is running in offline mode.

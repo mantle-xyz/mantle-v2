@@ -112,6 +112,7 @@ The table below is kept because two of its traps are still live when auditing th
 | Sync `kona-client/v1.7.0` → `kona-client/v1.8.0` (revm-pinned) | 57 upstream commits, 8 conflicts. Brings #23012 (proof driver: deposit-only fallback **only** for payloads execution proves invalid — fixes a soundness gap that is live on `main` / `mantle-v1.6.3`, where any executor error, including a missing witness preimage, fell back to deposit-only) and #23071 (span-batch parent hash in `BatchStream`, derivation parity with op-node). revm stays 41 (§2.5). `cargo check --workspace` 0 errors / 0 warnings; 11 crates 1195 pass / 0 fail / 18 ignored (the pre-existing parked set; 1192 at the merge, +3 Mantle driver tests from the review round); nightly-2025-10-15 fmt clean; clippy clean outside `op-revm`, whose error set is **identical** to the v1.7.0 tree; riscv32 and rustdoc green — all verified locally by hand; `rust/` has no CI (§4.3). `[MANTLE]` markers in `*.rs` + `*.toml`, counted with `git grep -n '\[MANTLE\]' <rev> -- 'rust/*.rs' 'rust/*.toml' \| wc -l`: 215 lines in 72 files at `f81803d15` → 229 lines in 74 files after the review fixes. Merge commit `341cbfc1b`; a follow-up commit addresses the multi-role code review (revm `[patch]` pinned by `rev`, `UPSTREAM-MIRROR` tags on Mantle's `op-revm` handler overrides, `REVM41-PIN` notes, Mantle-config driver tests with a negative control, doc corrections). | ✅ |
 | Phase 2 | op-succinct upgrade (independent fork) | ⏸️ |
 | Phase 3 | kona security patch follow-up | ⏸️ |
+| `feat/kona-evm2` | kona executor / proof / driver on evm2 through `op-evm2`; `kona/bin/client`, `proof-interop` and kona-host native/interop removed. Compiles workspace-wide, no new test failures; **block hash parity deferred** until evm2 settles (6 tests ignored). See §3.16 for what is done and the 9 open items. | 🚧 |
 
 ## 2. Architecture decisions
 
@@ -1004,7 +1005,7 @@ pre-existing legacy and is currently dead code.
 | `kona/crates/proof/executor/src/builder/assemble.rs` | `compute_receipts_root` gates deposit-nonce stripping on `config.is_mantle_skadi_active(timestamp)` instead of upstream's `is_regolith_active && !is_canyon_active` window. **Was unregistered and carried no `[MANTLE]` marker** until the v1.7.0 sync; a marker is now in place. |
 | `kona/crates/proof/executor/src/test_utils.rs` | Test infrastructure additions (`alloy_chains::Chain`, `reqwest::Url` imports; `StatelessL2Builder::new` takes `&rollup_config`). Earlier revisions of this file described `create_static_fixture` as a "placeholder `Ok(true)`" — **that was wrong**: the function is complete (fetch block → build → execute → verify header → write JSON → tar → clean up); `Ok(true)`/`Ok(false)` is just its soft-failure convention. It is what regenerates `testdata/*.tar.gz`, driven by `kona/examples/execution-fixture`. |
 | `kona/crates/proof/executor/Cargo.toml` | Declare optional deps `alloy-chains`, `reqwest`, `url`; list `dep:alloy-chains` under the `test-utils` feature. |
-| `kona/bin/client/src/fpvm_evm/tx.rs` | `FromTxWithEncoded<TxDeposit>` reads `tx.eth_value` / `tx.eth_tx_value` into `DepositTransactionParts` using the 0→None convention. |
+| `kona/bin/client/src/fpvm_evm/tx.rs` | `FromTxWithEncoded<TxDeposit>` reads `tx.eth_value` / `tx.eth_tx_value` into `DepositTransactionParts` using the 0→None convention. **Removed on `feat/kona-evm2` with `kona/bin/client` (§3.16).** |
 
 ### 3.7 alloy-op-evm — Mantle protocol changes
 
@@ -1048,6 +1049,8 @@ Mantle loses its fork enum *and* the trait predicates §3.4 depends on.
 | `alloy-op-hardforks/src/mantle/{mainnet,sepolia,hoodi}.rs` | The `MANTLE_*_TIMESTAMP` constants, including `MANTLE_HOODI_BVM_UPGRADE_TIMESTAMP`. |
 
 ### 3.8 kona-client fpvm — `OpSpecId` match exhaustiveness
+
+> **On `feat/kona-evm2` this file is deleted with `kona/bin/client` (§3.16).** Its evm2 counterpart is op-evm2's precompile set, open item 3 there.
 
 | File | Change |
 |---|---|
@@ -1336,7 +1339,7 @@ affected by this tree no longer carrying a stale unbuilt copy.
 | `kona/crates/protocol/protocol/src/deposits.rs` `unmarshal_deposit_version1` | `mint` reads the whole word | `TxDeposit::mint` is `U256` upstream now; matches op-node and upstream's version 0 |
 | `op-revm/src/handler.rs` `catch_error` | Failed-deposit mint saturates at `U256::MAX` | Upstream's change, ported into Mantle's own `catch_error` (upstream's `catch_error_*` helpers are not used) |
 | `op-revm/src/transaction.rs` | Still no `tx_da_footprint` / `encoded_tx_da_footprint` | Registered deviation (`alloy-op-evm` `jovian_da_footprint_estimation`); Mantle's executor skips deposits before estimating, so upstream's new deposit exemption changes nothing here |
-| `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | OSAKA / ARSIA stay on Jovian; LAGOON takes upstream's new `lagoon()` set | Mantle never resolves to KARST or LAGOON |
+| `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` | OSAKA / ARSIA stay on Jovian; LAGOON takes upstream's new `lagoon()` set | Mantle never resolves to KARST or LAGOON. **Removed on `feat/kona-evm2` with `kona/bin/client` (§3.16).** |
 | `deny.toml` | Upstream's `[advisories]` (`unmaintained = "none"`, `RUSTSEC-2026-0387`) | Mantle's three ignores were all unmaintained-crate advisories, which upstream no longer checks |
 | `justfile` | Kept ours; `test` gains upstream's `test-custom-embeds`; `KONA_DIR` defined | Upstream defines `KONA_DIR` next to the cannon prestate recipes, which this justfile omits |
 | `Cargo.toml` | `alloy-eip7928` back to upstream's line | revm 43.0.3 itself requires `>= 0.4.11` |
@@ -1361,6 +1364,62 @@ already Mantle's.
 | `rust-toolchain.toml`, `mise.toml` | Rust 1.100, evm2 1.0's MSRV. `kona/docker/apps/kona_app_generic.dockerfile` still installs 1.99.1: bump it before building kona images from this branch. |
 | `op-alloy/crates/consensus/src/alloy_compat.rs` | alloy-network 2.8 made `UnknownTypedTransaction.fields` private, so it uses `into_fields()` / `fields_mut()`. |
 | `op-alloy/crates/rpc-jsonrpsee/Cargo.toml` | `jsonrpsee` 0.26 with `server-core` and `macros` only (`[MANTLE]`): reth v2.12 builds this crate against its in-tree, server-only jsonrpsee 0.26.1. |
+
+### 3.16 `feat/kona-evm2` — kona executes on op-evm2 instead of op-revm
+
+Branched from `dev/eip-8141` (§3.15). kona's stateless executor, and with it `kona-proof` and
+`kona-driver`, now runs blocks on evm2 through the vendored `op-evm2`, the same executor
+mantle-xyz/reth `dev/eip-8141` runs. **Block hashes are not verified yet:** evm2 is still under
+development and its output differs from the op-revm fixtures, so hash parity is deferred
+(jay, 2026-12-17) and the hash tests are ignored (see "Not done" below).
+
+Verified on the working tree (Rust 1.100): `cargo check --workspace --all-targets` clean;
+`cargo test -p kona-executor -p kona-proof -p kona-driver -p kona-hardforks -p kona-host -p op-evm2`
+745 pass / 15 fail / 31 ignored on `dev/eip-8141` @ `0d79a0cc5`. Before rebasing onto #448 it was
+743 / 16 / 31, against 795 / 16 / 8 before the change; the 16 were the same set before and after,
+all in `op-evm2`'s own parity tests, and #448 fixed one of them. The pass count drops with the
+deleted crates' tests and the six newly ignored tests. Nightly
+`cargo fmt --all --check` clean. `clippy --all-targets` on the touched crates adds no warning
+(the ones left, `env.rs`'s `if !…`, `test_utils.rs` doc backticks and the unused `kona-registry`
+dependency, are there on the base too). `no_std` builds of `kona-executor`, `kona-proof` and
+`kona-driver` pass; `kona-executor` also builds for `riscv32imac-unknown-none-elf`.
+
+#### Done
+
+| Where | Change |
+|---|---|
+| `Cargo.toml`, `Cargo.lock` | The alloy crates 2.5.0 → 2.8.0. The `dev/eip-8141` code already used the 2.8 API (§3.15, `alloy_compat.rs`), so the tree did not build on its own before. `alloy-tx-macros` is held at 2.8.0: 2.9.0 breaks `canonical_hash`, and mantle-xyz/reth `dev/eip-8141` locks 2.8.0. `kona-client` and `kona-proof-interop` leave the default members and the workspace dependencies. The lock changes only in alloy, `darling` and `simple_asn1`. |
+| `kona/bin/client/` (deleted) | The FPVM client: the cannon/asterisc program, its revm precompile provider (§3.8) and the interop program. Mantle runs no fault proofs (§3.8), and op-succinct builds its own guest on `kona-proof` and `kona-executor`, so porting it to evm2 would serve nothing. |
+| `kona/crates/proof/proof-interop/`, `kona/bin/host/src/interop/` (deleted) | Interop super-root proving, which Mantle does not ship and whose only user was the deleted client. |
+| `kona/bin/host` | `Cargo.toml`: `kona-client`, `kona-proof-interop`, `alloy-op-evm` and `op-revm` dropped; features `default = ["single"]`, no `interop`. `revm` stays only for `eth/precompiles.rs` (not done, below). `src/bin/host.rs`: no `Super` mode. `src/single/cfg.rs`: native mode, which ran `kona-client` in process, is gone. `start()` returns `native mode is not supported: run the host with --server` without `--server`. The `native` and `server` fields stay, because op-succinct sets `native: false, server: true`. |
+| `kona/crates/proof/executor/src/db/mod.rs` | `TrieDB` implements `evm2::evm::Database` (`get_account`, `get_code_by_hash`, `get_storage`, `get_block_hash`; a block number above `u64` reads as the zero hash). The empty code hash and the zero hash return empty code without a preimage lookup. `state_root` takes evm2's `BundleState`. |
+| `kona/crates/proof/executor/src/builder/core.rs` | `StatelessL2Builder<'a, P, H, F = DefaultOpPrecompiles>`. `F: OpPrecompilesFactory`, a new trait with a blanket impl for `Fn(OpSpecId) -> impl PrecompileProvider<OpEvmTypes>`, so a zkVM can inject accelerated precompiles. The default is `op_evm2::op_precompiles`. Constructors: `new(config, provider, hinter, parent)` and `with_precompiles(…)`. `build_block` builds `OpEvmEnv::into_evm(Db::new(&mut trie_db), …)`, runs `OpBlockExecutor` (pre-execution changes, then each transaction as `OpTx::from_encoded`), and seals from `finish()`'s result and `BundleState`. |
+| `kona/crates/proof/executor/src/builder/env.rs` | `evm_env` returns `OpEvmEnv::for_next_block(…)`. The two Mantle gates are kept. Pre-Arsia blocks inherit the parent's base fee (§3.6). The EIP-7825 exemption now arrives through op-evm2's `OpVersion::new` (§3.15), so do not build the `BlockEnv` by hand. |
+| `kona/crates/proof/executor/src/builder/assemble.rs` | `seal_block` takes evm2's `BlockEnv`, `BlockExecutionResult<OpReceipt>` and `BundleState`. `compute_receipts_root` works on `OpReceipt`; Mantle's deposit nonce stripping (§3.2j) is kept, written as `OpReceipt::Deposit(d) => d.deposit_nonce = None`. The tests were rewritten on `OpReceipt`, with a negative control against the envelope encoding. |
+| `kona/crates/proof/executor/src/errors.rs` | `BlockExecutionError` and `is_invalid_payload_error` come from evm2 and op-evm2. The REVM41-PIN `Builder*Request` cases (§3.12) are replaced by withdrawal and consolidation request cases, which evm2 has. |
+| `kona/crates/proof/executor/{Cargo.toml,src/lib.rs,src/builder/mod.rs,src/test_utils.rs}` | `evm2` (feature `block`) and `op-evm2` in place of `revm`, `op-revm`, `alloy-evm` and `alloy-op-evm`; `test-utils` enables `op-evm2/std`. `DefaultOpPrecompiles` and `OpPrecompilesFactory` are exported. |
+| `kona/crates/proof/proof/src/executor.rs`, `Cargo.toml` | `KonaExecutor<'a, P, H, F = DefaultOpPrecompiles>`, `new(rollup_config, trie_provider, trie_hinter, precompiles, inner)`; `type Receipt = OpReceipt`. `op-revm`, `alloy-evm` and `alloy-op-evm` dropped. **API change for op-succinct** (not done, below). |
+| `kona/crates/proof/driver` | `alloy-evm` dropped; `evm2` (feature `block`) as a dev-dependency for `tests/execution_errors.rs`. |
+| `kona/crates/protocol/hardforks/src/test_utils.rs`, `Cargo.toml` | `check_deployment_code` runs the upgrade deposit on `op_evm(OpVersion::new(OpSpecId::LAGOON, 1), …)` over evm2's `InMemoryDB`, and reads the created contracts' code from `pending_state.account_changes()`. Dev-dependencies `revm` and `op-revm` are replaced by `evm2`, `op-evm2` (`std`) and `alloy-consensus`. |
+| `op-evm2/src/block/mod.rs` (no change here) | The executor fixtures first failed with "Preimage not found" for the create2 deployer `0x13b0D85C…`: op-evm2 force-deployed it at Canyon, which Mantle pins to Arsia and where it deploys none. `dev/eip-8141` fixed this independently in #448 (`canyon_transition` false on Mantle's specs, and no `deposit_receipt_version` on Mantle's receipts), which this branch takes. |
+| `kona/crates/proof/executor/src/builder/core/tests.rs` | `#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]` on `test_statelessly_execute_block` and five post-exec fixture tests (`sparse_ordered_entries`, `rejects_post_exec_target`, `rejects_unconsumed_entry`, `rejects_refund_exceeding_gas_used`, `nonzero_payload_applies_refunds`). |
+
+#### Not done — open items
+
+| # | Item | Detail |
+|---|---|---|
+| 1 | **Block hash parity with the fixtures** | Deferred until evm2 settles. The six tests above are ignored. Of the 14 executor fixtures, 9 are post-Arsia (qa chain 1115511103 with Arsia at genesis, and Mantle Sepolia 36438664) and 5 are pre-Arsia Mantle Sepolia blocks. Run with `--ignored` on `0d79a0cc5`: 3 of the 14 blocks pass (2510900, 2510901, 25552263); the other 11 and the five post-exec tests, whose fixture is pre-Arsia block 26157064, fail. Before #448, the post-Arsia failures included an access to `0x4200…001A` (L1FeeVault) the witness does not carry, and header mismatches. None is root-caused yet. To close: root-cause against op-revm, then re-record the fixtures or un-ignore. |
+| 2 | **Pre-Arsia blocks cannot execute** | op-evm2 implements Mantle's rules from Arsia only, with no Limb spec (§3.15). The 5 pre-Arsia fixtures can never pass on it, and kona on this branch cannot prove a pre-Arsia block. This extends the boundary of §3.11.1 from derivation to execution. Decide whether to drop those fixtures or port the earlier forks. |
+| 3 | **op-evm2 parity gaps (15 failing tests)** | `tests/precompiles`: 13 failures (`every_address_parity`, `modexp_parity`, `modexp_pricing_per_fork`, `p256verify_parity`, `p256verify_pricing_per_fork`, the `bn254_pair_*` and `bls12_381_{g1_msm,g2_msm,pairing}_*` limits): Arsia's precompile set is not op-revm's. Transaction outcome parity: `transactions_end_the_same`, `generated_transactions_end_in_every_way`. Also not ported: Hoodi's BVM upgrade (`HoodiBvmUpgrade`, §3.7b); op-evm2 has no Hoodi code. |
+| 4 | **kona-host still links revm** | `kona/bin/host/src/eth/precompiles.rs` runs `HintType::L1Precompile` (`single/handler.rs:173`) on `revm::precompile`. The only sender of that hint was the deleted `kona-client`. Either port it to evm2's precompiles or delete the hint handler and the `revm` dependency. |
+| 5 | **SP1 cannot build this** | evm2 needs Rust 1.100 (`core::mem::DropGuard`); SP1's toolchain is 1.96. op-succinct cannot compile a guest on this branch until SP1 ships a toolchain ≥ 1.100, or evm2 lowers its MSRV. `op-evm2` itself builds `no_std` for `riscv32imac`. |
+| 6 | **op-succinct API changes** | `KonaExecutor::new` takes a `precompiles` factory in place of an `EvmFactory`. op-succinct's `ZkvmOpEvmFactory` has to become an `OpPrecompilesFactory` returning an evm2 `PrecompileProvider<OpEvmTypes>`, with the SP1-accelerated precompiles re-implemented on evm2's interface. |
+| 7 | **riscv32 for kona-proof and kona-driver** | Only `kona-executor` was built for `riscv32imac-unknown-none-elf`; the other two only built `no_std` on the host. |
+| 8 | **Other crates still on revm** | `op-revm/`, `alloy-op-evm/` and `revm-ee-tests/` remain in the workspace, still on revm. No kona crate depends on them any more, except kona-host's `revm` (item 4). Remove them once mantle-xyz/reth no longer needs them from this tree. |
+| 9 | **Docker toolchain** | `kona/docker/apps/kona_app_generic.dockerfile` still installs 1.99.1 (§3.15). |
+
+Entries above this section that described `kona/bin/client` (§3.6 `fpvm_evm/tx.rs`, §3.8, §3.14,
+§5.2) no longer apply on this branch; they are marked in place.
 
 ## 4. Sync workflow
 
@@ -1608,7 +1667,7 @@ git push -u origin rust/sync-$(date +%Y%m)
 | `kona/crates/protocol/genesis/src/rollup.rs` | RollupConfig and its predicates evolve with every hardfork. | Verify `mantle_hardforks` field + all `is_mantle_*` predicates survive; `Default::default` still routes `chain_op_config` to `MANTLE_BASE_FEE_CONFIG`. |
 | `kona/crates/protocol/derive/src/attributes/stateful.rs` | Upgrade-tx emission gains new hardfork branches over time. | Re-check that the `if is_mantle() { ARSIA } else { OP path }` split is preserved. |
 | `kona/crates/protocol/protocol/src/info/variant.rs` (`L1BlockInfoTx` enum + `try_new` picker + match arms) | Every new fork adds an enum variant and a picker branch; all matches must stay exhaustive. | If a new Mantle hardfork lands (Skadi / Limb / …), follow the per-hardfork checklist in §3.5 — missing any step reproduces the 2026-05 Arsia panic. Run `cargo check --workspace` after editing variant.rs to surface any non-exhaustive match site (e.g. `protocol/src/utils.rs`). |
-| `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` (the `OpSpecId` match arms) | Any new upstream hardfork variant breaks exhaustiveness. | If `cargo check` flags non-exhaustive matches, add the new variant to the appropriate arm. |
+| `kona/bin/client/src/fpvm_evm/precompiles/provider.rs` (the `OpSpecId` match arms) | Any new upstream hardfork variant breaks exhaustiveness. | If `cargo check` flags non-exhaustive matches, add the new variant to the appropriate arm. **Removed on `feat/kona-evm2` with `kona/bin/client` (§3.16).** |
 | `kona/crates/protocol/hardforks/src/*.rs` (TxDeposit literals) | Each new hardfork adds new upgrade-tx literals missing BVM_ETH fields. | Run the script in §6 on the newly added files. |
 | `kona/crates/protocol/genesis/src/system/kind.rs` | Upstream may add new `SystemConfigUpdateKind` variants. | Variants must not collide with Mantle's `BaseFee = 4`; new ones go after `DaFootprintGasScalar = 8`. |
 | `alloy-op-evm/src/block/mod.rs` → `jovian_da_footprint_estimation` | **Consensus.** Upstream keeps refactoring this into op-revm helpers. | Mantle computes `(size / 1e6) * scalar`; upstream's `tx_da_footprint` / `encoded_tx_da_footprint` compute `(size * scalar) / 1e6`. These truncate differently (size=1_500_000, scalar=2 → 2 here, 3 upstream) and Mantle has Jovian DA-footprint enforcement on. **The v1.7.0 merge silently adopted upstream's form because this body did not surface as a conflict.** Re-read the function after every sync. |

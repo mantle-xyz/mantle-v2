@@ -14,10 +14,8 @@ workspace = true
 [dependencies]
 # Proof
 kona-mpt.workspace = true
-kona-client.workspace = true
 kona-executor.workspace = true
 kona-std-fpvm.workspace = true
-kona-proof-interop.workspace = true
 kona-proof = { workspace = true, features = ["std"] }
 kona-preimage = { workspace = true, features = ["std", "verify"] }
 
@@ -48,11 +46,11 @@ alloy-primitives = { workspace = true, features = ["serde"] }
 # Op Alloy
 op-alloy-rpc-types-engine = { workspace = true, features = ["serde"] }
 op-alloy-network.workspace = true
-alloy-op-evm = { workspace = true, features = ["std"] }
 
 # Revm
+# [MANTLE] Only for `eth::precompiles`, which answers the precompile hints of the removed FPVM
+# client (`kona-client`); execution itself runs on evm2 in `kona-executor`.
 revm = { workspace = true, features = ["std", "c-kzg", "secp256k1", "portable", "blst"] }
-op-revm = { workspace = true, features = ["std"] }
 
 # General
 anyhow.workspace = true
@@ -78,9 +76,8 @@ rstest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [features]
-default = [ "interop", "single" ]
+default = [ "single" ]
 single = []
-interop = [ "single" ]
 
 [[bin]]
 name = "kona-host"

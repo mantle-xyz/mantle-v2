@@ -29,13 +29,10 @@ op-alloy-consensus.workspace = true
 op-alloy-rpc-types-engine = { workspace = true, features = ["serde", "k256"] }
 alloy-op-hardforks.workspace = true
 
-# revm
-op-revm.workspace = true
-revm.workspace = true
-
-# alloy-evm
-alloy-op-evm.workspace = true
-alloy-evm = { workspace = true }
+# [MANTLE] Executes on evm2 through op-evm2, the executor mantle-xyz/reth runs, instead of
+# revm through op-revm and alloy-op-evm.
+evm2 = { workspace = true, features = ["block"] }
+op-evm2.workspace = true
 
 # General
 thiserror.workspace = true
@@ -104,4 +101,5 @@ test-utils = [
 	"dep:tokio",
 	"dep:url",
 	"kona-protocol/test-utils",
+	"op-evm2/std",
 ]
