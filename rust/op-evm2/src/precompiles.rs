@@ -71,9 +71,13 @@ impl<X: AsOpTx> fmt::Debug for OpPrecompileCache<X> {
 /// upstream Cancun set plus the precompiles listed here: a precompile that upstream adds to a
 /// later Ethereum spec is not inherited. Re-check the upstream sets up to Cancun, and the
 /// upstream descriptors used here.
+///
+/// `[MANTLE]` Mantle's specs have the upstream set of their Ethereum spec, Osaka's on Arsia, as
+/// op-geth's `PrecompiledContractsMantleArsia` and op-revm's: none of the input size limits or
+/// prices of OP.
 pub fn op_precompile_map<X: AsOpTx>(spec: OpSpecId) -> PrecompileMap<OpEvmTypes<X>> {
     let has = |fork| spec.is_enabled_in(fork);
-    if !has(OpSpecId::FJORD) {
+    if !has(OpSpecId::FJORD) || spec.is_mantle() {
         return Precompiles::base(spec.into_eth_spec()).as_map().clone();
     }
 

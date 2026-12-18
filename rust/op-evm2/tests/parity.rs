@@ -912,22 +912,17 @@ fn generated_transactions_end_in_every_way() {
     ];
     // The touch that outlasts a failed deposit is that of the RIPEMD-160 precompile, which
     // deletes its empty account.
-    let deposit = [
-        "Success",
-        "Revert",
-        "Halt",
-        "FailedDeposit",
-        "empty account deleted",
-        "touch outlasts the failure",
-    ];
+    // [MANTLE] On Mantle's specs, the only compared ones, a deposit that reverts or halts is a
+    // failed deposit, and so is a system deposit, as from Regolith.
+    let deposit =
+        ["Success", "FailedDeposit", "empty account deleted", "touch outlasts the failure"];
     let expected = [
         ("legacy", &ethereum[..]),
         ("eip2930", &ethereum[..]),
         ("eip1559", &ethereum[..]),
         ("eip7702", &ethereum[..]),
         ("deposit", &deposit[..]),
-        // Before Regolith a system deposit that halts is no failed deposit.
-        ("system deposit", &["Success", "Halt", "FailedDeposit"][..]),
+        ("system deposit", &["FailedDeposit"][..]),
     ];
     for (ty, ends) in expected {
         for end in ends {
