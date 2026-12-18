@@ -21,8 +21,8 @@ use alloy_signer_local::PrivateKeySigner;
 use block::{
     BASE_FEE, BENEFICIARY, BlockCase, CHAIN_ID, Failure, FailureKind, MISSING_POST_EXEC_TX, Mode,
     Refunds, Run, TestChain, TxRun, assert_block_parity, compare, diff, hardforks, mantle_arsia,
-    mantle_arsia_at, payload, post_exec_tx, reference, run_new, run_new_hooked, run_oracle,
-    state_after, state_after_updates,
+    mantle_arsia_at, mantle_hoodi_bvm_upgrade_at, payload, post_exec_tx, reference, run_new,
+    run_new_hooked, run_oracle, state_after, state_after_updates,
 };
 use common::{Account, Invalid, State};
 use evm2::{
@@ -31,7 +31,9 @@ use evm2::{
 };
 use op_alloy_consensus::{OpTxEnvelope, SDMGasEntry, TxDeposit};
 use op_evm2::{
-    constants::{BASE_FEE_RECIPIENT, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT},
+    constants::{
+        BASE_FEE_RECIPIENT, BVM_ETH, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT,
+    },
     precompiles::{bls12_381, bn254_pair},
 };
 use proptest::{prelude::*, sample::select};
@@ -530,6 +532,42 @@ fn mantle_arsia_boundary_runs_a_mixed_block() {
         assert!(run.failures().is_empty(), "{name}: {:?}", run.failures());
         assert!(run.account(CREATE_2_DEPLOYER).is_none(), "{name}");
         assert_eq!(deposit_receipt(&run, 0).deposit_receipt_version, None, "{name}");
+    }
+}
+
+/// `[MANTLE]` On Mantle Hoodi, the first block of `HoodiBvmUpgrade` writes the code of `BVM_ETH`
+/// and `LegacyERC20MNT` like the reference, and `BVM_ETH` keeps its storage: a deposit in the block
+/// mints onto the total supply of the genesis.
+#[test]
+fn mantle_hoodi_bvm_upgrade_writes_the_bvm_predeploys() {
+    use alloy_op_evm::block::hoodi_bvm_upgrade::{
+        BVM_ETH_CODEHASH, LEGACY_ERC20_MNT_ADDR, LEGACY_ERC20_MNT_CODEHASH,
+    };
+    let total_supply = U256::from(2);
+    let cases = POSITIONS.map(|(position, timestamp)| {
+        let mut case = BlockCase::new(mantle_hoodi_bvm_upgrade_at(ACTIVATION), NUMBER, timestamp);
+        case.state = base_state();
+        let mut bvm_eth = Account::with_code(Bytes::from_static(&[0x60, 0x00]));
+        bvm_eth.storage.insert(total_supply, U256::from(15_349));
+        case.state.insert(BVM_ETH, bvm_eth);
+        case.txs = vec![deposit_tx(TxDeposit {
+            source_hash: B256::repeat_byte(0xbe),
+            from: DEPOSITOR,
+            to: TxKind::Call(STORAGE),
+            gas_limit: 100_000,
+            eth_value: U256::from(5),
+            ..Default::default()
+        })];
+        (position.to_string(), case)
+    });
+    for (position, run) in assert_all(cases) {
+        let activation = position == "activation";
+        let code_hash = |address| run.account(address).map(|info| info.code_hash);
+        assert_eq!(code_hash(BVM_ETH) == Some(BVM_ETH_CODEHASH), activation, "{position}");
+        let mnt = code_hash(LEGACY_ERC20_MNT_ADDR) == Some(LEGACY_ERC20_MNT_CODEHASH);
+        assert_eq!(mnt, activation, "{position}");
+        let (_, supply) = run.output().bundle.accounts[&BVM_ETH].storage[&total_supply];
+        assert_eq!(supply, U256::from(15_354), "{position}");
     }
 }
 
