@@ -33,6 +33,12 @@ fn post_exec_fixture_path() -> PathBuf {
     // references tx index 9; 2510026 has 2). 26157064 is a deposit at index 0 followed by ten
     // regular transactions, at timestamp 1753858801 — inside `[Skadi, Limb)`, which also keeps it
     // clear of the EIP-7825 gas-cap question open from Limb onward.
+    //
+    // [MANTLE] On op-evm2 it is the last pre-Arsia fixture, kept only for these tests: op-evm2
+    // executes from Arsia only, so the tests that execute the block are ignored, while the ones
+    // that fail in validation before execution still run. Replace it with a post-Arsia block of at
+    // least ten transactions (none of the current post-Arsia fixtures has more than eight), then
+    // delete it (MANTLE_CHANGES.md §3.16).
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/block-26157064.tar.gz")
 }
 
@@ -96,29 +102,15 @@ fn execute_loaded_fixture_with_balances(
     (outcome, balances)
 }
 
-// [MANTLE] The fixtures that executing on op-evm2 reproduces. The rest are below.
+// [MANTLE] Every fixture but the post-exec one, `block-26157064`: it is pre-Arsia, which op-evm2
+// does not execute (see `post_exec_fixture_path`). Mantle's other pre-Arsia fixtures were removed
+// for the same reason (MANTLE_CHANGES.md §3.16); add only post-Arsia fixtures here.
 #[rstest]
 #[tokio::test]
 async fn test_statelessly_execute_block(
     #[base_dir = "./testdata"]
     #[files("*.tar.gz")]
-    #[exclude(r"block-(25552264|26157064|28000000|34065622|36438664)\.tar\.gz$")]
-    path: PathBuf,
-) {
-    run_test_fixture(path).await;
-}
-
-// [MANTLE] The fixtures op-evm2 does not reproduce yet: 25552264 and 28000000 seal a different
-// header, 26157064 and 34065622 read a node their witness does not carry, and 36438664 fails too.
-// All but 36438664 are pre-Arsia, which op-evm2 does not implement. Re-enable a block once it
-// executes; keep both lists disjoint and together covering `testdata/`.
-#[rstest]
-#[tokio::test]
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
-async fn test_statelessly_execute_block_evm2_pending(
-    #[base_dir = "./testdata"]
-    #[files("*.tar.gz")]
-    #[exclude(r"block-(2300046|2400046|2480006|2500056|2505056|2510026|2510900|2510901|25552263)\.tar\.gz$")]
+    #[exclude(r"block-26157064\.tar\.gz$")]
     path: PathBuf,
 ) {
     run_test_fixture(path).await;
@@ -238,7 +230,7 @@ async fn post_exec_rejects_decreasing_entries() {
 }
 
 #[tokio::test]
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
+#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]
 async fn post_exec_accepts_sparse_ordered_entries() {
     let mut loaded = load_test_fixture(post_exec_fixture_path()).await;
     let block_number = fixture_block_number(&loaded.fixture.parent_header);
@@ -252,7 +244,7 @@ async fn post_exec_accepts_sparse_ordered_entries() {
 }
 
 #[tokio::test]
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
+#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]
 async fn post_exec_nonzero_payload_applies_refunds() {
     let mut loaded = load_test_fixture(post_exec_fixture_path()).await;
     let block_number = fixture_block_number(&loaded.fixture.parent_header);
@@ -392,7 +384,7 @@ async fn post_exec_payload_rejects_deposit_target() {
 }
 
 #[tokio::test]
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
+#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]
 async fn post_exec_payload_rejects_post_exec_target() {
     let mut loaded = load_test_fixture(post_exec_fixture_path()).await;
     let block_number = fixture_block_number(&loaded.fixture.parent_header);
@@ -426,7 +418,7 @@ async fn post_exec_payload_rejects_duplicate_entries() {
 }
 
 #[tokio::test]
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
+#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]
 async fn post_exec_payload_rejects_unconsumed_entry() {
     let mut loaded = load_test_fixture(post_exec_fixture_path()).await;
     let block_number = fixture_block_number(&loaded.fixture.parent_header);
@@ -443,7 +435,7 @@ async fn post_exec_payload_rejects_unconsumed_entry() {
 }
 
 #[tokio::test]
-#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]
+#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]
 async fn post_exec_payload_rejects_refund_exceeding_gas_used() {
     let mut loaded = load_test_fixture(post_exec_fixture_path()).await;
     let block_number = fixture_block_number(&loaded.fixture.parent_header);
