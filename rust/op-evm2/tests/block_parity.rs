@@ -520,12 +520,21 @@ fn every_fork_boundary_runs_a_mixed_block() {
     }
 }
 
-/// `[MANTLE]` On Mantle, Canyon through Jovian activate with Arsia. The last block before it, its
-/// activation block, of deposits only, and the block after it run like the reference: no block
-/// deploys the create2 deployer, and no deposit receipt carries a version.
+/// `[MANTLE]` On Mantle, Canyon through Jovian activate with Arsia. Its activation block, of
+/// deposits only, and the block after it run like the reference: no block deploys the create2
+/// deployer, and no deposit receipt carries a version. The last block before it is refused, as
+/// op-evm2 does not implement Mantle before Arsia (`op_evm2::MantlePreArsiaBlock`), and not as an
+/// invalid block.
 #[test]
 fn mantle_arsia_boundary_runs_a_mixed_block() {
-    let cases = POSITIONS.map(|(position, timestamp)| {
+    let [(_, before), from_arsia @ ..] = POSITIONS;
+    let err = block::new_executor(&mixed_block(mantle_arsia_at(ACTIVATION), before))
+        .apply_pre_execution_changes()
+        .unwrap_err();
+    assert!(!op_evm2::is_invalid_payload_error(&err), "{err}");
+    assert!(err.to_string().contains("before Arsia"), "{err}");
+
+    let cases = from_arsia.map(|(position, timestamp)| {
         (format!("Arsia {position}"), mixed_block(mantle_arsia_at(ACTIVATION), timestamp))
     });
     for (name, run) in assert_all(cases) {

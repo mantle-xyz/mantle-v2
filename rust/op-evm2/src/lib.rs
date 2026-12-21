@@ -33,8 +33,8 @@ mod test_utils;
 pub mod transaction;
 
 pub use block::{
-    OpBlockExecutionCtx, OpBlockExecutionError, OpBlockExecutor, OpTransactionResultWithState,
-    is_invalid_payload_error,
+    MantlePreArsiaBlock, OpBlockExecutionCtx, OpBlockExecutionError, OpBlockExecutor,
+    OpTransactionResultWithState, is_invalid_payload_error,
 };
 pub use env::{NextBlockEnvAttributes, OpEvmEnv};
 pub use evm::{OpEvm, OpEvmExt, OpEvmTypes, OpTxResult, OpVersion, op_evm};

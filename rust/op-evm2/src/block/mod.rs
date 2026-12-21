@@ -43,7 +43,7 @@ use canyon::{CREATE_2_DEPLOYER_ADDRESS, CREATE_2_DEPLOYER_CODE, CREATE_2_DEPLOYE
 mod hoodi_bvm_upgrade;
 
 mod error;
-pub use error::{OpBlockExecutionError, is_invalid_payload_error};
+pub use error::{MantlePreArsiaBlock, OpBlockExecutionError, is_invalid_payload_error};
 
 mod result;
 pub use result::OpTransactionResultWithState;
@@ -85,6 +85,9 @@ struct ForkRules {
     /// `[MANTLE]` Whether the block is the first of `HoodiBvmUpgrade` on Mantle Hoodi, which
     /// writes the code of `BVM_ETH` and `LegacyERC20MNT`.
     hoodi_bvm_upgrade: bool,
+    /// `[MANTLE]` Whether the chain is Mantle's and the block is before Arsia, which the executor
+    /// refuses: see [`MantlePreArsiaBlock`].
+    mantle_pre_arsia: bool,
 }
 
 impl ForkRules {
@@ -113,6 +116,10 @@ impl ForkRules {
                 chain_id,
                 timestamp,
             ),
+            // The chain's own predicate, not `spec`: before Arsia a Mantle block resolves to an OP
+            // spec, which cannot tell it from an OP block.
+            mantle_pre_arsia: chain_spec.is_mantle() &&
+                !chain_spec.is_mantle_arsia_active_at_timestamp(timestamp),
         }
     }
 }
@@ -253,6 +260,18 @@ impl<'a, X: AsOpTx> OpBlockExecutor<'a, X> {
         self.post_exec.take_entries()
     }
 
+    /// `[MANTLE]` Refuses a block of a Mantle chain before Arsia, see [`MantlePreArsiaBlock`]. The
+    /// entry points that stand for the changes before the block call it before any state change,
+    /// after the post-exec payload check, which reads only the block. On Mantle a pre-Arsia block
+    /// is also pre-Holocene, so a deriving node drops a block that check finds invalid rather than
+    /// retrying its deposits. Either way the block is not executed under OP's rules.
+    fn refuse_mantle_pre_arsia(&self) -> Result<(), BlockExecutionError> {
+        if self.rules.mantle_pre_arsia {
+            return Err(MantlePreArsiaBlock::new(self.evm.block().timestamp.saturating_to()).into());
+        }
+        Ok(())
+    }
+
     /// Resumes the block at the transaction index `first_tx_index`, after a prefix that another
     /// executor ran.
     ///
@@ -266,8 +285,9 @@ impl<'a, X: AsOpTx> OpBlockExecutor<'a, X> {
     /// # Errors
     ///
     /// Returns the payload errors of [`BlockExecutor::apply_pre_execution_changes`], an error
-    /// once the executor has committed a transaction, and an error in [`PostExecMode::Produce`],
-    /// whose entries and refund observer state cannot be rebuilt from the state after the prefix.
+    /// once the executor has committed a transaction, an error in [`PostExecMode::Produce`],
+    /// whose entries and refund observer state cannot be rebuilt from the state after the prefix,
+    /// and `[MANTLE]` [`MantlePreArsiaBlock`] for a block of a Mantle chain before Arsia.
     pub fn resume_at_tx_index(&mut self, first_tx_index: u64) -> Result<(), BlockExecutionError> {
         if !self.receipts.is_empty() {
             return Err(BlockExecutionError::msg(
@@ -280,6 +300,9 @@ impl<'a, X: AsOpTx> OpBlockExecutor<'a, X> {
             ));
         }
         self.check_post_exec_payload()?;
+        // [MANTLE] This takes the place of `apply_pre_execution_changes`, so it refuses what that
+        // refuses: the rest of a pre-Arsia Mantle block would run under OP's rules.
+        self.refuse_mantle_pre_arsia()?;
         self.first_tx_index = first_tx_index;
         self.post_exec.skip_verifier_entries_before(first_tx_index);
         Ok(())
@@ -640,6 +663,7 @@ impl<'a, X: AsOpTx> BlockExecutor for OpBlockExecutor<'a, X> {
     /// `[MANTLE]` Last, writes the code of `HoodiBvmUpgrade` in its first block on Mantle Hoodi.
     fn apply_pre_execution_changes(&mut self) -> Result<(), BlockExecutionError> {
         self.check_post_exec_payload()?;
+        self.refuse_mantle_pre_arsia()?;
         let is_genesis = self.block_number() == 0;
 
         if self.rules.prague && !is_genesis {

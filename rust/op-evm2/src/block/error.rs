@@ -41,6 +41,43 @@ pub enum OpBlockExecutionError {
     },
 }
 
+/// `[MANTLE]` A block of a Mantle chain before Arsia, whose rules op-evm2 does not implement.
+///
+/// Such a block resolves to an OP spec, Regolith on Mantle's chains, and would execute under OP's
+/// rules: no token ratio, no `BVM_ETH`, OP's deposit receipts, so a wrong state root and no error.
+/// The block executor refuses it instead, in [`BlockExecutor::apply_pre_execution_changes`] and
+/// [`OpBlockExecutor::resume_at_tx_index`]. It is a limit of this executor, not a fault of the
+/// block, so it is a [`BlockExecutionError::other`], which [`is_invalid_payload_error`] does not
+/// count as an invalid block: a deriving node that decides with it does not replace the block with
+/// its deposits. A node may still treat any execution error as a bad block, as reth's pipeline
+/// does.
+///
+/// Only block execution refuses it. Execution outside a block executor, such as a call on the
+/// state of a pre-Arsia block, still runs under the OP spec that the block resolves to.
+///
+/// [`BlockExecutor::apply_pre_execution_changes`]: evm2::block::BlockExecutor::apply_pre_execution_changes
+/// [`OpBlockExecutor::resume_at_tx_index`]: crate::OpBlockExecutor::resume_at_tx_index
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+#[error("Mantle block at timestamp {timestamp} is before Arsia, which op-evm2 does not implement")]
+pub struct MantlePreArsiaBlock {
+    /// The timestamp of the block.
+    pub timestamp: u64,
+}
+
+impl MantlePreArsiaBlock {
+    /// The refusal of the block at `timestamp`.
+    pub const fn new(timestamp: u64) -> Self {
+        Self { timestamp }
+    }
+}
+
+impl From<MantlePreArsiaBlock> for BlockExecutionError {
+    fn from(err: MantlePreArsiaBlock) -> Self {
+        Self::other(err)
+    }
+}
+
 impl From<OpBlockExecutionError> for BlockExecutionError {
     fn from(err: OpBlockExecutionError) -> Self {
         BlockValidationError::other(err).into()
