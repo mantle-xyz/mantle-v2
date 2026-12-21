@@ -193,6 +193,11 @@ where
     /// revm always went through `basic`, which is what filled `storage_roots`. Without this, a
     /// slot of an account nothing in the block has loaded reads zero; op-evm2 reads `GasOracle`'s
     /// token ratio that way before every transaction on Mantle.
+    ///
+    /// When the root is not cached, this sends an account-proof hint. A caller that goes on to
+    /// open the storage trie must send its storage-proof hint **after** calling this: an online
+    /// host that misses a preimage replays only the last fine-grained hint, and an account proof
+    /// carries no storage-trie node, so the host would retry forever (see `get_storage`).
     fn load_storage_root(&mut self, address: &Address) -> TrieDBResult<()> {
         if !self.storage_roots.contains_key(address) {
             let storage_root = self
