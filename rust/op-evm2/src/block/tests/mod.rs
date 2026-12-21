@@ -880,3 +880,86 @@ fn result_and_context_are_send() {
     assert_send::<OpTransactionResultWithState>();
     assert_context::<OpBlockExecutionCtx>();
 }
+
+/// `[MANTLE]` An executor of block [`BLOCK_NUMBER`] at `timestamp` on a Mantle chain on which
+/// Arsia activates at 1 000, with Canyon to Jovian, as on Mantle's chains.
+fn mantle_executor(timestamp: u64) -> OpBlockExecutor<'static> {
+    let aligned: Vec<_> = OpHardfork::VARIANTS
+        .iter()
+        .filter(|&&fork| (OpHardfork::Canyon..=OpHardfork::Jovian).contains(&fork))
+        .map(|&fork| (fork, 1_000))
+        .collect();
+    let chain = crate::test_utils::MantleChain {
+        op: hardforks(OpHardfork::Regolith, &aligned),
+        arsia: 1_000,
+    };
+    let header = Header {
+        number: BLOCK_NUMBER,
+        timestamp,
+        beneficiary: BENEFICIARY,
+        gas_limit: BLOCK_GAS_LIMIT,
+        base_fee_per_gas: Some(BASE_FEE),
+        ..Default::default()
+    };
+    let env = OpEvmEnv::for_block(&header, &chain, CHAIN_ID);
+    let ctx = OpBlockExecutionCtx {
+        parent_hash: PARENT_HASH,
+        parent_beacon_block_root: Some(BEACON_ROOT),
+        ..Default::default()
+    };
+    OpBlockExecutor::new(env.into_evm(db(), op_precompiles), ctx, &chain)
+}
+
+/// `[MANTLE]` Asserts that `result` is the refusal of a pre-Arsia block at `timestamp`, as a
+/// failure of the node rather than an invalid block.
+#[track_caller]
+fn assert_refused_pre_arsia(result: Result<(), BlockExecutionError>, timestamp: u64) {
+    let err = result.unwrap_err();
+    assert!(!is_invalid_payload_error(&err), "{err}");
+    let BlockExecutionError::Internal(evm2::block::InternalBlockExecutionError::Other(other)) =
+        &err
+    else {
+        panic!("unexpected error: {err:?}")
+    };
+    assert_eq!(
+        other.downcast_ref::<MantlePreArsiaBlock>(),
+        Some(&MantlePreArsiaBlock::new(timestamp))
+    );
+}
+
+/// `[MANTLE]` op-evm2 implements Mantle from Arsia only. A block of a Mantle chain before Arsia
+/// resolves to an OP spec (Regolith on Mantle's chains) and would execute under OP's rules: no
+/// token ratio, no `BVM_ETH`, OP's deposit receipts, so a wrong state root and no error. The
+/// executor refuses it before changing any state, as a failure of the node rather than an invalid
+/// block.
+#[rstest]
+#[case::before_arsia(999, false)]
+#[case::at_arsia(1_000, true)]
+fn mantle_blocks_execute_from_arsia_only(#[case] timestamp: u64, #[case] executes: bool) {
+    let mut executor = mantle_executor(timestamp);
+
+    let result = executor.apply_pre_execution_changes();
+
+    if executes {
+        result.unwrap();
+        return;
+    }
+    assert_refused_pre_arsia(result, timestamp);
+    assert!(executor.into_state().state.is_empty(), "no state change before the refusal");
+}
+
+/// `[MANTLE]` Resuming a block after a prefix that another executor ran takes the place of
+/// [`BlockExecutor::apply_pre_execution_changes`], so it refuses a pre-Arsia Mantle block too:
+/// the rest of the block would otherwise run under OP's rules.
+#[rstest]
+#[case::before_arsia(999, false)]
+#[case::at_arsia(1_000, true)]
+fn mantle_blocks_resume_from_arsia_only(#[case] timestamp: u64, #[case] resumes: bool) {
+    let result = mantle_executor(timestamp).resume_at_tx_index(1);
+
+    if resumes {
+        result.unwrap();
+    } else {
+        assert_refused_pre_arsia(result, timestamp);
+    }
+}

@@ -35,10 +35,11 @@ fn post_exec_fixture_path() -> PathBuf {
     // clear of the EIP-7825 gas-cap question open from Limb onward.
     //
     // [MANTLE] On op-evm2 it is the last pre-Arsia fixture, kept only for these tests: op-evm2
-    // executes from Arsia only, so the tests that execute the block are ignored, while the ones
-    // that fail in validation before execution still run. Replace it with a post-Arsia block of at
-    // least ten transactions (none of the current post-Arsia fixtures has more than eight), then
-    // delete it (MANTLE_CHANGES.md §3.16).
+    // executes from Arsia only and refuses an earlier block before its first transaction
+    // (`op_evm2::MantlePreArsiaBlock`), so the tests that execute a transaction are ignored, while
+    // the ones that fail in the payload check before it still run. Replace it with a post-Arsia
+    // block of at least ten transactions (none of the current post-Arsia fixtures has more than
+    // eight), then delete it (MANTLE_CHANGES.md §3.16).
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/block-26157064.tar.gz")
 }
 
@@ -370,6 +371,9 @@ async fn post_exec_nonzero_payload_applies_refunds() {
 }
 
 #[tokio::test]
+// [MANTLE] Its entry is checked as the deposit at index 0 executes, which op-evm2 now refuses on
+// this pre-Arsia fixture before any transaction (`op_evm2::MantlePreArsiaBlock`).
+#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]
 async fn post_exec_payload_rejects_deposit_target() {
     let mut loaded = load_test_fixture(post_exec_fixture_path()).await;
     let block_number = fixture_block_number(&loaded.fixture.parent_header);
@@ -447,4 +451,25 @@ async fn post_exec_payload_rejects_refund_exceeding_gas_used() {
 
     let err = execute_loaded_fixture(loaded, Some(true)).unwrap_err();
     assert_post_exec_validation_failure(err, "exceeds evm_gas_used");
+}
+
+/// `[MANTLE]` op-evm2 implements Mantle from Arsia only and refuses a pre-Arsia block rather than
+/// execute it under OP's rules (`op_evm2::MantlePreArsiaBlock`). The refusal reaches kona as a
+/// node-local error: the driver must not replace the block with its deposits. `block-26157064` is
+/// pre-Arsia Mantle Sepolia.
+#[tokio::test]
+async fn pre_arsia_mantle_block_is_refused() {
+    let loaded = load_test_fixture(post_exec_fixture_path()).await;
+    assert!(
+        !loaded
+            .fixture
+            .rollup_config
+            .is_mantle_arsia_active(loaded.fixture.executing_payload.payload_attributes.timestamp),
+        "the fixture must be pre-Arsia"
+    );
+
+    let err = execute_loaded_fixture(loaded, None).unwrap_err();
+
+    assert!(!err.is_invalid_payload(), "{err}");
+    assert!(err.to_string().contains("before Arsia"), "{err}");
 }
