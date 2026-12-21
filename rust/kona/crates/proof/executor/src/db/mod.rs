@@ -193,6 +193,11 @@ where
     /// revm always went through `basic`, which is what filled `storage_roots`. Without this, a
     /// slot of an account nothing in the block has loaded reads zero; op-evm2 reads `GasOracle`'s
     /// token ratio that way before every transaction on Mantle.
+    ///
+    /// When the root is not cached, this sends an account-proof hint. A caller that goes on to
+    /// open the storage trie must send its storage-proof hint **after** calling this: an online
+    /// host that misses a preimage replays only the last fine-grained hint, and an account proof
+    /// carries no storage-trie node, so the host would retry forever (see `get_storage`).
     fn load_storage_root(&mut self, address: &Address) -> TrieDBResult<()> {
         if !self.storage_roots.contains_key(address) {
             let storage_root = self
@@ -380,14 +385,21 @@ where
 
     fn get_storage(&mut self, address: &Address, index: &U256) -> Result<U256, Self::Error> {
         let (address, index) = (*address, *index);
+        // Fetch the account's storage root, loading it from the parent state if the account was
+        // not loaded first. A non-existing account has the empty root, so its slots read zero.
+        //
+        // `[MANTLE]` This must come before the storage-proof hint. `load_storage_root` hints the
+        // account proof, and an online host that misses a preimage replays only the last
+        // fine-grained hint (`OnlineHostBackend::get_preimage`). With the account proof last, a
+        // storage-trie node opened below is never in what the replay fetches (`eth_getProof` with
+        // no slots), and the host retries forever. The storage proof also carries the account
+        // proof, so hinting it last covers both.
+        self.load_storage_root(&address)?;
+
         // Send a hint to the host to fetch the storage proof.
         self.hinter
             .hint_storage_proof(address, index, self.parent_block_header.hash())
             .map_err(|e| TrieDBError::Provider(e.to_string()))?;
-
-        // Fetch the account's storage root, loading it from the parent state if the account was
-        // not loaded first. A non-existing account has the empty root, so its slots read zero.
-        self.load_storage_root(&address)?;
         match self.storage_roots.get_mut(&address) {
             None => Ok(U256::ZERO),
             Some(storage_root) => {
@@ -818,5 +830,73 @@ mod tests {
             .state_root(&bundle_with_account(address, account_with_slots(10)))
             .unwrap();
         assert_eq!(root, expected);
+    }
+
+    /// Records every hint, in order.
+    #[derive(Debug, Clone, Default)]
+    struct RecordingHinter(alloc::rc::Rc<core::cell::RefCell<Vec<String>>>);
+
+    impl TrieHinter for RecordingHinter {
+        type Error = String;
+
+        fn hint_trie_node(&self, hash: B256) -> Result<(), Self::Error> {
+            self.0.borrow_mut().push(format!("trie-node {hash}"));
+            Ok(())
+        }
+
+        fn hint_account_proof(&self, address: Address, _block_hash: B256) -> Result<(), String> {
+            self.0.borrow_mut().push(format!("account {address}"));
+            Ok(())
+        }
+
+        fn hint_storage_proof(
+            &self,
+            address: Address,
+            slot: U256,
+            _block_hash: B256,
+        ) -> Result<(), String> {
+            self.0.borrow_mut().push(format!("storage {address} {slot}"));
+            Ok(())
+        }
+
+        fn hint_execution_witness(
+            &self,
+            _parent_hash: B256,
+            _op_payload_attributes: &op_alloy_rpc_types_engine::OpPayloadAttributes,
+        ) -> Result<(), String> {
+            self.0.borrow_mut().push("execution-witness".to_string());
+            Ok(())
+        }
+    }
+
+    // An online host that misses a preimage replays only the last fine-grained hint. Reading a
+    // slot of an account the block has not loaded hints the account proof (to load its storage
+    // root) and the storage proof; the storage proof must come last, or the replay fetches no
+    // storage-trie node and the host retries forever. Seen on a Mantle Sepolia QA range through
+    // `eth_getProof` (`GasOracle` slot 0, read before its account by op-evm2).
+    #[test]
+    fn test_storage_proof_is_the_last_hint_of_a_storage_read() {
+        let address = Address::repeat_byte(0x0c);
+        let hints = RecordingHinter::default();
+        let db = db_over_account_with_storage(address);
+        let mut db = TrieDB::new(db.parent_block_header.clone(), db.fetcher, hints.clone());
+
+        // Account not loaded yet: both hints, storage proof last.
+        assert_eq!(db.get_storage(&address, &U256::from(1u64)).unwrap(), U256::from(7u64));
+        assert_eq!(
+            *hints.0.borrow(),
+            [format!("account {address}"), format!("storage {address} 1")]
+        );
+
+        // Storage root cached: only the storage proof.
+        hints.0.borrow_mut().clear();
+        assert_eq!(db.get_storage(&address, &U256::from(2u64)).unwrap(), U256::from(9u64));
+        assert_eq!(*hints.0.borrow(), [format!("storage {address} 2")]);
+
+        // An account that is not in the trie: the storage proof is still the last hint.
+        let missing = Address::repeat_byte(0x0d);
+        hints.0.borrow_mut().clear();
+        assert_eq!(db.get_storage(&missing, &U256::from(1u64)).unwrap(), U256::ZERO);
+        assert_eq!(hints.0.borrow().last(), Some(&format!("storage {missing} 1")));
     }
 }
