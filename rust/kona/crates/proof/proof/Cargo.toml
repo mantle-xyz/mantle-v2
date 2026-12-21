@@ -59,6 +59,10 @@ rstest.workspace = true
 rand = { workspace = true, features = ["thread_rng"] }
 c-kzg.workspace = true
 rayon.workspace = true
+# [MANTLE] Unit tests of `KonaExecutor` build evm2 errors and run an executor fixture.
+evm2 = { workspace = true, features = ["block"] }
+op-evm2 = { workspace = true, features = ["std"] }
+kona-executor = { workspace = true, features = ["test-utils"] }
 
 [features]
 std = [

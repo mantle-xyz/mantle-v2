@@ -473,3 +473,125 @@ async fn pre_arsia_mantle_block_is_refused() {
     assert!(!err.is_invalid_payload(), "{err}");
     assert!(err.to_string().contains("before Arsia"), "{err}");
 }
+
+fn fixture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
+}
+
+/// `[MANTLE]` From Jovian (Arsia on Mantle), a fork activation block holds only deposits; a user
+/// transaction in it makes the block invalid, so the driver replaces it with its deposits.
+/// `block-36438664` is Mantle Sepolia's Arsia activation block, with deposits only.
+#[tokio::test]
+async fn fork_activation_block_rejects_user_tx() {
+    use alloy_op_hardforks::OpHardforks;
+
+    let user_tx = load_test_fixture(fixture_path("block-2300046.tar.gz"))
+        .await
+        .fixture
+        .executing_payload
+        .transactions
+        .unwrap()[1]
+        .clone();
+    let mut loaded = load_test_fixture(fixture_path("block-36438664.tar.gz")).await;
+    let config = &loaded.fixture.rollup_config;
+    assert!(
+        config.is_no_user_tx_activation_block(
+            loaded.fixture.parent_header.timestamp,
+            loaded.fixture.executing_payload.payload_attributes.timestamp,
+        ),
+        "the fixture must be a fork activation block"
+    );
+    // The transaction is from another chain: without the rule it still fails, as an invalid
+    // transaction, so the message pins the rule that rejected it.
+    loaded.fixture.executing_payload.transactions.as_mut().unwrap().push(user_tx);
+
+    let err = execute_loaded_fixture(loaded, None).unwrap_err();
+
+    assert!(err.is_invalid_payload(), "{err}");
+    assert!(err.to_string().contains("non-deposit transactions in fork activation block"), "{err}");
+}
+
+/// From Jovian, the next base fee is computed from the larger of the parent's gas used and its
+/// DA footprint (`blob_gas_used`), so a block filled by DA alone raises the base fee.
+#[tokio::test]
+async fn jovian_base_fee_uses_da_footprint() {
+    let LoadedExecutorTestFixture { fixture_dir: _fixture_dir, fixture, provider } =
+        load_test_fixture(fixture_path("block-2300046.tar.gz")).await;
+    let config = &fixture.rollup_config;
+    let mut parent = fixture.parent_header.clone();
+    assert!(config.is_jovian_active(parent.timestamp), "the parent must be post-Jovian");
+    parent.gas_used = 0;
+    parent.blob_gas_used = Some(parent.gas_limit);
+    let parent_base_fee = parent.base_fee_per_gas.unwrap();
+
+    let builder =
+        StatelessL2Builder::new(config, provider, NoopTrieHinter, parent.clone().seal_slow());
+    let attrs = &fixture.executing_payload;
+    let (params, min_base_fee) =
+        StatelessL2Builder::<crate::NoopTrieDBProvider, NoopTrieHinter>::active_base_fee_params(
+            config,
+            &parent,
+            attrs.payload_attributes.timestamp,
+        )
+        .unwrap();
+    let env = builder.evm_env(&parent, attrs, &params, min_base_fee).unwrap();
+
+    let full = alloy_eips::calc_next_block_base_fee(
+        parent.gas_limit,
+        parent.gas_limit,
+        parent_base_fee,
+        params,
+    )
+    .max(min_base_fee);
+    let empty = alloy_eips::calc_next_block_base_fee(0, parent.gas_limit, parent_base_fee, params)
+        .max(min_base_fee);
+    assert!(full > empty, "the case must tell the two rules apart");
+    assert_eq!(env.block.basefee, U256::from(full));
+}
+
+/// The precompiles a [`StatelessL2Builder`] executes with are the injected factory's (a zkVM
+/// program injects accelerated ones), called with the block's spec.
+#[tokio::test]
+async fn with_precompiles_uses_injected_factory() {
+    use op_evm2::OpSpecId;
+    use std::{cell::RefCell, rc::Rc};
+
+    let LoadedExecutorTestFixture { fixture_dir: _fixture_dir, fixture, provider } =
+        load_test_fixture(fixture_path("block-2300046.tar.gz")).await;
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&seen);
+    let factory = move |spec: OpSpecId| {
+        recorded.borrow_mut().push(spec);
+        op_evm2::op_precompiles(spec)
+    };
+
+    let mut builder = StatelessL2Builder::with_precompiles(
+        &fixture.rollup_config,
+        factory,
+        provider,
+        NoopTrieHinter,
+        fixture.parent_header.seal_slow(),
+    );
+    let outcome = builder.build_block(fixture.executing_payload).unwrap();
+
+    assert_eq!(outcome.header.hash(), fixture.expected_block_hash);
+    assert!(seen.borrow().contains(&OpSpecId::ARSIA), "factory calls: {:?}", seen.borrow());
+}
+
+/// `[MANTLE]` op-evm2 resolves the spec through `OpHardforks`, which reaches Mantle's forks only
+/// through `RollupConfig`'s overrides of the trait's `false` defaults: without them, a post-Arsia
+/// block resolves to `JOVIAN`.
+#[tokio::test]
+async fn mantle_spec_resolves_arsia_from_the_rollup_config() {
+    use op_evm2::{OpSpecId, env::spec_by_timestamp_after_bedrock};
+
+    let loaded = load_test_fixture(fixture_path("block-36438664.tar.gz")).await;
+    let config = &loaded.fixture.rollup_config;
+    let arsia = config.mantle_hardforks.mantle_arsia_time.expect("Arsia is scheduled");
+    // The fixture is the activation block, so the config is one with Arsia after genesis.
+    assert!(loaded.fixture.parent_header.timestamp < arsia);
+    assert!(loaded.fixture.executing_payload.payload_attributes.timestamp >= arsia);
+
+    assert_eq!(spec_by_timestamp_after_bedrock(config, arsia), OpSpecId::ARSIA);
+    assert_ne!(spec_by_timestamp_after_bedrock(config, arsia - 1), OpSpecId::ARSIA);
+}

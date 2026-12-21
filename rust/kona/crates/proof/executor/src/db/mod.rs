@@ -899,4 +899,106 @@ mod tests {
         assert_eq!(db.get_storage(&missing, &U256::from(1u64)).unwrap(), U256::ZERO);
         assert_eq!(hints.0.borrow().last(), Some(&format!("storage {missing} 1")));
     }
+
+    // [MANTLE] A re-created account's storage starts from the empty root, even when the block
+    // loaded the account (caching its parent storage root) before destroying it.
+    #[test]
+    fn test_destroyed_changed_drops_parent_storage() {
+        let address = Address::repeat_byte(0x0c);
+        let mut db = db_over_account_with_storage(address);
+        // Load the account as evm2 does before a SELFDESTRUCT, caching its storage root.
+        assert!(db.get_account(&address).unwrap().is_some());
+        assert!(db.storage_roots().contains_key(&address));
+
+        let info = AccountInfo { balance: U256::from(5u64), ..Default::default() };
+        let root = db
+            .state_root(&bundle_with_account(
+                address,
+                BundleAccount::new(
+                    Some(AccountInfo { balance: U256::from(1u64), ..Default::default() }),
+                    Some(info.clone()),
+                    Default::default(),
+                    AccountStatus::DestroyedChanged,
+                ),
+            ))
+            .unwrap();
+
+        let expected = new_test_db()
+            .state_root(&bundle_with_account(
+                address,
+                BundleAccount::new(
+                    None,
+                    Some(info),
+                    Default::default(),
+                    AccountStatus::InMemoryChange,
+                ),
+            ))
+            .unwrap();
+        assert_eq!(root, expected, "the parent's storage must not survive a re-creation");
+    }
+
+    /// Serves the headers of a chain by hash, and no code.
+    struct HeaderChainProvider(HashMap<B256, Header>);
+
+    impl TrieProvider for HeaderChainProvider {
+        type Error = String;
+
+        fn trie_node_by_hash(&self, key: B256) -> Result<TrieNode, Self::Error> {
+            Err(format!("no trie node {key}"))
+        }
+    }
+
+    impl TrieDBProvider for HeaderChainProvider {
+        fn bytecode_by_hash(&self, code_hash: B256) -> Result<Bytes, Self::Error> {
+            Err(format!("no code {code_hash}"))
+        }
+
+        fn header_by_hash(&self, hash: B256) -> Result<Header, Self::Error> {
+            self.0.get(&hash).cloned().ok_or_else(|| format!("no header {hash}"))
+        }
+    }
+
+    // `get_block_hash` walks the real header chain back from the parent. It serves up to
+    // `BLOCK_HASH_HISTORY` blocks back from the parent (44..=300 here); evm2's `BLOCKHASH` in
+    // block 301 asks for at most 45..=300, so every number it asks for is served.
+    #[test]
+    fn test_block_hash_walks_header_chain() {
+        let mut chain = vec![Header { number: 0, ..Default::default() }];
+        for number in 1..=300u64 {
+            let parent_hash = chain.last().unwrap().hash_slow();
+            chain.push(Header { number, parent_hash, ..Default::default() });
+        }
+        let headers = chain.iter().map(|header| (header.hash_slow(), header.clone())).collect();
+        let mut db = TrieDB::new(
+            chain[300].clone().seal_slow(),
+            HeaderChainProvider(headers),
+            NoopTrieHinter,
+        );
+
+        for number in [300u64, 299, 150, 45, 44] {
+            assert_eq!(
+                db.get_block_hash(&U256::from(number)).unwrap(),
+                chain[number as usize].hash_slow(),
+                "block {number}"
+            );
+        }
+        // Past the window, and past the parent.
+        assert_eq!(db.get_block_hash(&U256::from(43u64)).unwrap(), B256::ZERO);
+        assert_eq!(db.get_block_hash(&U256::from(301u64)).unwrap(), B256::ZERO);
+    }
+
+    // [MANTLE] evm2 asks for the code of every account it loads, the empty code included. The
+    // empty code has no preimage in a witness, so it must not reach the provider.
+    #[test]
+    fn test_empty_code_needs_no_preimage() {
+        let mut db = TrieDB::new(
+            Header::default().seal_slow(),
+            HeaderChainProvider(Default::default()),
+            NoopTrieHinter,
+        );
+        assert!(db.get_code_by_hash(&alloy_primitives::KECCAK256_EMPTY).unwrap().is_empty());
+        assert!(db.get_code_by_hash(&B256::ZERO).unwrap().is_empty());
+        // Any other hash goes to the provider.
+        assert!(db.get_code_by_hash(&B256::repeat_byte(1)).is_err());
+    }
 }

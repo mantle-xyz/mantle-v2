@@ -313,6 +313,37 @@ mod classification_tests {
                 )),
                 false,
             ),
+            // [MANTLE] The arms of `is_invalid_payload` that are not delegated to op-evm2.
+            (
+                "sender recovery",
+                ExecutorError::Recovery(alloy_consensus::crypto::RecoveryError::new()),
+                true,
+            ),
+            (
+                "post-exec payload parse",
+                ExecutorError::InvalidPostExecPayload("invalid".into()),
+                true,
+            ),
+            ("missing gas limit", ExecutorError::MissingGasLimit, false),
+            ("missing transactions", ExecutorError::MissingTransactions, false),
+            ("missing EIP-1559 params", ExecutorError::MissingEIP1559Params, false),
+            ("missing parent beacon root", ExecutorError::MissingParentBeaconBlockRoot, false),
+            ("missing executor", ExecutorError::MissingExecutor, false),
+            // [MANTLE] A user transaction in a fork activation block invalidates the block.
+            (
+                "user transaction in fork activation block",
+                ExecutorError::ExecutionError(
+                    OpBlockExecutionError::UnexpectedNonDepositTxInForkActivationBlock.into(),
+                ),
+                true,
+            ),
+            // [MANTLE] op-evm2's refusal of a pre-Arsia Mantle block is a limit of the executor,
+            // not a fault of the block, so it must not trigger deposit-only replacement.
+            (
+                "Mantle pre-Arsia block",
+                ExecutorError::ExecutionError(op_evm2::MantlePreArsiaBlock::new(1).into()),
+                false,
+            ),
         ];
 
         for (name, error, expected) in cases {
