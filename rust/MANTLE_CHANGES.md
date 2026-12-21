@@ -113,7 +113,7 @@ The table below is kept because two of its traps are still live when auditing th
 | Sync `kona-client/v1.7.0` → `kona-client/v1.8.0` (revm-pinned) | 57 upstream commits, 8 conflicts. Brings #23012 (proof driver: deposit-only fallback **only** for payloads execution proves invalid — fixes a soundness gap that is live on `main` / `mantle-v1.6.3`, where any executor error, including a missing witness preimage, fell back to deposit-only) and #23071 (span-batch parent hash in `BatchStream`, derivation parity with op-node). revm stays 41 (§2.5). `cargo check --workspace` 0 errors / 0 warnings; 11 crates 1195 pass / 0 fail / 18 ignored (the pre-existing parked set; 1192 at the merge, +3 Mantle driver tests from the review round); nightly-2025-10-15 fmt clean; clippy clean outside `op-revm`, whose error set is **identical** to the v1.7.0 tree; riscv32 and rustdoc green — all verified locally by hand; `rust/` has no CI (§4.3). `[MANTLE]` markers in `*.rs` + `*.toml`, counted with `git grep -n '\[MANTLE\]' <rev> -- 'rust/*.rs' 'rust/*.toml' \| wc -l`: 215 lines in 72 files at `f81803d15` → 229 lines in 74 files after the review fixes. Merge commit `341cbfc1b`; a follow-up commit addresses the multi-role code review (revm `[patch]` pinned by `rev`, `UPSTREAM-MIRROR` tags on Mantle's `op-revm` handler overrides, `REVM41-PIN` notes, Mantle-config driver tests with a negative control, doc corrections). | ✅ |
 | Phase 2 | op-succinct upgrade (independent fork) | ⏸️ |
 | Phase 3 | kona security patch follow-up | ⏸️ |
-| `feat/kona-evm2` | kona executor / proof / driver on evm2 through `op-evm2`; `kona/bin/client`, `proof-interop` and kona-host native/interop removed. Compiles workspace-wide, no new test failures; 9 of the 14 executor fixtures reproduce, the other 5 and the post-exec fixture tests are deferred until evm2 settles. See §3.16 for what is done and the 8 open items. | 🚧 |
+| `feat/kona-evm2` | kona executor / proof / driver on evm2 through `op-evm2`; `kona/bin/client`, `proof-interop` and kona-host native/interop removed. Compiles workspace-wide; no test fails. Every post-Arsia executor fixture reproduces; the pre-Arsia ones were removed, as op-evm2 executes from Arsia only. See §3.16 for what is done and the open items. | 🚧 |
 
 ## 2. Architecture decisions
 
@@ -896,6 +896,16 @@ Five fixtures generated from `sepolia-testnet-qa1` were added to
 | `block-34065622` | `[Limb, Arsia)`, carries 2 user transactions (`0x02`) alongside the L1-info deposit |
 | `block-36438664` | Arsia activation |
 
+> **Removed on `dev/eip-8141` (§3.16):** the four pre-Arsia fixtures above (`block-25552263`,
+> `block-25552264`, `block-28000000`, `block-34065622`). op-evm2 executes from Arsia only, so they
+> cannot run there. What is lost is the end-to-end guard: the two fixes keep their unit tests,
+> `test_mantle_l1_fork_axis_is_pinned_for_every_variant` and
+> `test_mantle_inherent_and_trait_fork_predicates_agree` (`kona-genesis` `rollup.rs`) for the L1
+> fork axis, `mantle_strips_deposit_nonce_at_every_height` (`kona-executor` `assemble.rs`) for the
+> receipts root. On that branch the L1 fork axis no longer reaches execution (op-evm2 picks its
+> spec from Mantle's forks); kona-node's Engine API version choice still reads it.
+> `block-36438664` stays and runs.
+
 Re-running the suite with both fixes disabled is what demonstrates the gap was real:
 
 ```text
@@ -1378,8 +1388,9 @@ development and its output differs from the op-revm fixtures, so hash parity is 
 Verified on the working tree (Rust 1.100): `cargo check --workspace --all-targets` clean;
 `cargo test -p kona-executor -p kona-proof -p kona-driver -p kona-hardforks -p kona-host -p op-evm2`
 756 pass / 15 fail / 22 ignored on `dev/eip-8141` @ `0d79a0cc5`, against 795 / 16 / 8 before the
-change (measured before #448, which fixed one of the 16). The 15 are all in `op-evm2`'s own parity
-tests (open item 3); the pass count drops with the deleted crates' tests and the ignored fixtures.
+change (measured before #448, which fixed one of the 16). The 15 were all in `op-evm2`'s own parity
+tests (open item 3). After #449, #450 and #454, and with the pre-Arsia fixtures removed, the same
+crates plus `kona-genesis` give 956 pass / 0 fail / 17 ignored on `b3dbfb9c8`.
 Nightly `cargo fmt --all --check` clean. `clippy --all-targets` on the touched crates adds no
 warning (the ones left, `env.rs`'s `if !…`, `test_utils.rs` doc backticks and the unused
 `kona-registry` dependency, are there on the base too). `cargo doc` with `-D warnings` is clean on
@@ -1405,7 +1416,7 @@ the touched kona crates. Every package of `just check-no-std` (20) builds for
 | `kona/crates/proof/driver` | `alloy-evm` dropped; `evm2` (feature `block`) as a dev-dependency for `tests/execution_errors.rs`. |
 | `kona/crates/protocol/hardforks/src/test_utils.rs`, `Cargo.toml` | `check_deployment_code` runs the upgrade deposit on `op_evm(OpVersion::new(OpSpecId::LAGOON, 1), …)` over evm2's `InMemoryDB`, and reads the created contracts' code from `pending_state.account_changes()`. Dev-dependencies `revm` and `op-revm` are replaced by `evm2`, `op-evm2` (`std`) and `alloy-consensus`. |
 | `op-evm2/src/block/mod.rs` (no change here) | The executor fixtures first failed with "Preimage not found" for the create2 deployer `0x13b0D85C…`: op-evm2 force-deployed it at Canyon, which Mantle pins to Arsia and where it deploys none. `dev/eip-8141` fixed this independently in #448 (`canyon_transition` false on Mantle's specs, and no `deposit_receipt_version` on Mantle's receipts), which this branch takes. |
-| `kona/crates/proof/executor/src/builder/core/tests.rs` | `test_statelessly_execute_block` runs the 9 fixtures that reproduce on op-evm2; `test_statelessly_execute_block_evm2_pending` holds the other 5 under `#[ignore = "[MANTLE] evm2 parity pending: the fixtures were recorded on op-revm"]`. The two `#[exclude]` lists must stay disjoint and together cover `testdata/`. The five post-exec fixture tests (`sparse_ordered_entries`, `rejects_post_exec_target`, `rejects_unconsumed_entry`, `rejects_refund_exceeding_gas_used`, `nonzero_payload_applies_refunds`) carry the same `#[ignore]`: their fixture, block 26157064, is one of the 5. |
+| `kona/crates/proof/executor/src/builder/core/tests.rs`, `testdata/` | `test_statelessly_execute_block` runs every fixture but `block-26157064`, and all 9 reproduce on op-evm2: the 8 `sepolia-qa3` blocks (Arsia at genesis) and Mantle Sepolia `block-36438664` (Arsia activation), which reproduces since #449. The pre-Arsia fixtures `block-25552263`, `block-25552264`, `block-28000000` and `block-34065622` are removed: op-evm2 executes from Arsia only (item 2). `block-26157064`, also pre-Arsia, stays only as the post-exec tests' fixture (`post_exec_fixture_path`), as no post-Arsia fixture has the ten transactions they need. The 12 that fail in validation before execution run; the 5 that execute the block (`sparse_ordered_entries`, `rejects_post_exec_target`, `rejects_unconsumed_entry`, `rejects_refund_exceeding_gas_used`, `nonzero_payload_applies_refunds`) are `#[ignore = "[MANTLE] the post-exec fixture is pre-Arsia, which op-evm2 does not execute"]`. |
 | `kona/crates/proof/executor/src/builder/core.rs` `OpPrecompilesFactory` | Its doc states the contract an injected provider must keep: the same precompiles, gas costs and input limits as `op_precompiles(spec)` for every spec, and `PrecompileError::Fatal` for a failure to obtain a result. A `Halt` or `Revert` is an ordinary failed call, so a host withholding a preimage would steer the proven state. |
 | `justfile` `check-no-std` | `kona-client` and `kona-proof-interop` dropped (the recipe aborted on the first, under `set -e`); `op-evm2` added. |
 
@@ -1413,9 +1424,9 @@ the touched kona crates. Every package of `just check-no-std` (20) builds for
 
 | # | Item | Detail |
 |---|---|---|
-| 1 | **Block hash parity with the fixtures** | 5 of the 14 executor fixtures do not reproduce: 25552264 and 28000000 seal a different header; 26157064 and 34065622 fail with `Preimage not found` (a node their witness does not carry); 36438664 fails too. All but 36438664 are pre-Arsia (item 2). The five post-exec tests are on 26157064. None is root-caused. To close: root-cause each against op-revm, then re-record the fixture or move it to `test_statelessly_execute_block`. |
-| 2 | **Pre-Arsia blocks cannot execute** | op-evm2 implements Mantle's rules from Arsia only, with no Limb spec (§3.15). The 5 pre-Arsia fixtures can never pass on it, and kona on this branch cannot prove a pre-Arsia block. This extends the boundary of §3.11.1 from derivation to execution. Decide whether to drop those fixtures or port the earlier forks. |
-| 3 | **op-evm2 parity gaps (15 failing tests)** | `tests/precompiles`: 13 failures (`every_address_parity`, `modexp_parity`, `modexp_pricing_per_fork`, `p256verify_parity`, `p256verify_pricing_per_fork`, the `bn254_pair_*` and `bls12_381_{g1_msm,g2_msm,pairing}_*` limits): Arsia's precompile set is not op-revm's. Transaction outcome parity: `transactions_end_the_same`, `generated_transactions_end_in_every_way`. Also not ported: Hoodi's BVM upgrade (`HoodiBvmUpgrade`, §3.7b); op-evm2 has no Hoodi code. |
+| 1 | **A post-Arsia post-exec fixture** | Every post-Arsia fixture reproduces. What is left: record a post-Arsia Mantle block of at least ten transactions, with a regular one at index 1, to replace `block-26157064` in `post_exec_fixture_path`; then un-ignore the five post-exec tests and delete `block-26157064`. Needs a Mantle Sepolia L2 RPC and `kona/examples/execution-fixture`. |
+| 2 | **Pre-Arsia blocks cannot execute** | op-evm2 implements Mantle's rules from Arsia only, with no Limb spec (§3.15), so kona on this branch cannot prove a pre-Arsia block. This extends the boundary of §3.11.1 from derivation to execution. Decided (jay, 2026-12-21): do not port the earlier forks; the pre-Arsia fixtures are removed (above), and with them the end-to-end guard on §3.2j's two pre-Arsia fixes, which keep their unit tests (§3.2j). |
+| 3 | ~~op-evm2 parity gaps~~ | Closed: #449 (Arsia's precompiles, deposit gas refund) and #450 (`HoodiBvmUpgrade`, `op-evm2/src/block/hoodi_bvm_upgrade.rs`); `cargo test -p op-evm2` has no failure on `b3dbfb9c8`. |
 | 4 | **kona-host still links revm** | `kona/bin/host/src/eth/precompiles.rs` runs `HintType::L1Precompile` (`single/handler.rs:173`) on `revm::precompile`. The only sender of that hint was the deleted `kona-client`. Either port it to evm2's precompiles or delete the hint handler and the `revm` dependency. |
 | 5 | **SP1 cannot build this** | evm2 needs Rust 1.100 (`core::mem::DropGuard`); SP1's toolchain is 1.96. op-succinct cannot compile a guest on this branch until SP1 ships a toolchain ≥ 1.100, or evm2 lowers its MSRV. `op-evm2` itself builds `no_std` for `riscv32imac`. |
 | 6 | **op-succinct API changes** | `KonaExecutor::new` takes a `precompiles` factory in place of an `EvmFactory`. op-succinct's `ZkvmOpEvmFactory` has to become an `OpPrecompilesFactory` returning an evm2 `PrecompileProvider<OpEvmTypes>`, with the SP1-accelerated precompiles re-implemented on evm2's interface, under the contract on `OpPrecompilesFactory` (Fatal on an oracle failure). Also: `StatelessL2Builder<P, H, F>` replaces `<P, H, Evm, R>` and `Executor::Receipt` is `OpReceipt`; `TrieDB` implements evm2's `Database`, not revm's, and `TrieDBError` no longer implements `DBErrorMarker`; op-succinct's `Cargo.toml` declares a `kona-client` workspace dependency, which no longer exists. |
