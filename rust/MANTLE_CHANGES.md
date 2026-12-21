@@ -898,8 +898,13 @@ Five fixtures generated from `sepolia-testnet-qa1` were added to
 
 > **Removed on `dev/eip-8141` (§3.16):** the four pre-Arsia fixtures above (`block-25552263`,
 > `block-25552264`, `block-28000000`, `block-34065622`). op-evm2 executes from Arsia only, so they
-> cannot run there, and nothing guards these two fixes on that branch any more. `block-36438664`
-> stays and runs.
+> cannot run there. What is lost is the end-to-end guard: the two fixes keep their unit tests,
+> `test_mantle_l1_fork_axis_is_pinned_for_every_variant` and
+> `test_mantle_inherent_and_trait_fork_predicates_agree` (`kona-genesis` `rollup.rs`) for the L1
+> fork axis, `mantle_strips_deposit_nonce_at_every_height` (`kona-executor` `assemble.rs`) for the
+> receipts root. On that branch the L1 fork axis no longer reaches execution (op-evm2 picks its
+> spec from Mantle's forks); kona-node's Engine API version choice still reads it.
+> `block-36438664` stays and runs.
 
 Re-running the suite with both fixes disabled is what demonstrates the gap was real:
 
@@ -1420,7 +1425,7 @@ the touched kona crates. Every package of `just check-no-std` (20) builds for
 | # | Item | Detail |
 |---|---|---|
 | 1 | **A post-Arsia post-exec fixture** | Every post-Arsia fixture reproduces. What is left: record a post-Arsia Mantle block of at least ten transactions, with a regular one at index 1, to replace `block-26157064` in `post_exec_fixture_path`; then un-ignore the five post-exec tests and delete `block-26157064`. Needs a Mantle Sepolia L2 RPC and `kona/examples/execution-fixture`. |
-| 2 | **Pre-Arsia blocks cannot execute** | op-evm2 implements Mantle's rules from Arsia only, with no Limb spec (§3.15), so kona on this branch cannot prove a pre-Arsia block. This extends the boundary of §3.11.1 from derivation to execution. Decided (jay, 2026-12-21): do not port the earlier forks; the pre-Arsia fixtures are removed (above), and with them the guard on §3.2j's two pre-Arsia fixes. |
+| 2 | **Pre-Arsia blocks cannot execute** | op-evm2 implements Mantle's rules from Arsia only, with no Limb spec (§3.15), so kona on this branch cannot prove a pre-Arsia block. This extends the boundary of §3.11.1 from derivation to execution. Decided (jay, 2026-12-21): do not port the earlier forks; the pre-Arsia fixtures are removed (above), and with them the end-to-end guard on §3.2j's two pre-Arsia fixes, which keep their unit tests (§3.2j). |
 | 3 | ~~op-evm2 parity gaps~~ | Closed: #449 (Arsia's precompiles, deposit gas refund) and #450 (`HoodiBvmUpgrade`, `op-evm2/src/block/hoodi_bvm_upgrade.rs`); `cargo test -p op-evm2` has no failure on `b3dbfb9c8`. |
 | 4 | **kona-host still links revm** | `kona/bin/host/src/eth/precompiles.rs` runs `HintType::L1Precompile` (`single/handler.rs:173`) on `revm::precompile`. The only sender of that hint was the deleted `kona-client`. Either port it to evm2's precompiles or delete the hint handler and the `revm` dependency. |
 | 5 | **SP1 cannot build this** | evm2 needs Rust 1.100 (`core::mem::DropGuard`); SP1's toolchain is 1.96. op-succinct cannot compile a guest on this branch until SP1 ships a toolchain ≥ 1.100, or evm2 lowers its MSRV. `op-evm2` itself builds `no_std` for `riscv32imac`. |

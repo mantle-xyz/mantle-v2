@@ -636,13 +636,18 @@ impl RollupConfig {
     /// **The four remapped forks do not carry equal weight, and a reader should not assume the
     /// regression suite guards them equally:**
     ///
-    /// - **Cancun and Prague are consensus-critical.** `alloy-evm` gates the pre-block system calls
-    ///   on them — `is_cancun_active_at_timestamp` for EIP-4788 and `is_prague_active_at_timestamp`
-    ///   for EIP-2935. Before this override the executor skipped both in the window while op-geth
-    ///   performed them, so every in-window block got a different `state_root`. The
-    ///   `block-28000000` and `block-34065622` fixtures guarded this until the executor moved to
-    ///   op-evm2, which executes from Arsia only; they were removed with the other pre-Arsia
-    ///   fixtures (`MANTLE_CHANGES.md` §3.16), so nothing guards it now.
+    /// - **Cancun and Prague were consensus-critical on the revm executor.** `alloy-evm` gated the
+    ///   pre-block system calls on them — `is_cancun_active_at_timestamp` for EIP-4788 and
+    ///   `is_prague_active_at_timestamp` for EIP-2935. Before this override the executor skipped
+    ///   both in the window while op-geth performed them, so every in-window block got a different
+    ///   `state_root`. `[MANTLE]` kona's executor now runs on op-evm2 (`MANTLE_CHANGES.md` §3.16),
+    ///   which picks its spec from Mantle's forks and executes from Arsia only, so it no longer
+    ///   reads these; kona-node's Engine API version choice (`kona-engine`'s `versions.rs`) still
+    ///   does, alongside Skadi. The unit tests below
+    ///   (`test_mantle_l1_fork_axis_is_pinned_for_every_variant`,
+    ///   `test_mantle_inherent_and_trait_fork_predicates_agree`) guard the override; the
+    ///   `block-28000000` and `block-34065622` fixtures that also guarded it end to end were
+    ///   removed with the other pre-Arsia fixtures.
     /// - **Shanghai and Osaka are currently inert on the execution path**, and exist for parity
     ///   with op-geth's chain config rather than for any behaviour kona depends on today.
     ///   Shanghai's only reachable consumer is `alloy-evm`'s withdrawal balance increment, and the
