@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
@@ -27,7 +28,6 @@ const L1SlotTime = 12
 // L1Miner wraps a L1Replica with instrumented block building ability.
 type L1Miner struct {
 	L1Replica
-	l1Execution
 
 	blobStore *blobstore.Store
 
@@ -35,6 +35,7 @@ type L1Miner struct {
 	prefCoinbase common.Address
 
 	// L1 block building data
+	l1GasPool        *core.GasPool
 	l1BuildingHeader *types.Header             // block header that we add txs to for block building
 	l1BuildingState  *state.StateDB            // state used for block building
 	pendingIndices   map[common.Address]uint64 // per account, how many txs from the pool were already included in the block, since the pool is lagging behind block mining.
@@ -106,11 +107,11 @@ func (s *L1Miner) ActL1StartBlock(timeDelta uint64) Action {
 			root := crypto.Keccak256Hash([]byte("fake-beacon-block-root"), header.Number.Bytes())
 			header.ParentBeaconRoot = &root
 		}
+		// geth v1.17.3 checks the access list hash but cannot construct it.
+		// Use the external L1 devnet for Amsterdam execution tests.
 		if s.l1Cfg.Config.IsAmsterdam(header.Number, header.Time) {
-			slot := (header.Time - s.l1Cfg.Timestamp) / L1SlotTime
-			header.SlotNumber = &slot
+			t.Fatal("Amsterdam block building requires an L1 execution client with block access list support")
 		}
-
 		s.l1Building = true
 		s.l1BuildingHeader = header
 		s.l1BuildingState = statedb
@@ -119,8 +120,8 @@ func (s *L1Miner) ActL1StartBlock(timeDelta uint64) Action {
 		s.pendingIndices = make(map[common.Address]uint64)
 		s.l1BuildingBlobSidecars = make([]*types.BlobTxSidecar, 0)
 
-		s.l1Execution = l1Execution{l1GasPool: core.NewGasPool(header.GasLimit)}
-		s.preExecution(t, parent)
+		s.l1GasPool = core.NewGasPool(header.GasLimit)
+		s.preExecution(parent)
 	}
 }
 
@@ -171,7 +172,7 @@ func (s *L1Miner) IncludeTx(t Testing, tx *types.Transaction) *types.Receipt {
 		return nil
 	}
 	bare := tx.WithoutBlobTxSidecar()
-	receipt, err := s.applyTransaction(t, bare)
+	receipt, err := s.applyTransaction(bare)
 	if err != nil {
 		s.l1TxFailed = append(s.l1TxFailed, tx)
 		t.Fatalf("failed to apply transaction to L1 block (tx %d): %v", len(s.L1Transactions), err)
@@ -252,7 +253,7 @@ func (s *L1Miner) ActL1EndBlock(t Testing) *types.Block {
 		logs = append(logs, receipt.Logs...)
 	}
 	block := s.assembleBlock(t, body, logs)
-	root, err := s.commitState()
+	root, err := s.l1BuildingState.Commit(header.Number.Uint64(), s.l1Cfg.Config.IsEIP158(header.Number), s.l1Cfg.Config.IsCancun(header.Number, header.Time))
 	require.NoError(t, err, "commit L1 state")
 	require.Equal(t, block.Root(), root, "no unexpected change in state-root")
 	require.NoError(t, s.l1BuildingState.Database().TrieDB().Commit(root, false), "write L1 trie")
@@ -291,4 +292,53 @@ func (s *L1Miner) ActBuildToOsaka(t Testing) *types.Block {
 
 func (s *L1Miner) Close() error {
 	return s.L1Replica.Close()
+}
+
+func (s *L1Miner) preExecution(parent *types.Header) {
+	header := s.l1BuildingHeader
+	if header.ParentBeaconRoot == nil {
+		return
+	}
+	ctx := core.NewEVMBlockContext(header, s.l1Chain, nil)
+	evm := vm.NewEVM(ctx, s.l1BuildingState, s.l1Cfg.Config, *s.l1Chain.GetVMConfig())
+	defer evm.Release()
+	core.ProcessBeaconBlockRoot(*header.ParentBeaconRoot, evm)
+	if s.l1Cfg.Config.IsPrague(header.Number, header.Time) {
+		core.ProcessParentBlockHash(parent.Hash(), evm)
+	}
+}
+
+func (s *L1Miner) RemainingBlockGas() uint64 {
+	return s.l1GasPool.Gas()
+}
+
+func (s *L1Miner) applyTransaction(tx *types.Transaction) (*types.Receipt, error) {
+	header := s.l1BuildingHeader
+	s.l1BuildingState.SetTxContext(tx.Hash(), len(s.L1Transactions))
+	ctx := core.NewEVMBlockContext(header, s.l1Chain, nil)
+	evm := vm.NewEVM(ctx, s.l1BuildingState, s.l1Cfg.Config, *s.l1Chain.GetVMConfig())
+	defer evm.Release()
+	return core.ApplyTransaction(evm, s.l1GasPool, s.l1BuildingState, header, tx)
+}
+
+func (s *L1Miner) assembleBlock(t Testing, body *types.Body, logs []*types.Log) *types.Block {
+	header := s.l1BuildingHeader
+	if s.l1Cfg.Config.IsPrague(header.Number, header.Time) {
+		ctx := core.NewEVMBlockContext(header, s.l1Chain, nil)
+		evm := vm.NewEVM(ctx, s.l1BuildingState, s.l1Cfg.Config, vm.Config{})
+		defer evm.Release()
+		requests := [][]byte{}
+		require.NoError(t, core.ParseDepositLogs(&requests, logs, s.l1Cfg.Config))
+		require.NoError(t, core.ProcessWithdrawalQueue(&requests, evm))
+		require.NoError(t, core.ProcessConsolidationQueue(&requests, evm))
+		hash := types.CalcRequestsHash(requests)
+		header.RequestsHash = &hash
+	}
+	return core.AssembleBlock(s.l1Chain.Engine(), s.l1Chain, header, s.l1BuildingState, body, s.l1Receipts)
+}
+
+// CalldataIntrinsicGas prices the ordinary Istanbul transfers in the batch tests.
+func CalldataIntrinsicGas(data []byte) (uint64, error) {
+	cost, err := core.IntrinsicGas(data, nil, nil, false, true, true, false, false)
+	return cost.Sum(), err
 }

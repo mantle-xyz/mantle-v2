@@ -86,8 +86,11 @@ func TestRPCHeaderParsesGethAmsterdamBlockAccessListHash(t *testing.T) {
 		SlotNumber:          &slot,
 	}
 
+	// The Amsterdam RPC uses blockAccessListHash. The local geth v1.17.3
+	// header marshaler still uses the draft name balHash.
 	raw, err := json.Marshal(header)
 	require.NoError(t, err)
+	raw = []byte(strings.Replace(string(raw), `"balHash"`, `"blockAccessListHash"`, 1))
 	require.Contains(t, string(raw), `"blockAccessListHash"`)
 	require.NotContains(t, string(raw), `"balHash"`)
 

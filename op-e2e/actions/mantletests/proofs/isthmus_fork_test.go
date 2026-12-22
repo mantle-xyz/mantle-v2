@@ -169,14 +169,9 @@ func testWithdrawalsRoot(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	}
 }
 
-// Test_ProgramAction_WithdrawalsRootBeforeAtAndAfterArsia tests the withdrawals root
-// - before Arsia
-// - at Arsia
-// - after Arsia
-// each time with and without a withdrawal transaction.
-// It verifies that the withdrawals root is set correctly in the header
-// and that the withdrawal transaction is included in the block.
-// It runs the fault proof program.
+// Check the message passer storage root before, at and after each fork.
+// Activation blocks exclude user transactions, so only the surrounding blocks
+// exercise a withdrawal.
 func Test_ProgramAction_WithdrawalsRootBeforeAtAndAfterArsiaOrLimb(gt *testing.T) {
 
 	type testCase struct {
@@ -195,8 +190,6 @@ func Test_ProgramAction_WithdrawalsRootBeforeAtAndAfterArsiaOrLimb(gt *testing.T
 		var setTime = func(dc *genesis.DeployConfig) {
 			// Set tokenRatio to 1 to avoid gas calculation issues in MantleLimb
 			dc.GasPriceOracleTokenRatio = 1
-			// Set larger block gas limit to handle high L1 costs in pre-MantleLimb blocks
-			dc.L2GenesisBlockGasLimit = 50000000
 			two := hexutil.Uint64(timeOffset)
 			if testCfg.Hardfork.Name == helpers.MantleLimb.Name {
 				dc.L2GenesisMantleLimbTimeOffset = &two
@@ -236,8 +229,8 @@ func Test_ProgramAction_WithdrawalsRootBeforeAtAndAfterArsiaOrLimb(gt *testing.T
 				l2opts, err := bind.NewKeyedTransactorWithChainID(env.Alice.L2.Secret(), new(big.Int).SetUint64(env.Dp.DeployConfig.L2ChainID))
 				require.NoError(t, err)
 				l2opts.Value = big.NewInt(500)
-				// Set large gas limit to handle high L1 costs in pre-MantleLimb blocks (scalar=1,000,000)
-				l2opts.GasLimit = 40000000
+				// Leave room for pre-Limb L1 fees while staying below the pool limit.
+				l2opts.GasLimit = 15_000_000
 				tx, err = l2withdrawer.Receive(l2opts)
 				require.NoError(t, err)
 
@@ -252,16 +245,9 @@ func Test_ProgramAction_WithdrawalsRootBeforeAtAndAfterArsiaOrLimb(gt *testing.T
 				require.NoError(t, err, "withdrawal initiated on L2 sequencer")
 				require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status, "transaction had incorrect status")
 			}
+			// Skadi already commits the message passer root before Limb and Arsia.
+			verifyMantleLimbHeaderWithdrawalsRoot(gt, engine.RPCClient(), engine.LatestHeader(t), true)
 		}
-		rpcCl := engine.RPCClient()
-
-		// we set withdrawals root only at or after Arsia
-		if totalBlocks >= timeOffset {
-			verifyMantleLimbHeaderWithdrawalsRoot(gt, rpcCl, engine.LatestHeader(t), true)
-		}
-
-		//l2Safe := env.BatchMineAndSync(t)
-		//env.RunFaultProofProgramFromGenesis(t, l2Safe.Number, testCfg.CheckResult, testCfg.InputParams...)
 	}
 
 	tests := []testCase{

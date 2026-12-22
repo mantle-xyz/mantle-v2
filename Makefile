@@ -250,6 +250,7 @@ MANTLE_TEST_PKGS := \
 	./op-e2e/system/mantleda/... \
 	./op-e2e/system/mantlep2p/... \
 	./op-e2e/e2eutils/engineapi/test \
+	./op-e2e/actions/helpers \
 	./op-e2e/actions/mantletests/... \
 	./op-e2e/actions/mantleupgrades/... \
 	./devnet-sdk/... \
@@ -352,7 +353,3 @@ go-tests-ci: ## Runs comprehensive Go tests with gotestsum for CI (assumes deps 
 
 test: go-tests ## Runs comprehensive Go tests (alias for go-tests)
 .PHONY: test
-
-update-op-geth: ## Updates the Geth version used in the project
-	./ops/scripts/update-op-geth.py
-.PHONY: update-op-geth
