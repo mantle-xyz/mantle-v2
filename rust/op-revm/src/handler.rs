@@ -4,12 +4,14 @@ use crate::{
     api::exec::OpContextTr,
     constants::{
         BASE_FEE_RECIPIENT, GAS_ORACLE_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT,
+        TOKEN_RATIO_SLOT,
     },
     transaction::{
         OpTransactionError, OpTxTr, bvm_eth::JournalColdExt, deposit::DEPOSIT_TRANSACTION_TYPE,
     },
 };
 use revm::{
+    Database,
     context::{
         LocalContextTr,
         journaled_state::{JournalCheckpoint, account::JournaledAccountTr},
@@ -140,10 +142,8 @@ where
      *
      * For deposit transactions, this simply returns the base gas calculation from the mainnet
      * handler. For non-deposit transactions, this method:
-     * 1. Updates L1 block info in the following scenarios:
-     *    - When the current transaction belongs to a different block than previously cached
-     *    - When the transaction target is the gas oracle contract, indicating a token ratio
-     *      update that needs to be reloaded for the next transaction
+     * 1. Updates L1 block info when the current transaction belongs to a different block than
+     *    previously cached, and the token ratio on every transaction
      * 2. Adjusts both initial_gas and floor_gas by multiplying with the token ratio
      * 3. If ARSIA is enabled, we don't need to multiply the initial gas and floor gas by the
      *    token ratio
@@ -164,14 +164,14 @@ where
         } else {
             // L1 block info is stored in the context for later use.
             // and it will be reloaded from the database if it is not for the current block.
-            if chain.l2_block != Some(block.number()) {
+            if chain.l2_block == Some(block.number()) {
+                // op-geth reads the token ratio for every transaction (`NewL1CostFuncArsia`), so a
+                // write applies from the next one, whoever made it: a transaction to `GasOracle`,
+                // a contract that calls it, or a deposit.
+                chain.token_ratio =
+                    journal.db_mut().storage(GAS_ORACLE_CONTRACT, TOKEN_RATIO_SLOT)?;
+            } else {
                 *chain = L1BlockInfo::try_fetch(journal.db_mut(), block.number(), spec)?;
-            }
-
-            // Reset the l2_block if the tx is set token ratio, we need reload token ratio from the
-            // database in next transaction
-            if tx.kind().to() == Some(&GAS_ORACLE_CONTRACT) {
-                chain.reset_l2_block();
             }
 
             if !cfg.spec().is_enabled_in(OpSpecId::ARSIA) {
@@ -290,7 +290,7 @@ where
 
         // NOTE: L1BlockInfo refresh is handled by validate_initial_tx_gas (which runs
         // before this function). That function calls try_fetch when l2_block is stale and
-        // reset_l2_block when the tx targets GAS_ORACLE_CONTRACT. Do NOT re-fetch here
+        // reads the token ratio for every transaction. Do NOT re-fetch here
         // via journal.db_mut() — it bypasses the journal and reads stale storage, missing
         // intra-block setTokenRatio updates that are only visible through journal.sload().
 
@@ -2338,7 +2338,7 @@ mod tests {
             .build_op();
         let initial_gas2 = handler.validate_initial_tx_gas(&mut evm2).unwrap();
         assert_eq!(evm2.ctx().chain().token_ratio, U256::from(OLD_TOKEN_RATIO));
-        assert_eq!(evm2.ctx().chain().l2_block, None);
+        assert_eq!(evm2.ctx().chain().l2_block, Some(BLOCK_NUM));
         if !spec.is_enabled_in(OpSpecId::ARSIA) {
             assert_eq!(initial_gas2.initial_total_gas() % OLD_TOKEN_RATIO, 0);
         }
@@ -2526,7 +2526,7 @@ mod tests {
             .build_op();
         let initial_gas3 = handler.validate_initial_tx_gas(&mut evm3).unwrap();
         assert_eq!(evm3.ctx().chain().token_ratio, U256::from(OLD_TOKEN_RATIO));
-        assert_eq!(evm3.ctx().chain().l2_block, None);
+        assert_eq!(evm3.ctx().chain().l2_block, Some(BLOCK_NUM));
         assert_eq!(evm3.ctx().chain().l1_base_fee, U256::from(NEW_L1_BASE_FEE));
         if !spec.is_enabled_in(OpSpecId::ARSIA) {
             assert_eq!(initial_gas3.initial_total_gas() % OLD_TOKEN_RATIO, 0);
@@ -2885,12 +2885,8 @@ mod tests {
             "Gas should be divisible by INITIAL_TOKEN_RATIO"
         );
 
-        // Verify that l2_block was reset
-        assert_eq!(
-            evm2.ctx().chain().l2_block,
-            None,
-            "l2_block should be reset after calling gas oracle contract"
-        );
+        // The parameters of the block stay cached: only the token ratio is read again.
+        assert_eq!(evm2.ctx().chain().l2_block, Some(BLOCK_NUM));
 
         // Verify token ratio is still old value (not reloaded yet)
         assert_eq!(
@@ -3193,13 +3189,14 @@ mod tests {
     //
     // op-gas-oracle calls setTokenRatio on GasOracle (0x42..000F) mid-block.
     // op-geth reads tokenRatio from statedb on every L1 cost call (rollup_cost.go:316),
-    // so subsequent txs see the updated value. op-revm caches L1BlockInfo at block start.
+    // so subsequent txs see the updated value. op-revm caches L1BlockInfo at block start and
+    // reads only the ratio again, in validate_initial_tx_gas.
     // The v107 merge added a redundant try_fetch(journal.db_mut()) guard in
     // validate_against_state_and_deduct_caller; journal.db_mut() bypasses journal state
     // → reads stale underlying-DB values → silently reverts the ratio → stateRoot mismatch.
     //
     // Fix: remove the try_fetch guard from validate_against_state_and_deduct_caller.
-    // validate_initial_tx_gas already handles L1BlockInfo reload via reset_l2_block().
+    // validate_initial_tx_gas already handles the L1BlockInfo reload.
 
     /// Test 1: validate_against_state_and_deduct_caller must preserve token_ratio
     /// even when l2_block is None (which would have triggered the removed guard).
@@ -3514,11 +3511,7 @@ mod tests {
             tx.enveloped_tx = Some(bytes!("FACADE"));
         });
         handler.validate_initial_tx_gas(&mut evm).unwrap();
-        assert_eq!(
-            evm.ctx().chain().l2_block,
-            None,
-            "reset_l2_block must fire for GAS_ORACLE_CONTRACT tx"
-        );
+        assert_eq!(evm.ctx().chain().l2_block, Some(BLOCK_NUM));
 
         // Simulate tx1 SSTORE: update token_ratio in journal
         evm.ctx().journal_mut().load_account(GAS_ORACLE_CONTRACT).unwrap();
