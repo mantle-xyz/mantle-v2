@@ -1,20 +1,26 @@
-//! Replays a range of Mantle blocks through the local `op-revm` and compares receipts,
-//! `receiptsRoot`, logs, deposit nonces and post-state against a reference archive node.
-//! Configured entirely through the environment; see `.env.example`.
+//! Replays a range of Mantle blocks through the local `op-revm` (or `op-evm2`, with
+//! `ENGINE=op-evm2`) and compares receipts, `receiptsRoot`, logs, deposit nonces and post-state
+//! against a reference archive node. Configured entirely through the environment; see
+//! `.env.example`.
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
 
 use alloy_consensus::{
     Eip658Value, Receipt, ReceiptWithBloom, Transaction as _, TxEip1559, TxEip2930, TxEip7702,
-    TxLegacy, proofs::calculate_receipt_root, transaction::SignerRecoverable,
+    TxLegacy,
+    proofs::calculate_receipt_root,
+    transaction::{Recovered, SignerRecoverable},
 };
 use alloy_eips::{
     BlockId, Decodable2718, Typed2718,
     eip2935::{HISTORY_SERVE_WINDOW, HISTORY_STORAGE_ADDRESS},
     eip4788::BEACON_ROOTS_ADDRESS,
 };
+use alloy_hardforks::EthereumHardfork;
 use alloy_op_hardforks::{
-    MANTLE_MAINNET_ARSIA_TIMESTAMP, MANTLE_MAINNET_LIMB_TIMESTAMP, MANTLE_MAINNET_SKADI_TIMESTAMP,
-    MANTLE_SEPOLIA_ARSIA_TIMESTAMP, MANTLE_SEPOLIA_LIMB_TIMESTAMP, MANTLE_SEPOLIA_SKADI_TIMESTAMP,
+    EthereumHardforks, ForkCondition, MANTLE_BLOCK_TIME, MANTLE_MAINNET_ARSIA_TIMESTAMP,
+    MANTLE_MAINNET_LIMB_TIMESTAMP, MANTLE_MAINNET_SKADI_TIMESTAMP, MANTLE_SEPOLIA_ARSIA_TIMESTAMP,
+    MANTLE_SEPOLIA_LIMB_TIMESTAMP, MANTLE_SEPOLIA_SKADI_TIMESTAMP, OpChainHardforks, OpHardfork,
+    OpHardforks,
 };
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_provider::{
@@ -26,10 +32,14 @@ use alloy_provider::{
     },
 };
 use alloy_rpc_client::RpcClient;
+use alloy_rpc_types_trace::geth::{DefaultFrame, GethDefaultTracingOptions, StructLog};
 use dotenv::dotenv;
+use evm2::block::{BlockExecutor as _, BlockTransactionResult as _};
+use evm2_inspectors::tracing::{TracingInspector, TracingInspectorConfig};
 use futures::stream::{self, StreamExt};
-use op_alloy_consensus::{OpDepositReceipt, OpReceiptEnvelope, OpTxEnvelope, TxDeposit};
+use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpReceiptEnvelope, OpTxEnvelope, TxDeposit};
 use op_alloy_network::Optimism;
+use op_evm2::{OpBlockExecutionCtx, OpBlockExecutor, OpEvm, OpEvmEnv, OpTx, op_precompiles};
 use op_revm::{
     OpTransaction,
     api::{builder::OpBuilder, default_ctx::DefaultOp},
@@ -108,6 +118,87 @@ impl<DB: DatabaseRef> DatabaseRef for AbsentIfEmpty<DB> {
 
     fn block_hash_ref(&self, number: u64) -> Result<B256, Self::Error> {
         self.0.block_hash_ref(number)
+    }
+}
+
+/// Serves op-evm2's reads from the revm database the op-revm engine reads, `AbsentIfEmpty`
+/// over `AlloyDB`, so both engines start every block from the same state.
+struct Evm2Db<DB>(DB);
+
+impl<DB: DatabaseRef> evm2::evm::DatabaseRef for Evm2Db<DB> {
+    type Error = DB::Error;
+
+    fn get_account(&self, address: &Address) -> Result<Option<evm2::AccountInfo>, Self::Error> {
+        Ok(self.0.basic_ref(*address)?.map(|info| {
+            let code =
+                info.code.map(|code| evm2::bytecode::Bytecode::new_raw(code.original_bytes()));
+            evm2::AccountInfo::new(info.balance, info.nonce, info.code_hash, code)
+        }))
+    }
+
+    fn get_code_by_hash(&self, code_hash: &B256) -> Result<evm2::bytecode::Bytecode, Self::Error> {
+        let code = self.0.code_by_hash_ref(*code_hash)?;
+        Ok(evm2::bytecode::Bytecode::new_raw(code.original_bytes()))
+    }
+
+    fn get_storage(&self, address: &Address, key: &U256) -> Result<U256, Self::Error> {
+        self.0.storage_ref(*address, *key)
+    }
+
+    fn get_block_hash(&self, number: &U256) -> Result<B256, Self::Error> {
+        self.0.block_hash_ref(number.saturating_to())
+    }
+}
+
+/// Mantle's fork schedule as op-evm2 reads it. op-evm2 implements no Mantle fork before Arsia,
+/// and on Mantle OP's Canyon through Jovian activate with Arsia, so they are all scheduled at
+/// Arsia here; `process_block_evm2` refuses a block before it.
+#[derive(Debug)]
+struct MantleChain {
+    op: OpChainHardforks,
+    arsia: u64,
+}
+
+impl MantleChain {
+    fn new(chain_id: u64) -> anyhow::Result<Self> {
+        let arsia = match chain_id {
+            5000 => MANTLE_MAINNET_ARSIA_TIMESTAMP,
+            5003 => MANTLE_SEPOLIA_ARSIA_TIMESTAMP,
+            other => anyhow::bail!(
+                "ENGINE=op-evm2 knows the Arsia activation of chains 5000 and 5003 only, not {other}"
+            ),
+        };
+        let op = OpChainHardforks::new(
+            OpHardfork::VARIANTS.iter().filter(|fork| **fork <= OpHardfork::Jovian).map(|&fork| {
+                let condition = match fork {
+                    OpHardfork::Bedrock => ForkCondition::Block(0),
+                    OpHardfork::Regolith => ForkCondition::Timestamp(0),
+                    _ => ForkCondition::Timestamp(arsia),
+                };
+                (fork, condition)
+            }),
+        );
+        Ok(Self { op, arsia })
+    }
+}
+
+impl EthereumHardforks for MantleChain {
+    fn ethereum_fork_activation(&self, fork: EthereumHardfork) -> ForkCondition {
+        self.op.ethereum_fork_activation(fork)
+    }
+}
+
+impl OpHardforks for MantleChain {
+    fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
+        self.op.op_fork_activation(fork)
+    }
+
+    fn is_mantle(&self) -> bool {
+        true
+    }
+
+    fn is_mantle_arsia_active_at_timestamp(&self, timestamp: u64) -> bool {
+        timestamp >= self.arsia
     }
 }
 
@@ -234,6 +325,21 @@ async fn main() -> anyhow::Result<()> {
         println!("⚠️  EXPORT_CACHE_DB is enabled - cache_db will be exported");
     }
 
+    // Which EVM replays the blocks: `op-revm` (default) or `op-evm2`. The state source and every
+    // check are shared, so the two engines are compared on the same terms.
+    let mantle_chain = match std::env::var("ENGINE").as_deref().map(str::trim) {
+        Err(_) | Ok("" | "op-revm") => None,
+        Ok("op-evm2") => {
+            // op-evm2 takes each block's fork from its timestamp, and has no cache to export.
+            anyhow::ensure!(
+                spec_override.is_none() && !export_cache_db,
+                "ENGINE=op-evm2 supports neither OP_SPEC nor EXPORT_CACHE_DB"
+            );
+            Some(MantleChain::new(chain_id)?)
+        }
+        Ok(other) => anyhow::bail!("ENGINE={other}; valid: op-revm, op-evm2"),
+    };
+
     // Bounded block-level concurrency. Blocks are independent -- each rebuilds its own
     // `AlloyDB` from `block-1` and shares no state -- so this is the main lever. Batching
     // cannot replace it: most of a block's round-trips are `AlloyDB`'s lazy account/slot
@@ -256,7 +362,8 @@ async fn main() -> anyhow::Result<()> {
     // Resume support: a long range WILL be interrupted (token expiry, sleep, a code change).
     let progress_path =
         std::env::var("PROGRESS_FILE").unwrap_or_else(|_| "replay-progress.txt".to_string());
-    let done = load_progress(&progress_path)?;
+    let engine = if mantle_chain.is_some() { "op-evm2" } else { "op-revm" };
+    let done = load_progress(&progress_path, engine)?;
     let todo: Vec<u64> = (start_block..=end_block).filter(|b| !done.contains(b)).collect();
     let total_range = (end_block - start_block + 1) as usize;
 
@@ -279,9 +386,10 @@ async fn main() -> anyhow::Result<()> {
     // Host and port only, never the whole URL: behind an authenticating proxy the path
     // carries a bearer token, and a URL in a log or in an error message leaks it.
     println!(
-        "chain={chain_id} endpoint={endpoint} spec={} state_verify={state_verify} \
+        "chain={chain_id} endpoint={endpoint} engine={} spec={} state_verify={state_verify} \
          range [{start_block}..={end_block}] = {total_range} blocks; {} already done, {} to \
          go; concurrency={concurrency}; progress={progress_path}",
+        engine,
         spec_override.map_or_else(|| "per-block".to_string(), |s| format!("{s:?}")),
         total_range - todo.len(),
         todo.len()
@@ -299,6 +407,7 @@ async fn main() -> anyhow::Result<()> {
     let mut stream = stream::iter(todo.iter().copied())
         .map(|i| {
             let client = client.clone();
+            let mantle_chain = mantle_chain.as_ref();
             // Hard per-block timeout.
             //
             // `buffer_unordered` does not spawn: every buffered block is polled inside the
@@ -311,23 +420,66 @@ async fn main() -> anyhow::Result<()> {
             // the range carries on instead of stalling silently.
             async move {
                 let mut out = String::new();
+                let replay = async {
+                    match mantle_chain {
+                        Some(chain) => {
+                            let client = client.clone();
+                            process_block_evm2(
+                                i,
+                                chain_id,
+                                chain,
+                                state_verify,
+                                client,
+                                &mut out,
+                                None,
+                            )
+                            .await
+                        }
+                        None => {
+                            process_block(
+                                i,
+                                chain_id,
+                                spec_override,
+                                state_verify,
+                                export_cache_db,
+                                client.clone(),
+                                &mut out,
+                            )
+                            .await
+                        }
+                    }
+                };
                 let r = match tokio::time::timeout(
                     std::time::Duration::from_secs(block_timeout_secs),
-                    process_block(
-                        i,
-                        chain_id,
-                        spec_override,
-                        state_verify,
-                        export_cache_db,
-                        client,
-                        &mut out,
-                    ),
+                    replay,
                 )
                 .await
                 {
                     Ok(r) => r,
                     Err(_) => Err(anyhow::anyhow!("block timed out after {block_timeout_secs}s")),
                 };
+                // Only a block that mismatches is traced, in a second replay, so that a range
+                // that matches pays nothing for it.
+                if let (Ok(false), Some(chain)) = (&r, mantle_chain) {
+                    let mut steps = String::new();
+                    let mut detail = String::new();
+                    let trace = process_block_evm2(
+                        i,
+                        chain_id,
+                        chain,
+                        false,
+                        client,
+                        &mut detail,
+                        Some(&mut steps),
+                    );
+                    let timeout = std::time::Duration::from_secs(block_timeout_secs);
+                    match tokio::time::timeout(timeout, trace).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(e)) => logln!(steps, "  step trace failed: {e}"),
+                        Err(_) => logln!(steps, "  step trace timed out"),
+                    }
+                    logln!(out, "---- first different step ----\n{}", steps.trim_end());
+                }
                 (i, r, out)
             }
         })
@@ -338,7 +490,7 @@ async fn main() -> anyhow::Result<()> {
         match res {
             Ok(true) => {
                 consecutive_errors = 0;
-                record_progress(&progress, block, "OK")?;
+                record_progress(&progress, block, "OK", engine)?;
                 if verbose {
                     print!("{out}");
                 }
@@ -346,7 +498,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(false) => {
                 consecutive_errors = 0;
                 mismatched.push(block);
-                record_progress(&progress, block, "MISMATCH")?;
+                record_progress(&progress, block, "MISMATCH", engine)?;
                 println!("{out}");
             }
             Err(e) => {
@@ -355,7 +507,7 @@ async fn main() -> anyhow::Result<()> {
                 // of them ERROR is worse than stopping.
                 println!("{out}\n==== BLOCK {block} ERROR ====\n{e}");
                 errored.push(block);
-                record_progress(&progress, block, "ERROR")?;
+                record_progress(&progress, block, "ERROR", engine)?;
                 consecutive_errors += 1;
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
                     anyhow::bail!(
@@ -535,15 +687,7 @@ async fn process_block(
 
     for tx_hash in transactions.iter() {
         logln!(out, "tx_hash: {tx_hash}");
-        let raw_tx = client
-            .clone()
-            .client()
-            .request::<&[B256; 1], Bytes>("debug_getRawTransaction", &[*tx_hash])
-            .await
-            .expect("Block not found");
-        let tx = OpTxEnvelope::decode_2718(&mut raw_tx.as_ref()).unwrap();
-
-        let caller = tx.recover_signer().unwrap();
+        let (tx, caller, raw_tx) = fetch_tx(&client, tx_hash).await?;
         let optx = prepare_tx_env(&tx, caller, raw_tx)?;
         evm.0.modify_tx(|etx| {
             *etx = optx;
@@ -603,178 +747,50 @@ async fn process_block(
 
         cumulative_gas_used += actual_gas_used;
 
-        // Build the receipt exactly as op-reth would and derive its logsBloom.
-        let local_receipt = Receipt {
-            status: Eip658Value::Eip658(is_success),
-            cumulative_gas_used,
-            logs: receipt_logs.clone(),
-        };
-        let local_bloom = local_receipt.bloom_slow();
-
-        // Build the typed envelope so `receiptsRoot` can be derived. The type byte
-        // and, for deposits, `depositNonce` / `depositReceiptVersion` are part of the RLP and
-        // are not checked by any of the per-field comparisons below.
-        // `deposit_receipt_version` is `None` on Mantle -- see MANTLE_CHANGES.md 3.7
-        // (commit 760129f), and confirmed by the canonical receipts, which carry
-        // `depositNonce` but no `depositReceiptVersion`.
-        local_receipts.push(build_receipt_envelope(&tx, local_receipt.clone(), local_bloom)?);
-        let local_bloom_hex = format!("0x{}", alloy_primitives::hex::encode(local_bloom));
-
-        // Fetch the canonical on-chain receipt and compare field-by-field.
-        let oc: Value =
-            client.clone().client().request("eth_getTransactionReceipt", &[*tx_hash]).await?;
-        let oc_logs = oc["logs"].as_array().map(|a| a.len()).unwrap_or(0);
-        let oc_bloom = oc["logsBloom"].as_str().unwrap_or("").to_string();
-        let oc_status = u64::from_str_radix(
-            oc["status"].as_str().unwrap_or("0x0").trim_start_matches("0x"),
-            16,
-        )
-        .unwrap_or(0);
-        let oc_cum = u64::from_str_radix(
-            oc["cumulativeGasUsed"].as_str().unwrap_or("0x0").trim_start_matches("0x"),
-            16,
-        )
-        .unwrap_or(0);
-        // Per-tx gas, kept from the pre-merge gas check so a single diverging tx is
-        // visible even when the cumulative total happens to line up.
-        let oc_gas = u64::from_str_radix(
-            oc["gasUsed"].as_str().unwrap_or("0x0").trim_start_matches("0x"),
-            16,
-        )
-        .unwrap_or(0);
-
-        let status_ok = (is_success as u64) == oc_status;
-        let gas_ok = actual_gas_used == oc_gas;
-        let cum_ok = cumulative_gas_used == oc_cum;
-        // Compare logs BYTE-FOR-BYTE and IN ORDER, not by count. Receipt RLP is
-        // order-sensitive; `logsBloom` is NOT (a permuted log list yields an identical
-        // bloom). So counting alone, even next to the bloom check, blesses both a permutation
-        // and a wrong topic. Do not reuse op-revm's fixture-test unordered matching here.
-        let logs_ok = compare_logs_ordered(&receipt_logs, oc["logs"].as_array());
-        let bloom_ok = local_bloom_hex.eq_ignore_ascii_case(&oc_bloom);
-        // `depositNonce` is not in the receipt RLP (see `build_receipt_envelope`),
-        // so `receiptsRoot` cannot check it. Compare it directly: the harness derives it from
-        // the sender's pre-execution nonce and the canonical receipt reports it.
-        let deposit_nonce_ok = match deposit_nonce {
-            Some(local) => {
-                let onchain = oc["depositNonce"]
-                    .as_str()
-                    .and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok());
-                let ok = onchain == Some(local);
-                logln!(
-                    out,
-                    "  depNonce local={local} onchain={} {}",
-                    onchain.map_or_else(|| "-".to_string(), |v| v.to_string()),
-                    if ok { "✅" } else { "❌" }
-                );
-                ok
-            }
-            None => true,
-        };
-        let receipt_ok = status_ok && gas_ok && cum_ok && logs_ok && bloom_ok && deposit_nonce_ok;
-        all_receipts_match &= receipt_ok;
-
-        logln!(out, "RECEIPT_CHECK tx={tx_hash} is_deposit={is_deposit}");
-        logln!(
-            out,
-            "  status  local={} onchain={} {}",
-            is_success as u64,
-            oc_status,
-            if status_ok { "✅" } else { "❌" }
-        );
-        logln!(
-            out,
-            "  gas     local={} onchain={} {}",
+        let local = LocalTx {
+            is_success,
             actual_gas_used,
-            oc_gas,
-            if gas_ok { "✅" } else { "❌" }
-        );
-        if !gas_ok {
-            // Which term diverged, plus the inputs behind intrinsic gas so the numbers can
-            // be recomputed by hand. Computed here so a matching block pays nothing.
-            let input = tx.input();
-            let nonzero = input.iter().filter(|b| **b != 0).count() as u64;
-            let zero = input.len() as u64 - nonzero;
-            let access_list = tx.access_list();
-            let (al_addrs, al_slots) = access_list.map_or((0, 0), |l| {
-                (l.len(), l.iter().map(|item| item.storage_keys.len()).sum::<usize>())
-            });
-            logln!(
-                out,
-                "          spent={} refunded={} floor={} -> max(spent-refunded, floor); \
-                 delta={}",
-                gas_spent,
-                gas_refunded,
-                gas_floor,
-                actual_gas_used as i128 - oc_gas as i128
-            );
-            logln!(
-                out,
-                "          tx_type={:#04x} calldata={}B nonzero={} zero={} tokens={} \
-                 access_list={}/{} auths={}",
-                tx.ty(),
-                input.len(),
-                nonzero,
-                zero,
-                4 * nonzero + zero,
-                al_addrs,
-                al_slots,
-                tx.authorization_list().map_or(0, |a| a.len())
-            );
-        }
-        logln!(
-            out,
-            "  cumGas  local={} onchain={} {}",
             cumulative_gas_used,
-            oc_cum,
-            if cum_ok { "✅" } else { "❌" }
-        );
-        logln!(
-            out,
-            "  logs    local={} onchain={} bytewise={} {}",
-            receipt_logs.len(),
-            oc_logs,
-            logs_ok,
-            if logs_ok { "✅" } else { "❌" }
-        );
-        if !logs_ok {
-            report_log_diff(&receipt_logs, oc["logs"].as_array());
-        }
-        logln!(out, "  bloom   match={} {}", bloom_ok, if bloom_ok { "✅" } else { "❌" });
-        logln!(out, "    local_bloom={local_bloom_hex}");
-        logln!(out, "    chain_bloom={oc_bloom}");
-        logln!(out, "  --- receipt {}", if receipt_ok { "MATCH✅" } else { "MISMATCH❌" });
+            receipt_logs,
+            deposit_nonce,
+            gas_spent,
+            gas_refunded,
+            gas_floor,
+        };
+        all_receipts_match &=
+            check_receipt(&client, tx_hash, &tx, local, &mut local_receipts, out).await?;
     }
 
-    // Compare the root itself, not just the per-field checks: those miss the RLP encoding,
-    // the type byte and the deposit-only fields.
-    let local_receipts_root = calculate_receipt_root(&local_receipts);
-    let root_ok = local_receipts_root == block.header.receipts_root;
-    all_receipts_match &= root_ok;
-    logln!(
-        out,
-        "  receiptsRoot local={local_receipts_root} onchain={} {}",
+    let mut block_ok = check_receipts_root(
+        block_number,
+        all_receipts_match,
+        &local_receipts,
         block.header.receipts_root,
-        if root_ok { "✅" } else { "❌" }
-    );
-
-    logln!(
         out,
-        "==== BLOCK {block_number} ALL RECEIPTS {} ====",
-        if all_receipts_match {
-            "MATCH ✅ (receiptsRoot verified against the header)"
-        } else {
-            "MISMATCH ❌"
-        }
     );
 
     // Verify account states against the reference node if enabled
     if state_verify {
-        if let Err(e) =
-            verify_state_with_plain_reads(&state, client.clone(), block_number, out).await
-        {
-            logln!(out, "⚠️  Error during verification: {}", e);
-        }
+        let accounts: Vec<_> = state
+            .cache
+            .accounts
+            .iter()
+            .filter_map(|(address, cache_account)| {
+                let account = cache_account.account.as_ref()?;
+                let storage = account.storage.iter().map(|(slot, value)| (*slot, *value));
+                Some((
+                    *address,
+                    LocalAccount {
+                        balance: account.info.balance,
+                        nonce: account.info.nonce,
+                        code_hash: account.info.code_hash,
+                        storage: storage.collect(),
+                    },
+                ))
+            })
+            .collect();
+        block_ok &=
+            verify_state_with_plain_reads(&accounts, client.clone(), block_number, out).await?;
     }
 
     // Export cache_db data if enabled
@@ -789,7 +805,479 @@ async fn process_block(
     let elapsed = start.elapsed();
     logln!(out, "Finished block {block_number}. Total CPU time: {:.6}s", elapsed.as_secs_f64());
 
-    Ok(all_receipts_match)
+    Ok(block_ok)
+}
+
+/// [`process_block`] on op-evm2's block executor, the one op-reth runs, from the same parent
+/// state and against the same checks. The executor makes the pre-block system calls itself, and
+/// the receipts and DA footprint are checked as it produced them.
+///
+/// With `steps`, it also runs each transaction step by step against the node's trace, until one
+/// differs, and writes there where.
+async fn process_block_evm2(
+    block_number: u64,
+    chain_id: u64,
+    chain: &MantleChain,
+    state_verify: bool,
+    client: impl Provider<Optimism> + Clone,
+    out: &mut String,
+    mut steps: Option<&mut String>,
+) -> anyhow::Result<bool> {
+    let block = client
+        .get_block_by_number(block_number.into())
+        .await
+        .map_err(|e| anyhow::anyhow!("block {block_number}: fetch failed: {e}"))?
+        .ok_or_else(|| anyhow::anyhow!("block {block_number}: not found"))?;
+    let header = &block.header;
+    // Before Arsia op-evm2 applies no Mantle rule at all, so a mismatch there says nothing.
+    anyhow::ensure!(
+        chain.is_mantle_arsia_active_at_timestamp(header.timestamp),
+        "block {block_number}: before Arsia, the first Mantle fork op-evm2 implements"
+    );
+    let env = OpEvmEnv::for_block(header, chain, chain_id);
+    logln!(
+        out,
+        "Fetched block number: {block_number}  ts={}  spec={:?}  (op-evm2)",
+        header.timestamp,
+        env.spec()
+    );
+
+    let state_db =
+        WrapDatabaseAsync::new(AlloyDB::new(client.clone(), (block_number - 1).into())).unwrap();
+    let evm = env.into_evm(evm2::evm::DbRef::new(Evm2Db(AbsentIfEmpty(state_db))), op_precompiles);
+    let ctx = OpBlockExecutionCtx {
+        parent_hash: header.parent_hash,
+        // Mantle's block time is fixed, so the parent's timestamp needs no fetch.
+        no_user_tx_activation_block: chain
+            .is_no_user_tx_activation_block(header.timestamp - MANTLE_BLOCK_TIME, header.timestamp),
+        parent_beacon_block_root: header.parent_beacon_block_root,
+        extra_data: header.extra_data.clone(),
+        ..Default::default()
+    };
+    let mut executor = OpBlockExecutor::new(evm, ctx, chain);
+    executor
+        .apply_pre_execution_changes()
+        .map_err(|e| anyhow::anyhow!("block {block_number}: pre-execution changes failed: {e}"))?;
+
+    let BlockTransactions::Hashes(transactions) = &block.transactions else {
+        panic!("Wrong transaction type")
+    };
+    logln!(out, "Found {} transactions.", transactions.len());
+    let start = Instant::now();
+
+    let mut all_receipts_match = true;
+    let mut local_receipts: Vec<OpReceiptEnvelope> = Vec::with_capacity(transactions.len());
+    for tx_hash in transactions {
+        logln!(out, "tx_hash: {tx_hash}");
+        let (tx, caller, raw_tx) = fetch_tx(&client, tx_hash).await?;
+        logln!(out, "is_deposit: {}", tx.is_deposit());
+
+        let evm_tx = Recovered::new_unchecked(OpTx::from_encoded(tx.clone(), raw_tx), caller);
+        if let Some(report) = steps.as_deref_mut() &&
+            report_first_step_difference(executor.evm_mut(), &evm_tx, tx_hash, &client, report)
+                .await?
+        {
+            steps = None;
+        }
+        let output = executor.execute_transaction_without_commit((evm_tx, &tx)).map_err(|e| {
+            anyhow::anyhow!("block {block_number} tx {tx_hash}: execution failed: {e}")
+        })?;
+        let result = &output.result().result;
+        let (gas_spent, gas_refunded, gas_floor) =
+            (result.total_gas_spent, result.refunded, result.floor_gas);
+        let actual_gas_used = output.canonical_gas_used();
+        executor.commit_transaction(output).map_err(|e| {
+            anyhow::anyhow!("block {block_number} tx {tx_hash}: commit failed: {e}")
+        })?;
+
+        // The receipt as op-evm2 built it: what op-reth stores and serves.
+        let receipt = executor.receipts().last().expect("a committed transaction has a receipt");
+        let inner = receipt.as_receipt();
+        let local = LocalTx {
+            is_success: inner.status.coerce_status(),
+            actual_gas_used,
+            cumulative_gas_used: inner.cumulative_gas_used,
+            receipt_logs: inner.logs.clone(),
+            deposit_nonce: match receipt {
+                OpReceipt::Deposit(receipt) => receipt.deposit_nonce,
+                _ => None,
+            },
+            gas_spent,
+            gas_refunded,
+            gas_floor,
+        };
+        let receipt_ok =
+            check_receipt(&client, tx_hash, &tx, local, &mut local_receipts, out).await?;
+        all_receipts_match &= receipt_ok;
+        if !receipt_ok && let Some(report) = steps.take() {
+            logln!(
+                report,
+                "  tx {tx_hash}: every step runs like the node's, but its receipt differs: look \
+                 outside the steps, at the intrinsic gas, the refund, the fees or the deposit rules"
+            );
+        }
+    }
+    if let Some(report) = steps {
+        logln!(
+            report,
+            "  every step and receipt of the block is like the node's: look outside them, at the \
+             fees, the vaults, the pre-block writes or the DA footprint"
+        );
+    }
+
+    let mut block_ok = check_receipts_root(
+        block_number,
+        all_receipts_match,
+        &local_receipts,
+        header.receipts_root,
+        out,
+    );
+
+    if state_verify {
+        // The EVM's overlay caches every account and slot it read, as written by the block.
+        let cache = &executor.evm().overlay_db().cache;
+        let accounts: Vec<_> = cache
+            .accounts
+            .iter()
+            .filter_map(|(address, info)| {
+                let info = info.as_ref()?;
+                let storage =
+                    cache.storage.get(address).into_iter().flat_map(|storage| {
+                        storage.slots.iter().map(|(slot, value)| (*slot, *value))
+                    });
+                Some((
+                    *address,
+                    LocalAccount {
+                        balance: info.balance,
+                        nonce: info.nonce,
+                        code_hash: info.code_hash,
+                        storage: storage.collect(),
+                    },
+                ))
+            })
+            .collect();
+        block_ok &=
+            verify_state_with_plain_reads(&accounts, client.clone(), block_number, out).await?;
+    }
+
+    // From Jovian the header's `blobGasUsed` is the block's DA footprint, which op-reth checks
+    // against what the executor computed.
+    let output = executor
+        .finish()
+        .map_err(|e| anyhow::anyhow!("block {block_number}: finish failed: {e}"))?;
+    let da_ok = Some(output.result.blob_gas_used) == header.blob_gas_used;
+    block_ok &= da_ok;
+    logln!(
+        out,
+        "  blobGasUsed local={} onchain={:?} {}",
+        output.result.blob_gas_used,
+        header.blob_gas_used,
+        if da_ok { "✅" } else { "❌" }
+    );
+
+    let elapsed = start.elapsed();
+    logln!(out, "Finished block {block_number}. Total CPU time: {:.6}s", elapsed.as_secs_f64());
+
+    Ok(block_ok)
+}
+
+/// Runs `tx` on `evm`, without committing it, and compares its steps with those that the node's
+/// `debug_traceTransaction` reports. Writes the first difference to `report` and returns whether
+/// the search is over: there is one, or the node does not serve the trace.
+async fn report_first_step_difference(
+    evm: &mut OpEvm<'_, OpTx>,
+    tx: &Recovered<OpTx>,
+    tx_hash: &B256,
+    client: &(impl Provider<Optimism> + Clone),
+    report: &mut String,
+) -> anyhow::Result<bool> {
+    let opts = GethDefaultTracingOptions::default().disable_storage();
+    let mut inspector = TracingInspector::new(TracingInspectorConfig::from_geth_config(&opts));
+    let result = evm
+        .transact_with_inspector(tx, &mut inspector)
+        .map_err(|e| anyhow::anyhow!("tx {tx_hash}: execution failed: {e}"))?
+        .discard();
+    let local = inspector
+        .into_geth_builder()
+        .geth_traces_with_result_gas(&result, Bytes::new(), opts)
+        .struct_logs;
+    let trace = client.raw_request("debug_traceTransaction".into(), (tx_hash, opts)).await;
+    let remote = match trace {
+        Ok(DefaultFrame { struct_logs, .. }) => struct_logs,
+        Err(e) => {
+            logln!(report, "  the node serves no debug_traceTransaction to compare with: {e}");
+            return Ok(true);
+        }
+    };
+
+    let Some(index) = first_step_difference(&local, &remote) else { return Ok(false) };
+    logln!(
+        report,
+        "  ❌ tx {tx_hash}: step {index} is the first to start differently (steps: local={} \
+         onchain={}), so the one before it ran differently",
+        local.len(),
+        remote.len()
+    );
+    for index in index.saturating_sub(1)..=index {
+        for (side, steps) in [("local", &local), ("onchain", &remote)] {
+            match steps.get(index) {
+                Some(step) => logln!(report, "    #{index} {side:<7} {}", describe_step(step)),
+                None => logln!(report, "    #{index} {side:<7} has no such step"),
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The first step that starts differently in the two traces of a transaction: elsewhere, with
+/// other gas or on another stack. The cost of a step shows in the gas of the next one, and its
+/// name follows from where it is, so neither is compared: clients report them differently.
+fn first_step_difference(local: &[StructLog], remote: &[StructLog]) -> Option<usize> {
+    let start = |step: &StructLog| (step.depth, step.pc, step.gas, step.stack.clone());
+    local
+        .iter()
+        .zip(remote)
+        .position(|(local, remote)| start(local) != start(remote))
+        .or_else(|| (local.len() != remote.len()).then(|| local.len().min(remote.len())))
+}
+
+/// A step, with the top of its stack first.
+fn describe_step(step: &StructLog) -> String {
+    let stack = step.stack.iter().flatten().rev().take(7);
+    let stack: Vec<_> = stack.map(|word| format!("{word:#x}")).collect();
+    format!(
+        "depth={} pc={} {} gas={} cost={} stack=[{}]",
+        step.depth,
+        step.pc,
+        step.op,
+        step.gas,
+        step.gas_cost,
+        stack.join(", ")
+    )
+}
+
+/// Fetches a transaction's EIP-2718 encoding, which the L1 data fee is computed from, and
+/// decodes it. `eth_getRawTransactionByHash` returns the same bytes as
+/// `debug_getRawTransaction`, and public endpoints serve it.
+async fn fetch_tx(
+    client: &(impl Provider<Optimism> + Clone),
+    tx_hash: &B256,
+) -> anyhow::Result<(OpTxEnvelope, Address, Bytes)> {
+    let raw_tx = client
+        .client()
+        .request::<&[B256; 1], Bytes>("eth_getRawTransactionByHash", &[*tx_hash])
+        .await
+        .map_err(|e| anyhow::anyhow!("tx {tx_hash}: fetch failed: {e}"))?;
+    let tx = OpTxEnvelope::decode_2718(&mut raw_tx.as_ref())
+        .map_err(|e| anyhow::anyhow!("tx {tx_hash}: decode failed: {e}"))?;
+    let caller =
+        tx.recover_signer().map_err(|e| anyhow::anyhow!("tx {tx_hash}: no signer: {e}"))?;
+    Ok((tx, caller, raw_tx))
+}
+
+/// Compares the root itself, not just the per-field checks: those miss the RLP encoding, the
+/// type byte and the deposit-only fields. Returns whether every receipt and the root match.
+fn check_receipts_root(
+    block_number: u64,
+    receipts_ok: bool,
+    local_receipts: &[OpReceiptEnvelope],
+    receipts_root: B256,
+    out: &mut String,
+) -> bool {
+    let local_receipts_root = calculate_receipt_root(local_receipts);
+    let root_ok = local_receipts_root == receipts_root;
+    let all_receipts_match = receipts_ok && root_ok;
+    logln!(
+        out,
+        "  receiptsRoot local={local_receipts_root} onchain={receipts_root} {}",
+        if root_ok { "✅" } else { "❌" }
+    );
+
+    logln!(
+        out,
+        "==== BLOCK {block_number} ALL RECEIPTS {} ====",
+        if all_receipts_match {
+            "MATCH ✅ (receiptsRoot verified against the header)"
+        } else {
+            "MISMATCH ❌"
+        }
+    );
+    all_receipts_match
+}
+
+/// What an engine reports for one transaction: the receipt fields `check_receipt` compares,
+/// and the terms behind the gas used, printed when the gas comparison fails.
+struct LocalTx {
+    is_success: bool,
+    actual_gas_used: u64,
+    cumulative_gas_used: u64,
+    receipt_logs: Vec<alloy_primitives::Log>,
+    deposit_nonce: Option<u64>,
+    gas_spent: u64,
+    gas_refunded: u64,
+    gas_floor: u64,
+}
+
+/// Checks one transaction's receipt against the canonical one, field by field, and keeps its
+/// envelope for the `receiptsRoot` check.
+async fn check_receipt(
+    client: &(impl Provider<Optimism> + Clone),
+    tx_hash: &B256,
+    tx: &OpTxEnvelope,
+    local: LocalTx,
+    local_receipts: &mut Vec<OpReceiptEnvelope>,
+    out: &mut String,
+) -> anyhow::Result<bool> {
+    let LocalTx {
+        is_success,
+        actual_gas_used,
+        cumulative_gas_used,
+        receipt_logs,
+        deposit_nonce,
+        gas_spent,
+        gas_refunded,
+        gas_floor,
+    } = local;
+    let is_deposit = tx.is_deposit();
+
+    // Build the receipt exactly as op-reth would and derive its logsBloom.
+    let local_receipt = Receipt {
+        status: Eip658Value::Eip658(is_success),
+        cumulative_gas_used,
+        logs: receipt_logs.clone(),
+    };
+    let local_bloom = local_receipt.bloom_slow();
+
+    // Build the typed envelope so `receiptsRoot` can be derived. The type byte
+    // and, for deposits, `depositNonce` / `depositReceiptVersion` are part of the RLP and
+    // are not checked by any of the per-field comparisons below.
+    // `deposit_receipt_version` is `None` on Mantle -- see MANTLE_CHANGES.md 3.7
+    // (commit 760129f), and confirmed by the canonical receipts, which carry
+    // `depositNonce` but no `depositReceiptVersion`.
+    local_receipts.push(build_receipt_envelope(tx, local_receipt.clone(), local_bloom)?);
+    let local_bloom_hex = format!("0x{}", alloy_primitives::hex::encode(local_bloom));
+
+    // Fetch the canonical on-chain receipt and compare field-by-field.
+    let oc: Value =
+        client.clone().client().request("eth_getTransactionReceipt", &[*tx_hash]).await?;
+    let oc_logs = oc["logs"].as_array().map(|a| a.len()).unwrap_or(0);
+    let oc_bloom = oc["logsBloom"].as_str().unwrap_or("").to_string();
+    let oc_status =
+        u64::from_str_radix(oc["status"].as_str().unwrap_or("0x0").trim_start_matches("0x"), 16)
+            .unwrap_or(0);
+    let oc_cum = u64::from_str_radix(
+        oc["cumulativeGasUsed"].as_str().unwrap_or("0x0").trim_start_matches("0x"),
+        16,
+    )
+    .unwrap_or(0);
+    // Per-tx gas, kept from the pre-merge gas check so a single diverging tx is
+    // visible even when the cumulative total happens to line up.
+    let oc_gas =
+        u64::from_str_radix(oc["gasUsed"].as_str().unwrap_or("0x0").trim_start_matches("0x"), 16)
+            .unwrap_or(0);
+
+    let status_ok = (is_success as u64) == oc_status;
+    let gas_ok = actual_gas_used == oc_gas;
+    let cum_ok = cumulative_gas_used == oc_cum;
+    // Compare logs BYTE-FOR-BYTE and IN ORDER, not by count. Receipt RLP is
+    // order-sensitive; `logsBloom` is NOT (a permuted log list yields an identical
+    // bloom). So counting alone, even next to the bloom check, blesses both a permutation
+    // and a wrong topic. Do not reuse op-revm's fixture-test unordered matching here.
+    let logs_ok = compare_logs_ordered(&receipt_logs, oc["logs"].as_array());
+    let bloom_ok = local_bloom_hex.eq_ignore_ascii_case(&oc_bloom);
+    // `depositNonce` is not in the receipt RLP (see `build_receipt_envelope`),
+    // so `receiptsRoot` cannot check it. Compare it directly: the harness derives it from
+    // the sender's pre-execution nonce and the canonical receipt reports it.
+    let deposit_nonce_ok = match deposit_nonce {
+        Some(local) => {
+            let onchain = oc["depositNonce"]
+                .as_str()
+                .and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok());
+            let ok = onchain == Some(local);
+            logln!(
+                out,
+                "  depNonce local={local} onchain={} {}",
+                onchain.map_or_else(|| "-".to_string(), |v| v.to_string()),
+                if ok { "✅" } else { "❌" }
+            );
+            ok
+        }
+        None => true,
+    };
+    let receipt_ok = status_ok && gas_ok && cum_ok && logs_ok && bloom_ok && deposit_nonce_ok;
+
+    logln!(out, "RECEIPT_CHECK tx={tx_hash} is_deposit={is_deposit}");
+    logln!(
+        out,
+        "  status  local={} onchain={} {}",
+        is_success as u64,
+        oc_status,
+        if status_ok { "✅" } else { "❌" }
+    );
+    logln!(
+        out,
+        "  gas     local={} onchain={} {}",
+        actual_gas_used,
+        oc_gas,
+        if gas_ok { "✅" } else { "❌" }
+    );
+    if !gas_ok {
+        // Which term diverged, plus the inputs behind intrinsic gas so the numbers can
+        // be recomputed by hand. Computed here so a matching block pays nothing.
+        let input = tx.input();
+        let nonzero = input.iter().filter(|b| **b != 0).count() as u64;
+        let zero = input.len() as u64 - nonzero;
+        let access_list = tx.access_list();
+        let (al_addrs, al_slots) = access_list.map_or((0, 0), |l| {
+            (l.len(), l.iter().map(|item| item.storage_keys.len()).sum::<usize>())
+        });
+        logln!(
+            out,
+            "          spent={} refunded={} floor={} -> max(spent-refunded, floor); \
+             delta={}",
+            gas_spent,
+            gas_refunded,
+            gas_floor,
+            actual_gas_used as i128 - oc_gas as i128
+        );
+        logln!(
+            out,
+            "          tx_type={:#04x} calldata={}B nonzero={} zero={} tokens={} \
+             access_list={}/{} auths={}",
+            tx.ty(),
+            input.len(),
+            nonzero,
+            zero,
+            4 * nonzero + zero,
+            al_addrs,
+            al_slots,
+            tx.authorization_list().map_or(0, |a| a.len())
+        );
+    }
+    logln!(
+        out,
+        "  cumGas  local={} onchain={} {}",
+        cumulative_gas_used,
+        oc_cum,
+        if cum_ok { "✅" } else { "❌" }
+    );
+    logln!(
+        out,
+        "  logs    local={} onchain={} bytewise={} {}",
+        receipt_logs.len(),
+        oc_logs,
+        logs_ok,
+        if logs_ok { "✅" } else { "❌" }
+    );
+    if !logs_ok {
+        report_log_diff(&receipt_logs, oc["logs"].as_array());
+    }
+    logln!(out, "  bloom   match={} {}", bloom_ok, if bloom_ok { "✅" } else { "❌" });
+    logln!(out, "    local_bloom={local_bloom_hex}");
+    logln!(out, "    chain_bloom={oc_bloom}");
+    logln!(out, "  --- receipt {}", if receipt_ok { "MATCH✅" } else { "MISMATCH❌" });
+
+    Ok(receipt_ok)
 }
 
 /// Export cache_db data to JSON file
@@ -825,14 +1313,18 @@ async fn export_cache_db_data<P: alloy_provider::Provider<op_alloy_network::Opti
     Ok(())
 }
 
-/// Blocks already recorded as processed, so an interrupted run resumes. Any recorded outcome
-/// (OK / MISMATCH / ERROR) counts as done -- re-running a known mismatch just reproduces it.
-fn load_progress(path: &str) -> anyhow::Result<std::collections::HashSet<u64>> {
+/// Blocks already recorded as processed by `engine`, so an interrupted run resumes. Any recorded
+/// outcome (OK / MISMATCH / ERROR) counts as done -- re-running a known mismatch just reproduces
+/// it. Another engine's lines do not, so switching `ENGINE` on the same file replays the range.
+fn load_progress(path: &str, engine: &str) -> anyhow::Result<std::collections::HashSet<u64>> {
     let mut set = std::collections::HashSet::new();
     if let Ok(txt) = fs::read_to_string(path) {
         for line in txt.lines() {
-            if let Some(v) = line.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
-                set.insert(v);
+            let mut fields = line.split_whitespace();
+            let Some(block) = fields.next().and_then(|s| s.parse::<u64>().ok()) else { continue };
+            // Lines written before the engine was recorded are op-revm's.
+            if fields.nth(1).unwrap_or("op-revm") == engine {
+                set.insert(block);
             }
         }
     }
@@ -844,10 +1336,11 @@ fn record_progress(
     file: &std::sync::Arc<std::sync::Mutex<std::fs::File>>,
     block: u64,
     outcome: &str,
+    engine: &str,
 ) -> anyhow::Result<()> {
     use std::io::Write as _;
     let mut f = file.lock().expect("progress file mutex poisoned");
-    writeln!(f, "{block} {outcome}")?;
+    writeln!(f, "{block} {outcome} {engine}")?;
     f.flush()?;
     Ok(())
 }
@@ -1139,125 +1632,145 @@ impl ToTxEnv for TxEip7702 {
 // Block State Verification Functions
 // ============================================================================
 
-/// Batch verify account storage slots and state using eth_getProof
-async fn verify_state_with_plain_reads<DB>(
-    state: &revm::database::State<DB>,
+/// An account as the replay left it, which `STATE_VERIFY` compares with the node.
+struct LocalAccount {
+    balance: U256,
+    nonce: u64,
+    code_hash: B256,
+    /// Every slot the replay read or wrote, with its value after the block.
+    storage: Vec<(U256, U256)>,
+}
+
+/// Compares every account the replay loaded, and its slots, with the node's state at the block.
+/// Returns whether all of them match, or an error if any value could not be read: an unread value
+/// is unverified, not a match.
+async fn verify_state_with_plain_reads(
+    accounts: &[(Address, LocalAccount)],
     client: impl Provider<Optimism> + Clone,
     block_number: u64,
     out: &mut String,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let block_id: BlockId = block_number.into();
-    let accounts = &state.cache.accounts;
 
+    let mut read_errors = 0;
     let mut total_failed = 0;
     let mut balance_mismatches = 0;
     let mut nonce_mismatches = 0;
     let mut code_hash_mismatches = 0;
 
-    for (address, cache_account) in accounts {
-        if let Some(account) = &cache_account.account {
-            let slots: Vec<U256> = account.storage.keys().copied().collect();
-            let local_code_hash = account.info.code_hash;
-            // Both KECCAK_EMPTY and the zero hash mean "no code". EOAs are the majority,
-            // and for them there is nothing to fetch.
-            let local_is_empty = local_code_hash == KECCAK_EMPTY || local_code_hash == B256::ZERO;
+    for (address, account) in accounts {
+        let slots: Vec<U256> = account.storage.iter().map(|(slot, _)| *slot).collect();
+        let local_code_hash = account.code_hash;
+        // Both KECCAK_EMPTY and the zero hash mean "no code". EOAs are the majority,
+        // and for them there is nothing to fetch.
+        let local_is_empty = local_code_hash == KECCAK_EMPTY || local_code_hash == B256::ZERO;
 
-            // One round of parallel plain reads, replacing one `eth_getProof`. Only the
-            // values inside the proof response were ever read, never the proof itself, so
-            // the server-side trie work was wasted; plain reads return the same values, keep
-            // one round per account, and are served from plain-state/changeset tables. The
-            // slot key also stays the `U256` we asked for instead of being parsed back out
-            // of `JsonStorageKey`'s `Debug` form.
-            let (balance, nonce, code, slot_values) = tokio::join!(
-                client.get_balance(*address).block_id(block_id).into_future(),
-                client.get_transaction_count(*address).block_id(block_id).into_future(),
-                async {
-                    if local_is_empty {
-                        None
-                    } else {
-                        Some(client.get_code_at(*address).block_id(block_id).await)
-                    }
-                },
-                futures::future::join_all(slots.iter().map(|slot| {
-                    client.get_storage_at(*address, *slot).block_id(block_id).into_future()
-                }))
-            );
+        // One round of parallel plain reads, replacing one `eth_getProof`. Only the
+        // values inside the proof response were ever read, never the proof itself, so
+        // the server-side trie work was wasted; plain reads return the same values, keep
+        // one round per account, and are served from plain-state/changeset tables. The
+        // slot key also stays the `U256` we asked for instead of being parsed back out
+        // of `JsonStorageKey`'s `Debug` form.
+        let (balance, nonce, code, slot_values) = tokio::join!(
+            client.get_balance(*address).block_id(block_id).into_future(),
+            client.get_transaction_count(*address).block_id(block_id).into_future(),
+            async {
+                if local_is_empty {
+                    None
+                } else {
+                    Some(client.get_code_at(*address).block_id(block_id).await)
+                }
+            },
+            futures::future::join_all(slots.iter().map(|slot| {
+                client.get_storage_at(*address, *slot).block_id(block_id).into_future()
+            }))
+        );
 
-            match balance {
-                Ok(remote) if remote != account.info.balance => {
-                    balance_mismatches += 1;
+        match balance {
+            Ok(remote) if remote != account.balance => {
+                balance_mismatches += 1;
+                logln!(
+                    out,
+                    "  ❌ Balance mismatch for {}: remote={}, local={}",
+                    address,
+                    remote,
+                    account.balance
+                );
+            }
+            Err(e) => {
+                read_errors += 1;
+                logln!(out, "⚠️  Failed to read balance of {}: {}", address, e)
+            }
+            _ => {}
+        }
+
+        match nonce {
+            Ok(remote) if remote != account.nonce => {
+                nonce_mismatches += 1;
+                logln!(
+                    out,
+                    "  ❌ Nonce mismatch for {}: remote={}, local={}",
+                    address,
+                    remote,
+                    account.nonce
+                );
+            }
+            Err(e) => {
+                read_errors += 1;
+                logln!(out, "⚠️  Failed to read nonce of {}: {}", address, e)
+            }
+            _ => {}
+        }
+
+        match code {
+            Some(Ok(bytes)) => {
+                let remote_code_hash =
+                    if bytes.is_empty() { KECCAK_EMPTY } else { keccak256(&bytes) };
+                if remote_code_hash != local_code_hash {
+                    code_hash_mismatches += 1;
                     logln!(
                         out,
-                        "  ❌ Balance mismatch for {}: remote={}, local={}",
+                        "  ❌ Code hash mismatch for {}: remote={}, local={}",
                         address,
-                        remote,
-                        account.info.balance
+                        remote_code_hash,
+                        local_code_hash
                     );
                 }
-                Err(e) => logln!(out, "⚠️  Failed to read balance of {}: {}", address, e),
-                _ => {}
             }
-
-            match nonce {
-                Ok(remote) if remote != account.info.nonce => {
-                    nonce_mismatches += 1;
-                    logln!(
-                        out,
-                        "  ❌ Nonce mismatch for {}: remote={}, local={}",
-                        address,
-                        remote,
-                        account.info.nonce
-                    );
-                }
-                Err(e) => logln!(out, "⚠️  Failed to read nonce of {}: {}", address, e),
-                _ => {}
+            Some(Err(e)) => {
+                read_errors += 1;
+                logln!(out, "⚠️  Failed to read code of {}: {}", address, e)
             }
+            None => {}
+        }
 
-            match code {
-                Some(Ok(bytes)) => {
-                    let remote_code_hash =
-                        if bytes.is_empty() { KECCAK_EMPTY } else { keccak256(&bytes) };
-                    if remote_code_hash != local_code_hash {
-                        code_hash_mismatches += 1;
+        for ((slot, local), value) in account.storage.iter().zip(slot_values) {
+            match value {
+                Ok(remote) => {
+                    if remote != *local {
+                        total_failed += 1;
                         logln!(
                             out,
-                            "  ❌ Code hash mismatch for {}: remote={}, local={}",
+                            "  ❌ Storage mismatch for {} at slot {}: remote={}, local={}",
                             address,
-                            remote_code_hash,
-                            local_code_hash
+                            slot,
+                            remote,
+                            local
                         );
                     }
                 }
-                Some(Err(e)) => {
-                    logln!(out, "⚠️  Failed to read code of {}: {}", address, e)
-                }
-                None => {}
-            }
-
-            for (slot, value) in slots.iter().zip(slot_values) {
-                match value {
-                    Ok(remote) => {
-                        if let Some(local) = account.storage.get(slot) &&
-                            remote != *local
-                        {
-                            total_failed += 1;
-                            logln!(
-                                out,
-                                "  ❌ Storage mismatch for {} at slot {}: remote={}, local={}",
-                                address,
-                                slot,
-                                remote,
-                                local
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        logln!(out, "⚠️  Failed to read slot {} of {}: {}", slot, address, e)
-                    }
+                Err(e) => {
+                    read_errors += 1;
+                    logln!(out, "⚠️  Failed to read slot {} of {}: {}", slot, address, e)
                 }
             }
         }
     }
+
+    anyhow::ensure!(
+        read_errors == 0,
+        "state verification could not read {read_errors} value(s) from the node"
+    );
 
     // Print concise verification result (similar to gas used verification)
     let all_match = total_failed == 0 &&
@@ -1279,12 +1792,12 @@ async fn verify_state_with_plain_reads<DB>(
         );
     }
 
-    Ok(())
+    Ok(all_match)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::loggable_endpoint;
+    use super::{StructLog, U256, first_step_difference, loggable_endpoint};
 
     #[track_caller]
     fn check(url: &str, expected: &str) {
@@ -1320,5 +1833,78 @@ mod tests {
         );
         // Credentials in userinfo.
         check("https://user:pass@eth.example.org", "https://eth.example.org/<redacted>");
+    }
+
+    /// A progress file counts only the running engine's blocks; lines written before the engine
+    /// was recorded are op-revm's.
+    /// Steps of the given gas, one after another.
+    fn steps(gas: &[u64]) -> Vec<StructLog> {
+        let step = |(pc, gas): (usize, &u64)| StructLog {
+            pc: pc as u64,
+            gas: *gas,
+            depth: 1,
+            stack: Some(vec![U256::from(pc)]),
+            ..Default::default()
+        };
+        gas.iter().enumerate().map(step).collect()
+    }
+
+    #[test]
+    fn the_first_different_step_is_found() {
+        let trace = steps(&[100, 97, 94]);
+        assert_eq!(first_step_difference(&trace, &trace), None);
+        assert_eq!(first_step_difference(&trace, &steps(&[100, 97, 90])), Some(2));
+        let mut stack = trace.clone();
+        stack[1].stack = Some(vec![U256::from(7)]);
+        assert_eq!(first_step_difference(&trace, &stack), Some(1));
+    }
+
+    #[test]
+    fn a_trace_that_ends_early_differs_where_it_ends() {
+        assert_eq!(first_step_difference(&steps(&[100, 97, 94]), &steps(&[100, 97])), Some(2));
+    }
+
+    /// Clients name and price some steps differently, which changes nothing by itself.
+    #[test]
+    fn the_name_and_cost_of_a_step_are_not_compared() {
+        let trace = steps(&[100, 97]);
+        let mut other = trace.clone();
+        other[0].op = "KECCAK256".into();
+        other[0].gas_cost = 3;
+        assert_eq!(first_step_difference(&trace, &other), None);
+    }
+
+    #[test]
+    fn progress_is_per_engine() {
+        use std::collections::HashSet;
+
+        let path = std::env::temp_dir().join(format!("replay-progress-{}.txt", std::process::id()));
+        std::fs::write(&path, "1 OK\n2 MISMATCH op-revm\n3 ERROR op-evm2\nnot-a-block\n").unwrap();
+        let path = path.to_str().unwrap();
+        assert_eq!(super::load_progress(path, "op-revm").unwrap(), HashSet::from([1, 2]));
+        assert_eq!(super::load_progress(path, "op-evm2").unwrap(), HashSet::from([3]));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// op-evm2 runs Arsia from its activation on both chains, treats the activation block as
+    /// deposit-only like any fork from Jovian on, and applies no Mantle rule before it.
+    #[test]
+    fn mantle_chain_runs_arsia_from_its_activation() {
+        use super::{
+            MANTLE_BLOCK_TIME, MANTLE_MAINNET_ARSIA_TIMESTAMP, MANTLE_SEPOLIA_ARSIA_TIMESTAMP,
+            MantleChain, OpHardforks,
+        };
+        use op_evm2::{OpSpecId, env::spec_by_timestamp_after_bedrock};
+
+        for (chain_id, arsia) in
+            [(5000, MANTLE_MAINNET_ARSIA_TIMESTAMP), (5003, MANTLE_SEPOLIA_ARSIA_TIMESTAMP)]
+        {
+            let chain = MantleChain::new(chain_id).unwrap();
+            assert_eq!(spec_by_timestamp_after_bedrock(&chain, arsia), OpSpecId::ARSIA);
+            assert!(!spec_by_timestamp_after_bedrock(&chain, arsia - 1).is_mantle());
+            assert!(chain.is_no_user_tx_activation_block(arsia - MANTLE_BLOCK_TIME, arsia));
+            assert!(!chain.is_no_user_tx_activation_block(arsia, arsia + MANTLE_BLOCK_TIME));
+        }
+        assert!(MantleChain::new(10).is_err());
     }
 }

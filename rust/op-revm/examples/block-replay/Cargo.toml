@@ -1,8 +1,8 @@
 [package]
-# Replays a range of Mantle blocks through the local op-revm and cross-checks the result
-# against the canonical chain. NOT a usage example -- it lives under `examples/` because
-# that is this workspace's convention for auxiliary member crates that `just
-# build-no-examples` can exclude from the main build (see justfile).
+# Replays a range of Mantle blocks through the local op-revm (or op-evm2, `ENGINE=op-evm2`)
+# and cross-checks the result against the canonical chain. NOT a usage example -- it lives
+# under `examples/` because that is this workspace's convention for auxiliary member crates
+# that `just build-no-examples` can exclude from the main build (see justfile).
 #
 # Provenance: `mantle-xyz/revm`, `examples/block_traces` on `main` (603-line version).
 # It moved here because it depends on `op-revm`, which left the revm fork for this
@@ -22,6 +22,14 @@ workspace = true
 [dependencies]
 revm = { workspace = true, features = ["std", "alloydb", "serde-json"] }
 op-revm = { workspace = true, features = ["std", "serde"] }
+# `ENGINE=op-evm2`: the block executor op-reth runs, on the same RPC-backed state.
+op-evm2 = { workspace = true, features = ["std"] }
+evm2 = { workspace = true, features = ["std", "block"] }
+# The step traces of a block that mismatches, compared with the node's `debug_traceTransaction`.
+evm2-inspectors.workspace = true
+alloy-rpc-types-trace.workspace = true
+# `EthereumHardfork`, to implement the hardfork traits for the Mantle schedule op-evm2 reads.
+alloy-hardforks.workspace = true
 
 # op-alloy / alloy: the original manifest pinned `mantle-xyz/op-alloy branch = "v210"`;
 # that rolling branch is gone now that op-alloy is vendored in this workspace.
