@@ -32,6 +32,7 @@ import (
 	"testing"
 	"time"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/retry"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
@@ -290,7 +291,7 @@ func waitForL2Deposit(t devtest.T, sys *presets.MantleMinimal, receipt *types.Re
 }
 
 func waitForL2DepositStatus(t devtest.T, sys *presets.MantleMinimal, receipt *types.Receipt, expectedStatus uint64) {
-	var l2DepositTx *types.DepositTx
+	var l2DepositTx *optypes.DepositTx
 	for _, log := range receipt.Logs {
 		if dep, err := derive.UnmarshalDepositLogEvent(log); err == nil {
 			l2DepositTx = dep
@@ -299,7 +300,7 @@ func waitForL2DepositStatus(t devtest.T, sys *presets.MantleMinimal, receipt *ty
 	}
 	t.Require().NotNil(l2DepositTx, "could not reconstruct L2 deposit transaction")
 
-	hash := types.NewTx(l2DepositTx).Hash()
+	hash := l2DepositTx.Hash()
 	sequencingWindow := time.Duration(sys.L2Chain.Escape().RollupConfig().SeqWindowSize) * sys.L1EL.EstimateBlockTime()
 	var l2Receipt *types.Receipt
 	t.Require().Eventually(func() bool {

@@ -4,8 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/superchain"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum-optimism/optimism/op-core/superchain"
 )
 
 func TestApplyHardforks_NoForks(t *testing.T) {

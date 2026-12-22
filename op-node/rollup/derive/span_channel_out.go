@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
 type SpanChannelOut struct {
@@ -162,6 +163,18 @@ func (co *SpanChannelOut) AddBlock(rollupCfg *rollup.Config, block *types.Block)
 	}
 
 	batch, l1Info, err := BlockToSingularBatch(rollupCfg, block)
+	if err != nil {
+		return nil, fmt.Errorf("converting block to batch: %w", err)
+	}
+	return l1Info, co.addSingularBatch(batch, l1Info.SequenceNumber)
+}
+
+func (co *SpanChannelOut) AddPayload(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*L1BlockInfo, error) {
+	if co.closed {
+		return nil, ErrChannelOutAlreadyClosed
+	}
+
+	batch, l1Info, err := PayloadToSingularBatch(rollupCfg, payload)
 	if err != nil {
 		return nil, fmt.Errorf("converting block to batch: %w", err)
 	}

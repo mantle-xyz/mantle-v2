@@ -4,9 +4,9 @@ import (
 	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
 )
 
 var (
@@ -22,7 +22,7 @@ var (
 func MantleSkadiNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns := make([]hexutil.Bytes, 0, 2)
 
-	deployBeaconBlockRootsContract, err := types.NewTx(&types.DepositTx{
+	deployBeaconBlockRootsContract, err := (&optypes.DepositTx{
 		SourceHash:          beaconBlockRootDeployerSource.SourceHash(),
 		From:                predeploys.EIP4788ContractDeployer,
 		To:                  nil,
@@ -37,7 +37,7 @@ func MantleSkadiNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	}
 	upgradeTxns = append(upgradeTxns, deployBeaconBlockRootsContract)
 
-	deployHistoricalBlockHashesContract, err := types.NewTx(&types.DepositTx{
+	deployHistoricalBlockHashesContract, err := (&optypes.DepositTx{
 		SourceHash:          skadiBlockHashDeployerSource.SourceHash(),
 		From:                predeploys.EIP2935ContractDeployer,
 		To:                  nil,

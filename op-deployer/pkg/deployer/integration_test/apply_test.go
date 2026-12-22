@@ -19,8 +19,8 @@ import (
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/integration_test/shared"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum-optimism/optimism/op-service/testutils/devnet"
@@ -98,8 +98,8 @@ func TestEndToEndBootstrapApply(t *testing.T) {
 			ProtocolVersionsOwner:      common.Address{'P', 'V', 'O'},
 			Guardian:                   common.Address{'G'},
 			Paused:                     false,
-			RecommendedProtocolVersion: params.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
-			RequiredProtocolVersion:    params.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
+			RecommendedProtocolVersion: opparams.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
+			RequiredProtocolVersion:    opparams.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
 		})
 		require.NoError(t, err)
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/params"
@@ -86,8 +87,8 @@ func (recipe *InteropDevRecipe) Build(addrs devkeys.Addresses) (*WorldConfig, er
 			},
 		},
 		SuperchainL1DeployConfig: genesis.SuperchainL1DeployConfig{
-			RequiredProtocolVersion:    params.OPStackSupport,
-			RecommendedProtocolVersion: params.OPStackSupport,
+			RequiredProtocolVersion:    opparams.OPStackSupport,
+			RecommendedProtocolVersion: opparams.OPStackSupport,
 			SuperchainConfigGuardian:   superchainConfigGuardian,
 		},
 	}

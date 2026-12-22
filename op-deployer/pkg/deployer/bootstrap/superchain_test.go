@@ -11,11 +11,11 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum-optimism/optimism/op-service/testutils/devnet"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,8 +61,8 @@ func testSuperchain(t *testing.T, forkRPCURL string) {
 		ProtocolVersionsOwner:      common.Address{'P'},
 		Guardian:                   common.Address{'G'},
 		Paused:                     false,
-		RequiredProtocolVersion:    params.ProtocolVersionV0{Major: 1}.Encode(),
-		RecommendedProtocolVersion: params.ProtocolVersionV0{Major: 2}.Encode(),
+		RequiredProtocolVersion:    opparams.ProtocolVersionV0{Major: 1}.Encode(),
+		RecommendedProtocolVersion: opparams.ProtocolVersionV0{Major: 2}.Encode(),
 		CacheDir:                   testCacheDir,
 	})
 	require.NoError(t, err)

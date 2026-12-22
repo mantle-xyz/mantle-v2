@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
@@ -104,8 +105,8 @@ func TestFjordNetworkUpgradeTransactions(gt *testing.T) {
 	gpoFee, err := gasPriceOracle.GetL1Fee(&bind.CallOpts{}, txData)
 	require.NoError(t, err)
 
-	gethFee := fjordL1Cost(t, gasPriceOracle, types.RollupCostData{
-		FastLzSize: uint64(types.FlzCompressLen(txData) + 68),
+	gethFee := fjordL1Cost(t, gasPriceOracle, fees.RollupCostData{
+		FastLzSize: uint64(fees.FlzCompressLen(txData) + 68),
 	})
 	require.Equal(t, gethFee.Uint64(), gpoFee.Uint64())
 
@@ -116,11 +117,11 @@ func TestFjordNetworkUpgradeTransactions(gt *testing.T) {
 	txLen := len(txData) + 68
 	flzUpperBound := uint64(txLen + txLen/255 + 16)
 
-	upperBoundCost := fjordL1Cost(t, gasPriceOracle, types.RollupCostData{FastLzSize: flzUpperBound})
+	upperBoundCost := fjordL1Cost(t, gasPriceOracle, fees.RollupCostData{FastLzSize: flzUpperBound})
 	require.Equal(t, upperBoundCost.Uint64(), upperBound.Uint64())
 }
 
-func fjordL1Cost(t require.TestingT, gasPriceOracle *bindings.GasPriceOracleCaller, rollupCostData types.RollupCostData) *big.Int {
+func fjordL1Cost(t require.TestingT, gasPriceOracle *bindings.GasPriceOracleCaller, rollupCostData fees.RollupCostData) *big.Int {
 	baseFeeScalar, err := gasPriceOracle.BaseFeeScalar(nil)
 	require.NoError(t, err)
 	l1BaseFee, err := gasPriceOracle.L1BaseFee(nil)
@@ -130,7 +131,7 @@ func fjordL1Cost(t require.TestingT, gasPriceOracle *bindings.GasPriceOracleCall
 	blobBaseFee, err := gasPriceOracle.BlobBaseFee(nil)
 	require.NoError(t, err)
 
-	costFunc := types.NewL1CostFuncFjord(
+	costFunc := fees.NewL1CostFuncFjord(
 		l1BaseFee,
 		blobBaseFee,
 		new(big.Int).SetUint64(uint64(baseFeeScalar)),

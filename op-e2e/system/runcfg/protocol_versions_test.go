@@ -10,6 +10,7 @@ import (
 
 	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-e2e/bindings"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
@@ -18,7 +19,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/retry"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,8 +39,8 @@ func TestRecommendedProtocolVersionChange(t *testing.T) {
 	// Change the superchain-config via L1
 	l1 := sys.NodeClient("l1")
 
-	_, build, major, minor, patch, preRelease := params.OPStackSupport.Parse()
-	newRecommendedProtocolVersion := params.ProtocolVersionV0{Build: build, Major: major + 1, Minor: minor, Patch: patch, PreRelease: preRelease}.Encode()
+	_, build, major, minor, patch, preRelease := opparams.OPStackSupport.Parse()
+	newRecommendedProtocolVersion := opparams.ProtocolVersionV0{Build: build, Major: major + 1, Minor: minor, Patch: patch, PreRelease: preRelease}.Encode()
 	require.NotEqual(t, runtimeConfig.RecommendedProtocolVersion(), newRecommendedProtocolVersion, "changing to a different protocol version")
 
 	protVersions, err := bindings.NewProtocolVersions(cfg.L1Deployments.ProtocolVersionsProxy, l1)
@@ -95,8 +95,8 @@ func TestRequiredProtocolVersionChangeAndHalt(t *testing.T) {
 	// Change the superchain-config via L1
 	l1 := sys.NodeClient("l1")
 
-	_, build, major, minor, patch, preRelease := params.OPStackSupport.Parse()
-	newRequiredProtocolVersion := params.ProtocolVersionV0{Build: build, Major: major + 1, Minor: minor, Patch: patch, PreRelease: preRelease}.Encode()
+	_, build, major, minor, patch, preRelease := opparams.OPStackSupport.Parse()
+	newRequiredProtocolVersion := opparams.ProtocolVersionV0{Build: build, Major: major + 1, Minor: minor, Patch: patch, PreRelease: preRelease}.Encode()
 	require.NotEqual(t, runtimeConfig.RequiredProtocolVersion(), newRequiredProtocolVersion, "changing to a different protocol version")
 
 	protVersions, err := bindings.NewProtocolVersions(cfg.L1Deployments.ProtocolVersionsProxy, l1)

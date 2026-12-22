@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ethereum-optimism/optimism/op-service/jsonrpc"
 )
 
 const (
@@ -13,8 +14,13 @@ const (
 	RPCClientSubsystem = "rpc_client"
 )
 
+type RPCRecorder interface {
+	jsonrpc.Recorder
+	jsonrpc.ServerRecorder
+}
+
 type RPCMetricer interface {
-	NewRecorder(name string) rpc.Recorder
+	NewRecorder(name string) RPCRecorder
 }
 
 // RPCMetrics tracks all the RPC metrics, both client & server.
@@ -29,7 +35,9 @@ type RPCMetrics struct {
 	serverRequestDurationSeconds *prometheus.HistogramVec
 
 	// New metrics
-	serverResponsesTotal       *prometheus.CounterVec
+	serverResponsesTotal *prometheus.CounterVec
+	// Keep the legacy notification descriptors registered. JSON-RPC call
+	// recording does not observe WebSocket subscription traffic.
 	notificationsReceivedTotal *prometheus.CounterVec
 	notificationsSentTotal     *prometheus.CounterVec
 	clientParamsSizeTotal      *prometheus.CounterVec
@@ -38,7 +46,7 @@ type RPCMetrics struct {
 	serverResultsSizeTotal     *prometheus.CounterVec
 }
 
-func (m *RPCMetrics) NewRecorder(name string) rpc.Recorder {
+func (m *RPCMetrics) NewRecorder(name string) RPCRecorder {
 	return &rpcRecorder{m: m, name: name}
 }
 
@@ -168,64 +176,42 @@ type rpcRecorder struct {
 	name string
 }
 
-func (rec *rpcRecorder) RecordOutgoing(ctx context.Context, msg rpc.RecordedMsg) rpc.RecordDone {
-	if msg.MsgIsNotification() {
-		rec.m.notificationsSentTotal.WithLabelValues(rec.name, msg.MsgMethod()).Inc()
-		return nil
-	}
-	rec.m.clientRequestsTotal.WithLabelValues(rec.name, msg.MsgMethod()).Inc()
-	rec.m.clientParamsSizeTotal.WithLabelValues(rec.name, msg.MsgMethod()).Add(float64(len(msg.MsgParams())))
-	timer := prometheus.NewTimer(rec.m.clientRequestDurationSeconds.WithLabelValues(rec.name, msg.MsgMethod()))
-	return func(ctx context.Context, input, output rpc.RecordedMsg) {
+func (rec *rpcRecorder) RecordOutgoing(ctx context.Context, msg jsonrpc.Message) jsonrpc.RecordDone {
+	rec.m.clientRequestsTotal.WithLabelValues(rec.name, msg.Method).Inc()
+	rec.m.clientParamsSizeTotal.WithLabelValues(rec.name, msg.Method).Add(float64(len(msg.Params)))
+	timer := prometheus.NewTimer(rec.m.clientRequestDurationSeconds.WithLabelValues(rec.name, msg.Method))
+	return func(ctx context.Context, resp jsonrpc.Response) {
 		timer.ObserveDuration()
-		if output != nil {
-			errStr := "<nil>"
-			if msgErr := output.MsgError(); msgErr != nil {
-				errStr = fmt.Sprintf("rpc_%d", msgErr.ErrorCode())
-			} else {
-				rec.m.clientResultsSizeTotal.WithLabelValues(rec.name, input.MsgMethod()).Add(float64(len(output.MsgResult())))
-			}
-			rec.m.clientResponsesTotal.WithLabelValues(rec.name, input.MsgMethod(), errStr).Inc()
+		rec.m.clientResponsesTotal.WithLabelValues(rec.name, msg.Method, errorLabel(resp)).Inc()
+		if resp.Error == nil {
+			rec.m.clientResultsSizeTotal.WithLabelValues(rec.name, msg.Method).Add(float64(len(resp.Result)))
 		}
 	}
 }
 
-func (rec *rpcRecorder) RecordIncoming(ctx context.Context, msg rpc.RecordedMsg) rpc.RecordDone {
-	if msg.MsgIsNotification() {
-		rec.m.notificationsReceivedTotal.WithLabelValues(rec.name, msg.MsgMethod()).Inc()
-		return nil
+func errorLabel(resp jsonrpc.Response) string {
+	if resp.Error == nil {
+		return "<nil>"
 	}
-	rec.m.serverRequestsTotal.WithLabelValues(rec.name, msg.MsgMethod()).Inc()
-	rec.m.serverParamsSizeTotal.WithLabelValues(rec.name, msg.MsgMethod()).Add(float64(len(msg.MsgParams())))
-	timer := prometheus.NewTimer(rec.m.serverRequestDurationSeconds.WithLabelValues(rec.name, msg.MsgMethod()))
-	return func(ctx context.Context, input, output rpc.RecordedMsg) {
-		timer.ObserveDuration()
-		if output != nil {
-			errStr := "<nil>"
-			if msgErr := output.MsgError(); msgErr != nil {
-				errStr = fmt.Sprintf("rpc_%d", msgErr.ErrorCode())
-			} else {
-				rec.m.serverResultsSizeTotal.WithLabelValues(rec.name, input.MsgMethod()).Add(float64(len(output.MsgResult())))
-			}
-			rec.m.serverResponsesTotal.WithLabelValues(rec.name, input.MsgMethod(), errStr).Inc()
-		}
+	return fmt.Sprintf("rpc_%d", resp.Error.Code)
+}
+
+func (rec *rpcRecorder) RecordIncoming(call jsonrpc.ServerCall) {
+	rec.m.serverRequestsTotal.WithLabelValues(rec.name, call.Method).Inc()
+	rec.m.serverParamsSizeTotal.WithLabelValues(rec.name, call.Method).Add(float64(call.ParamsSize))
+	rec.m.serverRequestDurationSeconds.WithLabelValues(rec.name, call.Method).Observe(call.Duration.Seconds())
+	label := "<nil>"
+	if call.ErrorCode != nil {
+		label = fmt.Sprintf("rpc_%d", *call.ErrorCode)
+	} else {
+		rec.m.serverResultsSizeTotal.WithLabelValues(rec.name, call.Method).Add(float64(call.ResultSize))
 	}
+	rec.m.serverResponsesTotal.WithLabelValues(rec.name, call.Method, label).Inc()
 }
 
 type NoopRPCMetrics struct{}
 
-func (n *NoopRPCMetrics) NewRecorder(name string) rpc.Recorder {
-	return &NoopRPCRecorder{}
-}
-
-type NoopRPCRecorder struct{}
-
-func (n *NoopRPCRecorder) RecordIncoming(ctx context.Context, msg rpc.RecordedMsg) rpc.RecordDone {
-	return nil
-}
-
-func (n *NoopRPCRecorder) RecordOutgoing(ctx context.Context, msg rpc.RecordedMsg) rpc.RecordDone {
-	return nil
-}
+// A nil recorder skips encoding and observing traffic when metrics are disabled.
+func (n *NoopRPCMetrics) NewRecorder(name string) RPCRecorder { return nil }
 
 var _ RPCMetricer = (*NoopRPCMetrics)(nil)

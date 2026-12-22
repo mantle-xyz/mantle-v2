@@ -5,10 +5,12 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
+	"github.com/ethereum-optimism/optimism/op-service/testutils"
 )
 
 type spanBatchTxTest struct {
@@ -31,7 +33,7 @@ func TestSpanBatchTxConvert(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(int64(0x1331 + i)))
 			chainID := big.NewInt(rng.Int63n(1000))
-			signer := types.NewIsthmusSigner(chainID)
+			signer := optypes.NewIsthmusSigner(chainID)
 			if !testCase.protected {
 				signer = types.HomesteadSigner{}
 			}
@@ -71,7 +73,7 @@ func TestSpanBatchTxRoundTrip(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(int64(0x1332 + i)))
 			chainID := big.NewInt(rng.Int63n(1000))
-			signer := types.NewIsthmusSigner(chainID)
+			signer := optypes.NewIsthmusSigner(chainID)
 			if !testCase.protected {
 				signer = types.HomesteadSigner{}
 			}
@@ -97,11 +99,11 @@ func TestSpanBatchTxRoundTrip(t *testing.T) {
 
 type spanBatchDummyTxData struct{}
 
-func (txData *spanBatchDummyTxData) txType() byte { return types.DepositTxType }
+func (txData *spanBatchDummyTxData) txType() byte { return optypes.DepositTxType }
 
 func TestSpanBatchTxInvalidTxType(t *testing.T) {
 	// span batch never contain deposit tx
-	depositTx := types.NewTx(&types.DepositTx{})
+	depositTx := testutils.GethDeposit(&optypes.DepositTx{})
 	_, err := newSpanBatchTx(depositTx)
 	require.ErrorContains(t, err, "invalid tx type")
 

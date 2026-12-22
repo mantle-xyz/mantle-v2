@@ -108,7 +108,7 @@ func NewOpGeth(t testing.TB, ctx context.Context, cfg *e2esys.SystemConfig) (*Op
 		CanyonTime: cfg.DeployConfig.CanyonTime(l2GenesisBlock.Time()),
 	}
 
-	genesisPayload, err := eth.BlockAsPayload(l2GenesisBlock, &chainCfg)
+	genesisPayload, err := eth.BlockAsPayload(l2GenesisBlock, genesis.PayloadForkConfig(&chainCfg))
 
 	require.NoError(t, err)
 	return &OpGeth{

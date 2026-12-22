@@ -16,9 +16,9 @@ func TestCollectAddresses(t *testing.T) {
 		L1BlockTime:         15,
 		AllocType:           config.DefaultAllocType,
 	}
-	dp := MakeDeployParams(t, tp)
+	dp := MakeMantleDeployParams(t, tp)
 	alloc := &AllocParams{PrefundTestUsers: true}
-	sd := Setup(t, dp, alloc)
+	sd := SetupMantleNormal(t, dp, alloc)
 	addrs := CollectAddresses(sd, dp)
 	require.NotEmpty(t, addrs)
 	require.Contains(t, addrs, dp.Addresses.Batcher)

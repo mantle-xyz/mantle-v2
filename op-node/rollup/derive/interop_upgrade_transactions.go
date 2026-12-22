@@ -4,9 +4,9 @@ import (
 	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -33,7 +33,7 @@ func InteropNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	// It is only deployed when the chain is first in a dependency set with at least two active chains.
 
 	// 1. Deploy L2ToL2CrossDomainMessenger
-	deployL2ToL2MessengerTx, err := types.NewTx(&types.DepositTx{
+	deployL2ToL2MessengerTx, err := (&optypes.DepositTx{
 		SourceHash:          deployL2ToL2MessengerSource.SourceHash(),
 		From:                l2ToL2MessengerDeployerAddress,
 		To:                  nil,
@@ -49,7 +49,7 @@ func InteropNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, deployL2ToL2MessengerTx)
 
 	// 2. Update L2ToL2CrossDomainMessenger Proxy
-	updateL2ToL2MessengerProxyTx, err := types.NewTx(&types.DepositTx{
+	updateL2ToL2MessengerProxyTx, err := (&optypes.DepositTx{
 		SourceHash:          updateL2ToL2MessengerProxySource.SourceHash(),
 		From:                common.Address{},
 		To:                  &predeploys.L2toL2CrossDomainMessengerAddr,
@@ -69,7 +69,7 @@ func InteropNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 
 func InteropActivateCrossL2InboxTransactions() ([]hexutil.Bytes, error) {
 	// 1. Deploy CrossL2Inbox
-	deployCrossL2InboxTx, err := types.NewTx(&types.DepositTx{
+	deployCrossL2InboxTx, err := (&optypes.DepositTx{
 		SourceHash:          deployCrossL2InboxSource.SourceHash(),
 		From:                crossL2InboxDeployerAddress,
 		To:                  nil,
@@ -84,7 +84,7 @@ func InteropActivateCrossL2InboxTransactions() ([]hexutil.Bytes, error) {
 	}
 
 	// 2. Update CrossL2Inbox Proxy
-	updateCrossL2InboxProxyTx, err := types.NewTx(&types.DepositTx{
+	updateCrossL2InboxProxyTx, err := (&optypes.DepositTx{
 		SourceHash:          updateCrossL2InboxProxySource.SourceHash(),
 		From:                common.Address{},
 		To:                  &predeploys.CrossL2InboxAddr,

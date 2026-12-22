@@ -333,7 +333,7 @@ func TestChannelManager_IgnoreMaxChannelDuration(t *testing.T) {
 	rng := rand.New(rand.NewSource(99))
 	for range 2 {
 		block := derivetest.RandomL2BlockWithChainId(rng, 2, defaultTestRollupConfig.L2ChainID)
-		m.blocks.Enqueue(SizedBlock{Block: block})
+		m.blocks.Enqueue(ToSizedBlock(block))
 	}
 
 	// Call TxData a first time - if `ignoreMaxChannelDuration` is `false`, channel would be timed out,
@@ -344,7 +344,7 @@ func TestChannelManager_IgnoreMaxChannelDuration(t *testing.T) {
 	// Add more blocks to the channel manager
 	for range 2 {
 		block := derivetest.RandomL2BlockWithChainId(rng, 2, defaultTestRollupConfig.L2ChainID)
-		m.blocks.Enqueue(SizedBlock{Block: block})
+		m.blocks.Enqueue(ToSizedBlock(block))
 	}
 
 	require.NotEmpty(t, m.channelQueue)
@@ -403,7 +403,7 @@ func TestChannelManager_TxData(t *testing.T) {
 			// Seed channel manager with a block
 			rng := rand.New(rand.NewSource(99))
 			blockA := derivetest.RandomL2BlockWithChainId(rng, 200, defaultTestRollupConfig.L2ChainID)
-			m.blocks = queue.Queue[SizedBlock]{SizedBlock{Block: blockA}}
+			m.blocks = queue.Queue[SizedBlock]{ToSizedBlock(blockA)}
 
 			// Call TxData a first time to trigger blocks->channels pipeline
 			_, err := m.TxData(eth.BlockID{}, false, false, pubInfo{})
@@ -424,7 +424,7 @@ func TestChannelManager_TxData(t *testing.T) {
 			// we get some data to submit
 			var data txData
 			for {
-				m.blocks.Enqueue(SizedBlock{Block: blockA})
+				m.blocks.Enqueue(ToSizedBlock(blockA))
 				data, err = m.TxData(eth.BlockID{}, false, false, pubInfo{})
 				if err == nil && data.Len() > 0 {
 					break
@@ -531,17 +531,17 @@ func TestChannelManager_handleChannelInvalidated(t *testing.T) {
 func TestChannelManager_PruneBlocks(t *testing.T) {
 	cfg := channelManagerTestConfig(100, derive.SingularBatchType)
 	cfg.InitNoneCompressor()
-	a := SizedBlock{Block: types.NewBlock(&types.Header{
+	a := ToSizedBlock(types.NewBlock(&types.Header{
 		Number: big.NewInt(0),
-	}, nil, nil, nil, types.DefaultBlockConfig)}
-	b := SizedBlock{Block: types.NewBlock(&types.Header{
+	}, nil, nil, nil, types.DefaultBlockConfig))
+	b := ToSizedBlock(types.NewBlock(&types.Header{
 		Number:     big.NewInt(1),
 		ParentHash: a.Hash(),
-	}, nil, nil, nil, types.DefaultBlockConfig)}
-	c := SizedBlock{Block: types.NewBlock(&types.Header{
+	}, nil, nil, nil, types.DefaultBlockConfig))
+	c := ToSizedBlock(types.NewBlock(&types.Header{
 		Number:     big.NewInt(2),
 		ParentHash: b.Hash(),
-	}, nil, nil, nil, types.DefaultBlockConfig)}
+	}, nil, nil, nil, types.DefaultBlockConfig))
 
 	type testCase struct {
 		name                          string
@@ -750,7 +750,7 @@ func TestChannelManager_TxData_ForcePublish(t *testing.T) {
 	// Seed channel manager with a block
 	rng := rand.New(rand.NewSource(99))
 	blockA := derivetest.RandomL2BlockWithChainId(rng, 200, defaultTestRollupConfig.L2ChainID)
-	m.blocks = queue.Queue[SizedBlock]{SizedBlock{Block: blockA}}
+	m.blocks = queue.Queue[SizedBlock]{ToSizedBlock(blockA)}
 
 	// Call TxData a first time to trigger blocks->channels pipeline
 	txData, err := m.TxData(eth.BlockID{}, false, false, pubInfo{})

@@ -6,25 +6,26 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/ethereum/go-ethereum/params"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 )
 
 func TestHaltMaybe(t *testing.T) {
-	haltTest := func(opt string, halts ...params.ProtocolVersionComparison) {
+	haltTest := func(opt string, halts ...opparams.ProtocolVersionComparison) {
 		t.Run(opt, func(t *testing.T) {
-			for _, h := range []params.ProtocolVersionComparison{
-				params.AheadMajor,
-				params.OutdatedMajor,
-				params.AheadMinor,
-				params.OutdatedMinor,
-				params.AheadPatch,
-				params.OutdatedPatch,
-				params.AheadPrerelease,
-				params.OutdatedPrerelease,
-				params.Matching,
-				params.DiffVersionType,
-				params.DiffBuild,
-				params.EmptyVersion,
+			for _, h := range []opparams.ProtocolVersionComparison{
+				opparams.AheadMajor,
+				opparams.OutdatedMajor,
+				opparams.AheadMinor,
+				opparams.OutdatedMinor,
+				opparams.AheadPatch,
+				opparams.OutdatedPatch,
+				opparams.AheadPrerelease,
+				opparams.OutdatedPrerelease,
+				opparams.Matching,
+				opparams.DiffVersionType,
+				opparams.DiffBuild,
+				opparams.EmptyVersion,
+				opparams.InvalidVersion,
 			} {
 				expectedHalt := slices.Contains(halts, h)
 				gotHalt := haltMaybe(opt, h)
@@ -33,7 +34,7 @@ func TestHaltMaybe(t *testing.T) {
 		})
 	}
 	haltTest("")
-	haltTest("major", params.OutdatedMajor)
-	haltTest("minor", params.OutdatedMajor, params.OutdatedMinor)
-	haltTest("patch", params.OutdatedMajor, params.OutdatedMinor, params.OutdatedPatch)
+	haltTest("major", opparams.OutdatedMajor)
+	haltTest("minor", opparams.OutdatedMajor, opparams.OutdatedMinor)
+	haltTest("patch", opparams.OutdatedMajor, opparams.OutdatedMinor, opparams.OutdatedPatch)
 }

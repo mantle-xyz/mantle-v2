@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
@@ -237,7 +237,7 @@ func padGasLimit(data []byte, gasUsed uint64, creation bool, blockGasLimit uint6
 		panic(err)
 	}
 
-	floorDataGas, err := core.FloorDataGas(params.Rules{}, data, nil)
+	floorDataGas, err := fees.FloorDataGas(false, data, nil)
 	// We should never cause an overflow here.
 	if err != nil {
 		panic(err)

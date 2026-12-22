@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-e2e/config"
 
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
@@ -603,7 +604,7 @@ func BigL2Txs(gt *testing.T, isSpanBatch bool) {
 			intrinsicGas, err := core.IntrinsicGas(data, nil, nil, false, true, true, false, true)
 			require.NoError(t, err)
 			//calculate Floor data gas
-			floorDataGas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+			floorDataGas, err := fees.FloorDataGas(true, data, nil)
 			require.NoError(t, err)
 			gas := intrinsicGas.Sum()
 			if floorDataGas > gas {
@@ -628,7 +629,7 @@ func BigL2Txs(gt *testing.T, isSpanBatch bool) {
 			// In Arsia fork, check DA footprint limit in addition to gas limit
 			if isArsia {
 				// Calculate DA footprint for this transaction
-				txDAFootprint := tx.RollupCostData().EstimatedDASize().Uint64() * daFootprintGasScalar
+				txDAFootprint := fees.TxRollupCostData(tx).EstimatedDASize().Uint64() * daFootprintGasScalar
 
 				// Check if adding this tx would exceed the block gas limit (DA footprint limit)
 				if cumulativeDAFootprint+txDAFootprint > blockGasLimit {

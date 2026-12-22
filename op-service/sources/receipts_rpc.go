@@ -84,11 +84,7 @@ func (f *RPCReceiptsFetcher) FetchReceipts(ctx context.Context, blockInfo eth.Bl
 		var rawReceipts []hexutil.Bytes
 		err = f.client.CallContext(ctx, &rawReceipts, "debug_getRawReceipts", block.Hash)
 		if err == nil {
-			if len(rawReceipts) == len(txHashes) {
-				result, err = eth.DecodeRawReceipts(block, rawReceipts, txHashes)
-			} else {
-				err = fmt.Errorf("got %d raw receipts, but expected %d", len(rawReceipts), len(txHashes))
-			}
+			result, err = eth.DecodeRawReceipts(block, rawReceipts, txHashes)
 		}
 	case ParityGetBlockReceipts:
 		err = f.client.CallContext(ctx, &result, "parity_getBlockReceipts", block.Hash)

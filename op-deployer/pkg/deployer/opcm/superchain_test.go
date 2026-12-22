@@ -6,10 +6,10 @@ import (
 	"math/big"
 	"testing"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,8 +30,8 @@ func TestNewDeploySuperchainScript(t *testing.T) {
 			ProtocolVersionsOwner:      common.BigToAddress(big.NewInt(2)),
 			SuperchainProxyAdminOwner:  common.BigToAddress(big.NewInt(3)),
 			Paused:                     true,
-			RecommendedProtocolVersion: params.ProtocolVersion{1},
-			RequiredProtocolVersion:    params.ProtocolVersion{2},
+			RecommendedProtocolVersion: opparams.ProtocolVersion{1},
+			RequiredProtocolVersion:    opparams.ProtocolVersion{2},
 		})
 
 		// And do some simple asserts
@@ -55,8 +55,8 @@ func TestNewDeploySuperchainScriptForge(t *testing.T) {
 		ProtocolVersionsOwner:      common.BigToAddress(big.NewInt(2)),
 		SuperchainProxyAdminOwner:  common.BigToAddress(big.NewInt(3)),
 		Paused:                     true,
-		RecommendedProtocolVersion: params.ProtocolVersion{1},
-		RequiredProtocolVersion:    params.ProtocolVersion{2},
+		RecommendedProtocolVersion: opparams.ProtocolVersion{1},
+		RequiredProtocolVersion:    opparams.ProtocolVersion{2},
 	})
 
 	require.NoError(t, err)

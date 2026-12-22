@@ -3,6 +3,7 @@ package dsl
 import (
 	"math/big"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
@@ -254,8 +255,8 @@ func (af *ArsiaFees) validateFeatures(receipt *types.Receipt, l1Fee *big.Int) (u
 	txSigned, err := signedTx.MarshalBinary()
 	af.require.NoError(err)
 
-	fastLzSizeUnsigned := uint64(types.FlzCompressLen(txUnsigned) + 68) // overhead used by the original test
-	fastLzSizeSigned := uint64(types.FlzCompressLen(txSigned))
+	fastLzSizeUnsigned := uint64(fees.FlzCompressLen(txUnsigned) + 68) // overhead used by the original test
+	fastLzSizeSigned := uint64(fees.FlzCompressLen(txSigned))
 
 	// Validate that FastLZ compression produces reasonable results
 	af.require.Greater(fastLzSizeUnsigned, uint64(0), "FastLZ size should be positive")
@@ -274,7 +275,7 @@ func (af *ArsiaFees) validateFeatures(receipt *types.Receipt, l1Fee *big.Int) (u
 		return fastLzSizeSigned, nil
 	}
 
-	expectedFee, err := CalculateFjordL1Cost(af.ctx, client, signedTx.RollupCostData(), receipt.BlockHash)
+	expectedFee, err := CalculateFjordL1Cost(af.ctx, client, fees.TxRollupCostData(signedTx), receipt.BlockHash)
 	af.require.NoError(err, "should calculate L1 fee")
 
 	// Mantle L1 fee is multiplied by token ratio

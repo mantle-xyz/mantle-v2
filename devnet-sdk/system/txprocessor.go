@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"math/big"
 
-	sdkTypes "github.com/ethereum-optimism/optimism/devnet-sdk/types"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
+
+	sdkTypes "github.com/ethereum-optimism/optimism/devnet-sdk/types"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 )
 
 // EthClient defines the interface for interacting with Ethereum node
@@ -45,7 +47,7 @@ func (p *transactionProcessor) Sign(tx Transaction) (Transaction, error) {
 	var signer types.Signer
 	switch tx.Type() {
 	case types.SetCodeTxType:
-		signer = types.NewIsthmusSigner(p.chainID)
+		signer = optypes.NewIsthmusSigner(p.chainID)
 	case types.DynamicFeeTxType:
 		signer = types.NewLondonSigner(p.chainID)
 	case types.AccessListTxType:

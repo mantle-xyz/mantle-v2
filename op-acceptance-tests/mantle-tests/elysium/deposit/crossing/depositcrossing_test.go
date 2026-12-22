@@ -116,7 +116,7 @@ func TestDerivation_AcrossL1Upgrade(gt *testing.T) {
 			if lg.Address == portalAddr {
 				if dep, err := derive.UnmarshalDepositLogEvent(lg); err == nil {
 					depositLogs++
-					l2DepositHash = types.NewTx(dep).Hash() // the L2 deposit tx op-node must derive
+					l2DepositHash = dep.Hash() // the L2 deposit tx op-node must derive
 				}
 			}
 			if lg.Address == params.SystemAddress && len(lg.Topics) > 0 && lg.Topics[0] == params.EthTransferLogEvent {

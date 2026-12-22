@@ -8,16 +8,17 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
-	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/log"
 )
 
 type ValidBatchTestCase struct {
@@ -75,7 +76,7 @@ func TestValidBatch(t *testing.T) {
 	rng := rand.New(rand.NewSource(1234))
 
 	chainId := new(big.Int).SetUint64(rng.Uint64())
-	signer := types.NewIsthmusSigner(chainId)
+	signer := optypes.NewIsthmusSigner(chainId)
 	randTx := testutils.RandomTx(rng, new(big.Int).SetUint64(rng.Uint64()), signer)
 	randTxData, _ := randTx.MarshalBinary()
 
@@ -571,7 +572,7 @@ func TestValidBatch(t *testing.T) {
 					EpochHash:  l2A1.L1Origin.Hash,
 					Timestamp:  l2A1.Time,
 					Transactions: []hexutil.Bytes{
-						[]byte{types.DepositTxType, 0}, // piece of data alike to a deposit
+						[]byte{optypes.DepositTxType, 0}, // piece of data alike to a deposit
 					},
 				},
 			},
@@ -1199,7 +1200,7 @@ func TestValidBatch(t *testing.T) {
 						EpochHash:  l2A1.L1Origin.Hash,
 						Timestamp:  l2A1.Time,
 						Transactions: []hexutil.Bytes{
-							[]byte{types.DepositTxType, 0}, // piece of data alike to a deposit
+							[]byte{optypes.DepositTxType, 0}, // piece of data alike to a deposit
 						},
 					},
 				}, uint64(0), big.NewInt(0)),

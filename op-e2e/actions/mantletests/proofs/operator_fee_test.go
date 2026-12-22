@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
@@ -351,10 +352,9 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			// Reconstruct the L2 deposit transaction
 			reconstructedDep, err := derive.UnmarshalDepositLogEvent(l1Receipt.Logs[0])
 			require.NoError(t, err, "Could not reconstruct L2 Deposit")
-			l2Tx := types.NewTx(reconstructedDep)
 
 			// Get L2 receipt
-			receipt, err = env.Engine.EthClient().TransactionReceipt(t.Ctx(), l2Tx.Hash())
+			receipt, err = env.Engine.EthClient().TransactionReceipt(t.Ctx(), reconstructedDep.Hash())
 			require.NoError(t, err)
 			require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
 			aliceInitialBalance, l1FeeVaultInitialBalance, baseFeeVaultInitialBalance, sequencerFeeVaultInitialBalance, operatorFeeVaultInitialBalance = getCurrentBalances()
@@ -403,10 +403,9 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			// Reconstruct the L2 deposit transaction from L1 receipt
 			reconstructedDep, err = derive.UnmarshalDepositLogEvent(depositL1Receipt.Logs[0])
 			require.NoError(t, err, "Could not reconstruct L2 Deposit")
-			l2DepositTx := types.NewTx(reconstructedDep)
 
 			// Get L2 receipt
-			receipt = env.Alice.L2.CheckReceipt(t, true, l2DepositTx.Hash())
+			receipt = env.Alice.L2.CheckReceipt(t, true, reconstructedDep.Hash())
 			require.NotNil(t, receipt, "L2 deposit receipt should exist")
 		case NotEnoughFundsInBatchMissingOpFee:
 			pkey, err := crypto.GenerateKey()
@@ -435,7 +434,7 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			l1BlockInfo, err := derive.L1BlockInfoFromBytes(env.Sd.RollupCfg, unsafeHeader.Time, unsafeBlock.Transactions()[0].Data())
 			require.NoError(t, err)
 
-			daCost := fjordL1Cost(l1BlockInfo, types.NewRollupCostData(rlp))
+			daCost := fjordL1Cost(l1BlockInfo, fees.NewRollupCostData(rlp))
 			// Calculate gas fee only (baseFee * gasLimit), excluding L1 data fee
 			// Note: L1Fee is 0 in Mantle after certain upgrades, so we only need gas fee
 			// to test that the address has enough for gas but not for gas + operator fee
@@ -705,8 +704,8 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 	matrix.Run(gt)
 }
 
-func fjordL1Cost(l1BlockInfo *derive.L1BlockInfo, rollupCostData types.RollupCostData) *big.Int {
-	costFunc := types.NewL1CostFuncFjord(
+func fjordL1Cost(l1BlockInfo *derive.L1BlockInfo, rollupCostData fees.RollupCostData) *big.Int {
+	costFunc := fees.NewL1CostFuncFjord(
 		l1BlockInfo.BaseFee,
 		l1BlockInfo.BlobBaseFee,
 		new(big.Int).SetUint64(uint64(l1BlockInfo.BaseFeeScalar)),

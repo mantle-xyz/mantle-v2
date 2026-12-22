@@ -160,6 +160,10 @@ func (l *logger) Handler() slog.Handler {
 	return l.l.Handler()
 }
 
+func (l *logger) WithLogContext(ctx context.Context) log.Logger {
+	return &logger{l.t, oplog.WithContext(l.l, ctx), l.mu, l.buf}
+}
+
 func (l *logger) SetContext(ctx context.Context) {
 	// no-op: test-logger does not use default contexts.
 }
@@ -168,7 +172,7 @@ func (l *logger) LogAttrs(ctx context.Context, level slog.Level, msg string, att
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.LogAttrs(ctx, level, msg, attrs...)
+	slog.New(l.l.Handler()).LogAttrs(ctx, level, msg, attrs...)
 	l.flush()
 }
 
@@ -176,7 +180,7 @@ func (l *logger) TraceContext(ctx context.Context, msg string, args ...any) {
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.TraceContext(ctx, msg, args...)
+	slog.New(l.l.Handler()).Log(ctx, log.LevelTrace, msg, args...)
 	l.flush()
 }
 
@@ -184,7 +188,7 @@ func (l *logger) DebugContext(ctx context.Context, msg string, args ...any) {
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.DebugContext(ctx, msg, args...)
+	slog.New(l.l.Handler()).Log(ctx, log.LevelDebug, msg, args...)
 	l.flush()
 }
 
@@ -192,7 +196,7 @@ func (l *logger) InfoContext(ctx context.Context, msg string, args ...any) {
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.InfoContext(ctx, msg, args...)
+	slog.New(l.l.Handler()).Log(ctx, log.LevelInfo, msg, args...)
 	l.flush()
 }
 
@@ -200,7 +204,7 @@ func (l *logger) WarnContext(ctx context.Context, msg string, args ...any) {
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.WarnContext(ctx, msg, args...)
+	slog.New(l.l.Handler()).Log(ctx, log.LevelWarn, msg, args...)
 	l.flush()
 }
 
@@ -208,7 +212,7 @@ func (l *logger) ErrorContext(ctx context.Context, msg string, args ...any) {
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.ErrorContext(ctx, msg, args...)
+	slog.New(l.l.Handler()).Log(ctx, log.LevelError, msg, args...)
 	l.flush()
 }
 
@@ -282,7 +286,7 @@ func (l *logger) WriteCtx(ctx context.Context, level slog.Level, msg string, arg
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.l.WriteCtx(ctx, level, msg, args...)
+	slog.New(l.l.Handler()).Log(ctx, level, msg, args...)
 	l.flush()
 }
 

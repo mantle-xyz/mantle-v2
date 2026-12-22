@@ -4,9 +4,9 @@ import (
 	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -50,7 +50,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns := make([]hexutil.Bytes, 0, 7)
 
 	// 1. Deploy new L1Block implementation with operator fee support
-	deployL1BlockTransaction, err := types.NewTx(&types.DepositTx{
+	deployL1BlockTransaction, err := (&optypes.DepositTx{
 		SourceHash:          deployArsiaL1BlockSource.SourceHash(),
 		From:                L1BlockArsiaDeployerAddress,
 		To:                  nil, // Contract deployment
@@ -68,7 +68,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, deployL1BlockTransaction)
 
 	// 2. Deploy new GasPriceOracle implementation with Arsia fee calculation
-	deployGasPriceOracle, err := types.NewTx(&types.DepositTx{
+	deployGasPriceOracle, err := (&optypes.DepositTx{
 		SourceHash:          deployArsiaGasPriceOracleSource.SourceHash(),
 		From:                GasPriceOracleArsiaDeployerAddress,
 		To:                  nil, // Contract deployment
@@ -86,7 +86,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, deployGasPriceOracle)
 
 	// 3. Deploy new OperatorFeeVault implementation
-	deployOperatorFeeVault, err := types.NewTx(&types.DepositTx{
+	deployOperatorFeeVault, err := (&optypes.DepositTx{
 		SourceHash:          deployArsiaOperatorFeeVaultSource.SourceHash(),
 		From:                OperatorFeeVaultArsiaDeployerAddress,
 		To:                  nil, // Contract deployment
@@ -104,7 +104,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, deployOperatorFeeVault)
 
 	// 4. Upgrade L1Block proxy to new implementation
-	updateL1BlockProxy, err := types.NewTx(&types.DepositTx{
+	updateL1BlockProxy, err := (&optypes.DepositTx{
 		SourceHash:          updateArsiaL1BlockProxySource.SourceHash(),
 		From:                common.Address{}, // Zero address for proxy admin
 		To:                  &predeploys.L1BlockAddr,
@@ -122,7 +122,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, updateL1BlockProxy)
 
 	// 5. Upgrade GasPriceOracle proxy to new implementation
-	updateGasPriceOracleProxy, err := types.NewTx(&types.DepositTx{
+	updateGasPriceOracleProxy, err := (&optypes.DepositTx{
 		SourceHash:          updateArsiaGasPriceOracleProxySource.SourceHash(),
 		From:                common.Address{}, // Zero address for proxy admin
 		To:                  &predeploys.GasPriceOracleAddr,
@@ -140,7 +140,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, updateGasPriceOracleProxy)
 
 	// 6. Upgrade OperatorFeeVault proxy to new implementation
-	updateOperatorFeeVaultProxy, err := types.NewTx(&types.DepositTx{
+	updateOperatorFeeVaultProxy, err := (&optypes.DepositTx{
 		SourceHash:          updateArsiaOperatorFeeVaultProxySource.SourceHash(),
 		From:                common.Address{}, // Zero address for proxy admin
 		To:                  &predeploys.OperatorFeeVaultAddr,
@@ -158,7 +158,7 @@ func MantleArsiaNetworkUpgradeTransactions() ([]hexutil.Bytes, error) {
 	upgradeTxns = append(upgradeTxns, updateOperatorFeeVaultProxy)
 
 	// 7. Enable Arsia mode in GasPriceOracle
-	enableArsia, err := types.NewTx(&types.DepositTx{
+	enableArsia, err := (&optypes.DepositTx{
 		SourceHash:          enableArsiaSource.SourceHash(),
 		From:                L1InfoDepositerAddress,
 		To:                  &predeploys.GasPriceOracleAddr,

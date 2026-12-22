@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
-	"github.com/ethereum/go-ethereum/params"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 )
 
 // TestMantleActivations tests the activation condition of the various Mantle upgrades.
@@ -526,7 +526,7 @@ func TestAlignOpWithMantle(t *testing.T) {
 
 	t.Run("ChainOpConfigAlreadySet", func(t *testing.T) {
 		cfg := randConfig()
-		cfg.ChainOpConfig = &params.OptimismConfig{
+		cfg.ChainOpConfig = &opparams.OptimismConfig{
 			EIP1559Elasticity:  8,
 			EIP1559Denominator: 100,
 		}

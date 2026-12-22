@@ -84,7 +84,7 @@ func DoMain(m TestingM, opts ...stack.CommonOption) {
 		devtest.RootContext = ctx
 
 		// Make the package-level logger use this context
-		logger.SetContext(ctx)
+		logger = oplog.WithContext(logger, ctx)
 
 		onFail := func(now bool) {
 			if !failed.Load() {
@@ -137,7 +137,7 @@ func initOrchestrator(ctx context.Context, p devtest.P, opt stack.CommonOption) 
 		panic(fmt.Sprintf("Unknown backend for initializing orchestrator: %s", backend))
 	}
 
-	p.Logger().InfoContext(ctx, "initializing orchestrator", "backend", backend)
+	oplog.WithContext(p.Logger(), ctx).Info("initializing orchestrator", "backend", backend)
 	stack.ApplyOptionLifecycle(opt, lockedOrchestrator.Value)
 }
 

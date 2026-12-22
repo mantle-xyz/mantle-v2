@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/triedb"
 	"github.com/ethereum/go-ethereum/triedb/hashdb"
 
+	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/engineapi"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/engineapi/test"
@@ -54,7 +55,7 @@ func TestL2EngineAPI(gt *testing.T) {
 		}
 	})
 
-	payloadA, err := eth.BlockAsPayloadEnv(chainA[0], sd.L2Cfg.Config)
+	payloadA, err := eth.BlockAsPayloadEnv(chainA[0], genesis.PayloadForkConfig(sd.L2Cfg.Config))
 	require.NoError(t, err)
 
 	// apply the payload
@@ -83,7 +84,7 @@ func TestL2EngineAPI(gt *testing.T) {
 		}
 	})
 
-	payloadB, err := eth.BlockAsPayloadEnv(chainB[0], sd.L2Cfg.Config)
+	payloadB, err := eth.BlockAsPayloadEnv(chainB[0], genesis.PayloadForkConfig(sd.L2Cfg.Config))
 	require.NoError(t, err)
 
 	// apply the payload

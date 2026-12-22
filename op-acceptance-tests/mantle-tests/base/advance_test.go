@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
+	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,7 +27,7 @@ func TestCLAdvance(gt *testing.T) {
 		defer span.End()
 
 		new_num, num = sys.L2CL.SyncStatus().UnsafeL2.Number, new_num
-		t.Logger().InfoContext(ctx, "unsafe head", "number", new_num)
+		oplog.WithContext(t.Logger(), ctx).Info("unsafe head", "number", new_num)
 		return new_num > num
 	}, 30*time.Second, waitTime)
 }

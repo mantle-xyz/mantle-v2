@@ -9,9 +9,9 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/urfave/cli/v2"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
 
 	opservice "github.com/ethereum-optimism/optimism/op-service"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
@@ -117,7 +117,7 @@ func encodeProtocolVersion(ctx *cli.Context) error {
 		return fmt.Errorf("failed to decode build flag: %q", buildVal)
 	}
 
-	version := params.ProtocolVersionV0{
+	version := opparams.ProtocolVersionV0{
 		Build:      build,
 		Major:      major,
 		Minor:      minor,
@@ -133,7 +133,7 @@ func decodeProtocolVersion(ctx *cli.Context) error {
 		return fmt.Errorf("expected 1 argument: protocol version")
 	}
 	hexVersion := ctx.Args().Get(0)
-	var v params.ProtocolVersion
+	var v opparams.ProtocolVersion
 	if err := v.UnmarshalText([]byte(hexVersion)); err != nil {
 		return fmt.Errorf("failed to decode protocol version: %w", err)
 	}

@@ -8,10 +8,10 @@ import (
 	"time"
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-node/p2p/store"
 	ophttp "github.com/ethereum-optimism/optimism/op-service/httputil"
 	"github.com/ethereum-optimism/optimism/op-service/metrics"
-	"github.com/ethereum/go-ethereum/params"
 
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	libp2pmetrics "github.com/libp2p/go-libp2p/core/metrics"
@@ -71,7 +71,7 @@ type Metricer interface {
 	RecordIPUnban()
 	RecordDial(allow bool)
 	RecordAccept(allow bool)
-	ReportProtocolVersions(local, engine, recommended, required params.ProtocolVersion)
+	ReportProtocolVersions(local, engine, recommended, required opparams.ProtocolVersion)
 }
 
 // Metrics tracks all the metrics for the op-node.
@@ -144,7 +144,7 @@ type Metrics struct {
 	ChannelInputBytes prometheus.Counter
 
 	// Protocol version reporting
-	// Delta = params.ProtocolVersionComparison
+	// Delta = opparams.ProtocolVersionComparison
 	ProtocolVersionDelta *prometheus.GaugeVec
 	// ProtocolVersions is pseudo-metric to report the exact protocol version info
 	ProtocolVersions *prometheus.GaugeVec
@@ -630,7 +630,7 @@ func (m *Metrics) RecordAccept(allow bool) {
 		m.Accepts.WithLabelValues("false").Inc()
 	}
 }
-func (m *Metrics) ReportProtocolVersions(local, engine, recommended, required params.ProtocolVersion) {
+func (m *Metrics) ReportProtocolVersions(local, engine, recommended, required opparams.ProtocolVersion) {
 	m.ProtocolVersionDelta.WithLabelValues("local_recommended").Set(float64(local.Compare(recommended)))
 	m.ProtocolVersionDelta.WithLabelValues("local_required").Set(float64(local.Compare(required)))
 	m.ProtocolVersionDelta.WithLabelValues("engine_recommended").Set(float64(engine.Compare(recommended)))
@@ -762,5 +762,5 @@ func (n *noopMetricer) RecordDial(allow bool) {
 
 func (n *noopMetricer) RecordAccept(allow bool) {
 }
-func (n *noopMetricer) ReportProtocolVersions(local, engine, recommended, required params.ProtocolVersion) {
+func (n *noopMetricer) ReportProtocolVersions(local, engine, recommended, required opparams.ProtocolVersion) {
 }

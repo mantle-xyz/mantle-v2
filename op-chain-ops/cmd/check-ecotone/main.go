@@ -12,9 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/holiman/uint256"
-	"github.com/urfave/cli/v2"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -24,9 +21,12 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
+	"github.com/holiman/uint256"
+	"github.com/urfave/cli/v2"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/cmd/check-ecotone/bindings"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	nbindings "github.com/ethereum-optimism/optimism/op-node/bindings"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	op_service "github.com/ethereum-optimism/optimism/op-service"
@@ -109,7 +109,7 @@ type actionEnv struct {
 	l1GasUsed uint64
 }
 
-func (ae *actionEnv) RecordGasUsed(rec *types.Receipt) {
+func (ae *actionEnv) RecordGasUsed(rec *optypes.Receipt) {
 	ae.gasUsed += rec.GasUsed
 	ae.l1GasUsed += rec.L1GasUsed.Uint64()
 	ae.log.Debug("Recorded tx receipt gas", "gas_used", rec.GasUsed, "l1_gas_used", rec.L1GasUsed)
@@ -459,7 +459,7 @@ func execTx(ctx context.Context, to *common.Address, data []byte, expectRevert b
 	}
 	for i := 0; i < 30; i++ {
 		env.log.Info("checking confirmation...", "txhash", signedTx.Hash())
-		receipt, err := env.l2.TransactionReceipt(context.Background(), signedTx.Hash())
+		receipt, err := sources.FetchL2Receipt(context.Background(), env.l2.Client(), signedTx.Hash())
 		if err != nil {
 			if strings.Contains(err.Error(), "not found") {
 				env.log.Info("not found yet, waiting...")
@@ -468,6 +468,9 @@ func execTx(ctx context.Context, to *common.Address, data []byte, expectRevert b
 			} else {
 				return fmt.Errorf("error while checking tx receipt: %w", err)
 			}
+		}
+		if receipt.L1GasUsed == nil {
+			return fmt.Errorf("missing l1GasUsed for %s", signedTx.Hash())
 		}
 		env.RecordGasUsed(receipt)
 		if expectRevert {
@@ -786,7 +789,7 @@ func checkL1Fees(ctx context.Context, env *actionEnv) error {
 		Data:       []byte("hello"),
 		AccessList: nil,
 	}
-	tx, err := types.SignNewTx(env.key, types.NewIsthmusSigner(txData.ChainID), txData)
+	tx, err := types.SignNewTx(env.key, optypes.NewIsthmusSigner(txData.ChainID), txData)
 	if err != nil {
 		return fmt.Errorf("failed to sign test tx: %w", err)
 	}
@@ -794,11 +797,14 @@ func checkL1Fees(ctx context.Context, env *actionEnv) error {
 	if err := env.l2.SendTransaction(ctx, tx); err != nil {
 		return fmt.Errorf("failed to send test tx: %w", err)
 	}
-	receipt, err := retry.Do(ctx, 20, retry.Fixed(time.Second*2), func() (*types.Receipt, error) {
-		return env.l2.TransactionReceipt(ctx, tx.Hash())
+	receipt, err := retry.Do(ctx, 20, retry.Fixed(time.Second*2), func() (*optypes.Receipt, error) {
+		return sources.FetchL2Receipt(ctx, env.l2.Client(), tx.Hash())
 	})
 	if err != nil {
 		return fmt.Errorf("failed to confirm tx %s timely: %w", tx.Hash(), err)
+	}
+	if receipt.L1GasUsed == nil || receipt.L1Fee == nil || receipt.L1GasPrice == nil {
+		return fmt.Errorf("incomplete L1 fee data for %s", tx.Hash())
 	}
 	env.RecordGasUsed(receipt)
 	if receipt.Status != types.ReceiptStatusSuccessful {

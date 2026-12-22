@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/ethereum-optimism/optimism/op-service/jsonrpc"
 	"github.com/ethereum-optimism/optimism/op-service/retry"
 )
 
@@ -27,6 +28,7 @@ type RPC interface {
 }
 
 type rpcConfig struct {
+	recorder         jsonrpc.Recorder
 	gethRPCOptions   []rpc.ClientOption
 	httpPollInterval time.Duration
 	backoffAttempts  int
@@ -108,9 +110,9 @@ func WithLazyDial() RPCOption {
 
 // WithRPCRecorder makes the RPC client use the given RPC recorder.
 // Warning: this overwrites any previous recorder choice.
-func WithRPCRecorder(recorder rpc.Recorder) RPCOption {
+func WithRPCRecorder(recorder jsonrpc.Recorder) RPCOption {
 	return func(cfg *rpcConfig) {
-		cfg.gethRPCOptions = append(cfg.gethRPCOptions, rpc.WithRecorder(recorder))
+		cfg.recorder = recorder
 	}
 }
 
@@ -230,6 +232,10 @@ func NewBaseRPCClient(c *rpc.Client, opts ...RPCOption) RPC {
 func wrapClient(c *rpc.Client, cfg rpcConfig) RPC {
 	var wrapped RPC
 	wrapped = &BaseRPCClient{c: c, callTimeout: cfg.callTimeout, batchCallTimeout: cfg.batchCallTimeout}
+
+	if cfg.recorder != nil {
+		wrapped = newRecordingRPC(wrapped, cfg.recorder)
+	}
 
 	if cfg.limit != 0 {
 		wrapped = NewRateLimitingClient(wrapped, rate.Limit(cfg.limit), cfg.burst)

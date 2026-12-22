@@ -6,11 +6,12 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
@@ -24,6 +25,17 @@ var HoloceneExtraData = eip1559.EncodeHoloceneExtraData(250, 6)
 
 // MinBaseFeeExtraData represents the default extra data for Jovian-genesis chains.
 var MinBaseFeeExtraData = eip1559.EncodeMinBaseFeeExtraData(250, 6, 0)
+
+// PayloadForkConfig projects the execution config of the in-process op-geth
+// test engine onto the fork times needed for block-to-payload conversion.
+// Use the actual genesis schedule, including any test-specific overrides.
+func PayloadForkConfig(cfg *params.ChainConfig) *opparams.ChainConfig {
+	return &opparams.ChainConfig{
+		CanyonTime:      cfg.CanyonTime,
+		IsthmusTime:     cfg.IsthmusTime,
+		MantleSkadiTime: cfg.MantleSkadiTime,
+	}
+}
 
 // NewL2Genesis will create a new L2 genesis
 func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Genesis, error) {

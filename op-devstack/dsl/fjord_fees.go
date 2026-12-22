@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
@@ -176,8 +177,8 @@ func (ff *FjordFees) validateFjordFeatures(receipt *types.Receipt, l1Fee *big.In
 	txSigned, err := signedTx.MarshalBinary()
 	ff.require.NoError(err)
 
-	fastLzSizeUnsigned := uint64(types.FlzCompressLen(txUnsigned) + 68) // overhead used by the original test
-	fastLzSizeSigned := uint64(types.FlzCompressLen(txSigned))
+	fastLzSizeUnsigned := uint64(fees.FlzCompressLen(txUnsigned) + 68) // overhead used by the original test
+	fastLzSizeSigned := uint64(fees.FlzCompressLen(txSigned))
 
 	// Validate that FastLZ compression produces reasonable results
 	ff.require.Greater(fastLzSizeUnsigned, uint64(0), "FastLZ size should be positive")
@@ -196,7 +197,7 @@ func (ff *FjordFees) validateFjordFeatures(receipt *types.Receipt, l1Fee *big.In
 		return fastLzSizeSigned, nil
 	}
 
-	expectedFee, err := CalculateFjordL1Cost(ff.ctx, client, signedTx.RollupCostData(), receipt.BlockHash)
+	expectedFee, err := CalculateFjordL1Cost(ff.ctx, client, fees.TxRollupCostData(signedTx), receipt.BlockHash)
 	ff.require.NoError(err, "should calculate L1 fee")
 
 	ff.require.Equalf(expectedFee, receiptL1Fee, "Calculated L1 fee should match receipt L1 fee (expected=%s actual=%s)", expectedFee.String(), receiptL1Fee.String())
@@ -329,7 +330,7 @@ func ValidateL1FeeMatches(t devtest.T, calculatedFee, receiptFee *big.Int) {
 }
 
 // CalculateFjordL1Cost calculates L1 cost using Fjord formula with block-specific L1 state
-func CalculateFjordL1Cost(ctx context.Context, client apis.EthClient, rollupCostData types.RollupCostData, blockHash common.Hash) (*big.Int, error) {
+func CalculateFjordL1Cost(ctx context.Context, client apis.EthClient, rollupCostData fees.RollupCostData, blockHash common.Hash) (*big.Int, error) {
 	l1Block := bindings.NewL1Block(
 		bindings.WithClient(client),
 		bindings.WithTo(predeploys.L1BlockAddr),
@@ -358,7 +359,7 @@ func CalculateFjordL1Cost(ctx context.Context, client apis.EthClient, rollupCost
 		return nil, err
 	}
 
-	costFunc := types.NewL1CostFuncFjord(
+	costFunc := fees.NewL1CostFuncFjord(
 		l1BaseFee,
 		blobBaseFee,
 		new(big.Int).SetUint64(uint64(baseFeeScalar)),

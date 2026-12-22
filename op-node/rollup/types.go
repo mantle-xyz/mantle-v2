@@ -11,6 +11,7 @@ import (
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -184,7 +185,7 @@ type Config struct {
 	// It is used during safe chain consolidation to translate zero SystemConfig EIP1559
 	// parameters to the protocol values, like the execution layer does.
 	// If missing, it is loaded by the op-node from the embedded superchain config at startup.
-	ChainOpConfig *params.OptimismConfig `json:"chain_op_config,omitempty"`
+	ChainOpConfig *opparams.OptimismConfig `json:"chain_op_config,omitempty"`
 
 	// Optional Features
 
@@ -418,16 +419,16 @@ func (cfg *Config) HasOptimismWithdrawalsRoot(timestamp uint64) bool {
 // ProbablyMissingPectraBlobSchedule returns whether the chain is likely missing the Pectra blob
 // schedule fix.
 // A chain probably needs the Pectra blob schedule fix if:
-// - its L1 in Holesky or Sepolia, and
-// - its genesis is before the L1's Prague activation.
+// - its L1 is Holesky or Sepolia, and
+// - its genesis is at or before the L1's Prague activation.
 func (cfg *Config) ProbablyMissingPectraBlobSchedule() bool {
 	if cfg.PectraBlobScheduleTime != nil {
 		return false
 	}
 
 	var pragueTime uint64
-	if cfg.L1ChainID.Cmp(params.HoleskyChainConfig.ChainID) == 0 {
-		pragueTime = *params.HoleskyChainConfig.PragueTime
+	if cfg.L1ChainID.Cmp(eth.HoleskyChainConfig.ChainID) == 0 {
+		pragueTime = *eth.HoleskyChainConfig.PragueTime
 	} else if cfg.L1ChainID.Cmp(params.SepoliaChainConfig.ChainID) == 0 {
 		pragueTime = *params.SepoliaChainConfig.PragueTime
 	} else {
@@ -436,7 +437,7 @@ func (cfg *Config) ProbablyMissingPectraBlobSchedule() bool {
 		return false
 	}
 
-	// Only chains whose genesis was before the L1's prague activation need
+	// Only chains whose genesis was at or before the L1's Prague activation need
 	// the Pectra blob schedule fix.
 	return pragueTime >= cfg.Genesis.L2Time
 }

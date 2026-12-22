@@ -106,13 +106,18 @@ func (s *SignerClient) SignTransaction(ctx context.Context, chainId *big.Int, fr
 	if err := signed.UnmarshalBinary(result); err != nil {
 		return nil, err
 	}
-	if sidecar != nil {
-		if err := signed.SetBlobTxSidecar(sidecar); err != nil {
-			return nil, fmt.Errorf("failed to attach sidecar to signed blob tx: %w", err)
-		}
+	if sidecar == nil {
+		return &signed, nil
 	}
-
-	return &signed, nil
+	// WithBlobTxSidecar leaves non-blob transactions unchanged. Reject a
+	// mismatched signer response before restoring the locally held blobs.
+	if signed.Type() != types.BlobTxType {
+		return nil, fmt.Errorf("expected signed blob transaction, got type %d", signed.Type())
+	}
+	if err := sidecar.ValidateBlobCommitmentHashes(signed.BlobHashes()); err != nil {
+		return nil, fmt.Errorf("signed transaction does not match blob sidecar: %w", err)
+	}
+	return signed.WithBlobTxSidecar(sidecar), nil
 }
 
 func (s *SignerClient) SignBlockPayload(ctx context.Context, args *BlockPayloadArgs) (eth.Bytes65, error) {

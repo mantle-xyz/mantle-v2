@@ -1,17 +1,65 @@
 package derive
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math/big"
 	"math/rand"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 )
+
+func TestDeriveMantleDepositVersions(t *testing.T) {
+	from, to := common.Address{1}, common.Address{2}
+	for _, tc := range []struct {
+		name         string
+		version      common.Hash
+		transfer     byte
+		wantTransfer *big.Int
+	}{
+		{"v0", DepositEventVersion0, 0, nil},
+		{"v1 zero transfer", DepositEventVersion1, 0, nil},
+		{"v1 transfer", DepositEventVersion1, 4, big.NewInt(4)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Portal packs three amounts in v0, adding the ETH transfer in v1.
+			opaque := make([]byte, 96)
+			opaque[31], opaque[63], opaque[95] = 1, 2, 3
+			if tc.version == DepositEventVersion1 {
+				opaque = append(opaque, make([]byte, 32)...)
+				opaque[127] = tc.transfer
+			}
+			opaque = binary.BigEndian.AppendUint64(opaque, 21_000)
+			opaque = append(opaque, 0, 0xab) // call flag and calldata
+			data := make([]byte, 64+((len(opaque)+31)/32)*32)
+			data[31], data[63] = 32, byte(len(opaque))
+			copy(data[64:], opaque)
+			event := &types.Log{
+				Address: MockDepositContractAddr, BlockHash: common.Hash{5}, Index: 6,
+				Topics: []common.Hash{DepositEventABIHash, common.BytesToHash(from[:]), common.BytesToHash(to[:]), tc.version},
+				Data:   data,
+			}
+			receipts := []*types.Receipt{{Status: types.ReceiptStatusSuccessful, Logs: []*types.Log{event}}}
+			raw, err := DeriveDeposits(receipts, MockDepositContractAddr)
+			require.NoError(t, err)
+			require.Len(t, raw, 1)
+			deposit, err := optypes.UnmarshalDepositTx(raw[0])
+			require.NoError(t, err)
+			source := UserDepositSource{L1BlockHash: event.BlockHash, LogIndex: uint64(event.Index)}
+			require.Equal(t, &optypes.DepositTx{
+				SourceHash: source.SourceHash(), From: from, To: &to, Gas: 21_000, Data: []byte{0xab},
+				Mint: big.NewInt(1), Value: big.NewInt(2), EthValue: big.NewInt(3), EthTxValue: tc.wantTransfer,
+			}, deposit)
+		})
+	}
+}
 
 func TestUnmarshalLogEvent(t *testing.T) {
 	// t.Skip("not working because deposit_log_create not working properly")
@@ -50,10 +98,10 @@ type receiptData struct {
 	DepositLogs []bool
 }
 
-func makeReceipts(rng *rand.Rand, blockHash common.Hash, depositContractAddr common.Address, testReceipts []receiptData) ([]*types.Receipt, []*types.DepositTx, error) {
+func makeReceipts(rng *rand.Rand, blockHash common.Hash, depositContractAddr common.Address, testReceipts []receiptData) ([]*types.Receipt, []*optypes.DepositTx, error) {
 	logIndex := uint(0)
 	receipts := []*types.Receipt{}
-	expectedDeposits := []*types.DepositTx{}
+	expectedDeposits := []*optypes.DepositTx{}
 	for txIndex, rData := range testReceipts {
 		var logs []*types.Log
 		status := types.ReceiptStatusSuccessful
@@ -71,7 +119,7 @@ func makeReceipts(rng *rand.Rand, blockHash common.Hash, depositContractAddr com
 				}
 				ev, err = MarshalDepositLogEventV0(depositContractAddr, dep)
 				if err != nil {
-					return []*types.Receipt{}, []*types.DepositTx{}, err
+					return []*types.Receipt{}, []*optypes.DepositTx{}, err
 				}
 			} else {
 				ev = testutils.GenerateLog(testutils.RandomAddress(rng), nil, nil)

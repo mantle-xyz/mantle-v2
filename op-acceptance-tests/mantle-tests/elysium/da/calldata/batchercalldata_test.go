@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-acceptance-tests/mantle-tests/elysium/internal/testhelpers"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	opforks "github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -14,9 +15,7 @@ import (
 	suptypes "github.com/ethereum-optimism/optimism/op-supervisor/supervisor/types"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/params"
 )
 
 // TestBatcher_CalldataCost_After7976 verifies the calldata DA path across the Amsterdam
@@ -129,9 +128,9 @@ func TestBatcher_CalldataCost_After7976(gt *testing.T) {
 	//    driver.go handed to the txmgr, and no property of the separate L1 build can perturb it.
 	//    GreaterOrEqual rather than Equal because a fee-bumped resubmission legitimately lands
 	//    above the floor (txmgr keeps max(tx.Gas(), re-estimate)).
-	floorAmsterdam, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, batchTx.Data(), batchTx.AccessList())
+	floorAmsterdam, err := fees.FloorDataGas(true, batchTx.Data(), batchTx.AccessList())
 	require.NoError(err, "compute Amsterdam (EIP-7976) floor for the batcher tx")
-	floorPre, err := core.FloorDataGas(params.Rules{}, batchTx.Data(), batchTx.AccessList())
+	floorPre, err := fees.FloorDataGas(false, batchTx.Data(), batchTx.AccessList())
 	require.NoError(err, "compute pre-Amsterdam (EIP-7623) floor for the batcher tx")
 	require.GreaterOrEqualf(batchTx.Gas(), floorAmsterdam,
 		"batcher committed gas limit %d must cover the EIP-7976 floor %d it computes for this %d-byte calldata submission",

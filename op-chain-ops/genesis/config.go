@@ -19,7 +19,8 @@ import (
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
-	opparams "github.com/ethereum-optimism/optimism/op-node/params"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
+	nodeparams "github.com/ethereum-optimism/optimism/op-node/params"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
@@ -934,10 +935,10 @@ type DevL1DeployConfig struct {
 type SuperchainL1DeployConfig struct {
 	// RequiredProtocolVersion indicates the protocol version that
 	// nodes are required to adopt, to stay in sync with the network.
-	RequiredProtocolVersion params.ProtocolVersion `json:"requiredProtocolVersion"`
+	RequiredProtocolVersion opparams.ProtocolVersion `json:"requiredProtocolVersion"`
 	// RequiredProtocolVersion indicates the protocol version that
 	// nodes are recommended to adopt, to stay in sync with the network.
-	RecommendedProtocolVersion params.ProtocolVersion `json:"recommendedProtocolVersion"`
+	RecommendedProtocolVersion opparams.ProtocolVersion `json:"recommendedProtocolVersion"`
 
 	// SuperchainConfigGuardian represents the GUARDIAN account in the SuperchainConfig. Has the ability to pause withdrawals.
 	SuperchainConfigGuardian common.Address `json:"superchainConfigGuardian"`
@@ -948,10 +949,10 @@ func (d *SuperchainL1DeployConfig) Check(log log.Logger) error {
 	// Superchain is not supported on Mantle
 	return nil
 
-	// if d.RequiredProtocolVersion == (params.ProtocolVersion{}) {
+	// if d.RequiredProtocolVersion == (opparams.ProtocolVersion{}) {
 	// 	log.Warn("RequiredProtocolVersion is empty")
 	// }
-	// if d.RecommendedProtocolVersion == (params.ProtocolVersion{}) {
+	// if d.RecommendedProtocolVersion == (opparams.ProtocolVersion{}) {
 	// 	log.Warn("RecommendedProtocolVersion is empty")
 	// }
 	// if d.SuperchainConfigGuardian == (common.Address{}) {
@@ -1127,8 +1128,8 @@ type LegacyDeployConfig struct {
 var _ ConfigChecker = (*LegacyDeployConfig)(nil)
 
 func (d *LegacyDeployConfig) Check(log log.Logger) error {
-	if d.UnusedChannelTimeoutGranite != 0 && d.UnusedChannelTimeoutGranite != opparams.ChannelTimeoutGranite {
-		return fmt.Errorf("%w: channelTimeoutGranite is no longer used. Only valid values are 0 or the protocol constant (%d)", ErrInvalidDeployConfig, opparams.ChannelTimeoutGranite)
+	if d.UnusedChannelTimeoutGranite != 0 && d.UnusedChannelTimeoutGranite != nodeparams.ChannelTimeoutGranite {
+		return fmt.Errorf("%w: channelTimeoutGranite is no longer used. Only valid values are 0 or the protocol constant (%d)", ErrInvalidDeployConfig, nodeparams.ChannelTimeoutGranite)
 	}
 	return nil
 }
@@ -1235,7 +1236,7 @@ func (d *DeployConfig) RollupConfig(l1StartBlock *eth.BlockRef, l2GenesisBlockHa
 		return nil, errors.New("SystemConfigProxy cannot be address(0)")
 	}
 
-	chainOpConfig := &params.OptimismConfig{
+	chainOpConfig := &opparams.OptimismConfig{
 		EIP1559Elasticity:        d.EIP1559Elasticity,
 		EIP1559Denominator:       d.EIP1559Denominator,
 		EIP1559DenominatorCanyon: &d.EIP1559DenominatorCanyon,

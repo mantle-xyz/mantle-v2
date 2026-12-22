@@ -7,7 +7,6 @@ import (
 	"math/rand"
 
 	"github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
-	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -15,6 +14,9 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/holiman/uint256"
+
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
 func RandomBool(rng *rand.Rand) bool {
@@ -144,7 +146,7 @@ func RandomTo(rng *rand.Rand) *common.Address {
 }
 
 func isIsthmusSigner(signer types.Signer) bool {
-	isthusSigner := types.NewIsthmusSigner(signer.ChainID())
+	isthusSigner := optypes.NewIsthmusSigner(signer.ChainID())
 	return signer.Equal(isthusSigner)
 }
 
@@ -360,7 +362,7 @@ func RandomBlockPrependTxsWithTime(rng *rand.Rand, txCount int, t uint64, ptxs .
 		chainIDInt++
 	}
 	chainID := big.NewInt(chainIDInt)
-	signer := types.NewIsthmusSigner(chainID)
+	signer := optypes.NewIsthmusSigner(chainID)
 	txs := make([]*types.Transaction, 0, txCount+len(ptxs))
 	txs = append(txs, ptxs...)
 	for i := 0; i < txCount; i++ {

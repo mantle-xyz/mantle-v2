@@ -10,7 +10,18 @@ import (
 	"os"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
+	"github.com/mattn/go-isatty"
+	"github.com/urfave/cli/v2"
+
 	clients2 "github.com/ethereum-optimism/optimism/op-chain-ops/clients"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -18,17 +29,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/retry"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
-	"github.com/holiman/uint256"
-
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core"
-	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
-	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
-	"github.com/mattn/go-isatty"
-	"github.com/urfave/cli/v2"
 )
 
 func main() {
@@ -227,7 +227,7 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 	var txData types.TxData
 	switch txType {
 	case types.LegacyTxType:
-		gasLimit, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+		gasLimit, err := fees.FloorDataGas(true, data, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
 		}
@@ -244,7 +244,7 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 			Address:     randomAddress,
 			StorageKeys: []common.Hash{common.HexToHash("0x1234")},
 		}}
-		gasLimit, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+		gasLimit, err := fees.FloorDataGas(true, data, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
 		}
@@ -259,7 +259,7 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 			Data:       data,
 		}
 	case types.DynamicFeeTxType:
-		gasLimit, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+		gasLimit, err := fees.FloorDataGas(true, data, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
 		}
@@ -279,7 +279,7 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 		}
 
 	case types.SetCodeTxType:
-		gasLimit, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+		gasLimit, err := fees.FloorDataGas(true, data, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
 		}
@@ -303,7 +303,7 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 
 	tx := types.NewTx(txData)
 
-	signer := types.NewIsthmusSigner(chainId)
+	signer := optypes.NewIsthmusSigner(chainId)
 	if !protected {
 		if txType == types.LegacyTxType {
 			signer = types.HomesteadSigner{}

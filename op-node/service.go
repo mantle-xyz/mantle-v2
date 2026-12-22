@@ -1,6 +1,7 @@
 package opnode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-node/chaincfg"
 	"github.com/ethereum-optimism/optimism/op-node/config"
 	"github.com/ethereum-optimism/optimism/op-node/flags"
@@ -296,14 +298,17 @@ func NewL1ChainConfig(chainId *big.Int, ctx cliiface.Context, log log.Logger) (*
 	}
 
 	// if the chain id is not known, we fallback to the CLI config
-	cf, err := NewL1ChainConfigFromCLI(log, ctx)
+	cf, isOptimism, err := loadParentChainConfig(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if cf.ChainID == nil {
+		return nil, errors.New("missing L1 chain ID in chain config")
 	}
 	if cf.ChainID.Cmp(chainId) != 0 {
 		return nil, fmt.Errorf("l1 chain config chain ID mismatch: %v != %v", cf.ChainID, chainId)
 	}
-	if !cf.IsOptimism() && cf.BlobScheduleConfig == nil {
+	if !isOptimism && cf.BlobScheduleConfig == nil {
 		// No error if the chain config is an OP-Stack chain and doesn't have a blob schedule config
 		return nil, fmt.Errorf("L1 chain config does not have a blob schedule config")
 	}
@@ -311,24 +316,59 @@ func NewL1ChainConfig(chainId *big.Int, ctx cliiface.Context, log log.Logger) (*
 }
 
 func NewL1ChainConfigFromCLI(log log.Logger, ctx cliiface.Context) (*params.ChainConfig, error) {
-	l1ChainConfigPath := ctx.String(flags.L1ChainConfig.Name)
-	file, err := os.Open(l1ChainConfigPath)
+	cfg, _, err := loadParentChainConfig(ctx)
+	return cfg, err
+}
+
+// An L3 may use an OP chain as its parent. Keep the OP marker separately
+// because upstream geth does not retain it in params.ChainConfig.
+func loadParentChainConfig(ctx cliiface.Context) (*params.ChainConfig, bool, error) {
+	raw, err := jsonutil.LoadJSON[json.RawMessage](ctx.String(flags.L1ChainConfig.Name))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read chain spec: %w", err)
-	}
-	defer file.Close()
-
-	// Attempt to decode directly as a ChainConfig
-	var chainConfig params.ChainConfig
-	dec := json.NewDecoder(file)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&chainConfig); err == nil {
-		return &chainConfig, nil
+		return nil, false, fmt.Errorf("failed to read chain spec: %w", err)
 	}
 
-	// If that fails, try to load the config from the .config property.
-	// This should work if the provided file is a genesis file / chainspec
-	return jsonutil.LoadJSONFieldStrict[params.ChainConfig](l1ChainConfigPath, "config")
+	// Accept both a bare chain config and the config field of a genesis file.
+	var genesis struct {
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(*raw, &genesis); err != nil {
+		return nil, false, err
+	}
+	data := *raw
+	if genesis.Config != nil {
+		data = genesis.Config
+	}
+
+	var marker struct {
+		Optimism *opparams.OptimismConfig `json:"optimism"`
+	}
+	if err := json.Unmarshal(data, &marker); err != nil {
+		return nil, false, err
+	}
+	decodeStrict := func(out any) error {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		return dec.Decode(out)
+	}
+	var cfg params.ChainConfig
+	if err := decodeStrict(&cfg); err != nil {
+		if marker.Optimism == nil {
+			return nil, false, err
+		}
+		// Validate OP-specific fields before projecting onto upstream geth.
+		var op struct {
+			opparams.ChainConfig
+			DepositContractAddress common.Address `json:"depositContractAddress"`
+		}
+		if err := decodeStrict(&op); err != nil {
+			return nil, false, err
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return nil, false, err
+		}
+	}
+	return &cfg, marker.Optimism != nil, nil
 }
 
 func NewDependencySetFromCLI(cli cliiface.Context) (depset.DependencySet, error) {

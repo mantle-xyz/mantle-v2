@@ -3,10 +3,9 @@ package interop
 import (
 	"testing"
 
-	"github.com/stretchr/testify/require"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/interop/dsl"
@@ -323,10 +322,11 @@ func TestInteropLocalSafeInvalidation(gt *testing.T) {
 	require.Equal(t, crossSafe.Derived, status.SafeL2.ID())
 
 	// Parse system tx from replacement block, assert it matches the original block
-	replacementBlock, err := actors.ChainB.SequencerEngine.EthClient().BlockByHash(t.Ctx(), status.SafeL2.Hash)
+	engine := actors.ChainB.SequencerEngine.EngineClient(t, actors.ChainB.RollupCfg)
+	defer engine.Close()
+	replacementBlock, err := engine.PayloadByHash(t.Ctx(), status.SafeL2.Hash)
 	require.NoError(t, err)
-	txs := replacementBlock.Transactions()
-	out, err := indexing.DecodeInvalidatedBlockTx(txs[len(txs)-1])
+	out, err := indexing.DecodeInvalidatedBlockTxFromReplacement(replacementBlock.ExecutionPayload.Transactions)
 	require.NoError(t, err)
 	require.Equal(t, originalOutput.OutputRoot, eth.OutputRoot(out))
 

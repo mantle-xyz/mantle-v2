@@ -104,7 +104,7 @@ func NewOpGeth(t testing.TB, ctx context.Context, cfg *e2esys.SystemConfig) (*Op
 	l2Client, err := ethclient.Dial(node.UserRPC().RPC())
 	require.NoError(t, err)
 
-	genesisPayload, err := eth.BlockAsPayload(l2GenesisBlock, l2Genesis.Config)
+	genesisPayload, err := eth.BlockAsPayload(l2GenesisBlock, genesis.PayloadForkConfig(l2Genesis.Config))
 
 	require.NoError(t, err)
 	return &OpGeth{

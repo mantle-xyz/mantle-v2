@@ -28,6 +28,7 @@ import (
 	oprpc "github.com/ethereum-optimism/optimism/op-service/rpc"
 	"github.com/ethereum-optimism/optimism/op-service/slices"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 var ErrAlreadyStopped = errors.New("already stopped")
@@ -298,11 +299,14 @@ func (bs *BatcherService) initChannelConfig(cfg *CLIConfig) error {
 	if err != nil {
 		return fmt.Errorf("failed to get L2 client: %w", err)
 	}
-	l2Head, err := l2Client.BlockByNumber(ctx, nil)
-	if err != nil {
+	var l2Head *types.Header
+	if err := l2Client.Client().CallContext(ctx, &l2Head, "eth_getBlockByNumber", "latest", false); err != nil {
 		return fmt.Errorf("failed to query L2 head: %w", err)
 	}
-	headTime := l2Head.Time()
+	if l2Head == nil {
+		return errors.New("missing L2 head")
+	}
+	headTime := l2Head.Time
 
 	if cc.UseBlobs && !bs.RollupConfig.IsEcotone(headTime) && !bs.RollupConfig.IsMantleEverest(headTime) {
 		return errors.New("cannot use Blobs before Ecotone or MantleEverest")

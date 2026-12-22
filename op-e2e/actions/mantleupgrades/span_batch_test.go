@@ -6,6 +6,7 @@ import (
 	crand "crypto/rand"
 	"fmt"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-e2e/config"
 
 	"math/big"
@@ -652,7 +653,7 @@ func TestSpanBatchLowThroughputChain(gt *testing.T) {
 				require.NoError(t, err)
 				intrinsicGas := intrinsicGasCosts.Sum()
 				//calculate Floor data gas
-				floorDataGas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+				floorDataGas, err := fees.FloorDataGas(true, data, nil)
 				require.NoError(t, err)
 				gas := intrinsicGas
 				if floorDataGas > gas {
@@ -791,7 +792,7 @@ func TestSpanBatchSingularBatchEquivalence(gt *testing.T) {
 			require.NoError(t, err)
 			intrinsicGas := intrinsicGasCosts.Sum()
 			//calculate Floor data gas
-			floorDataGas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+			floorDataGas, err := fees.FloorDataGas(true, data, nil)
 			require.NoError(t, err)
 			gas := intrinsicGas
 			if floorDataGas > gas {

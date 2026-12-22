@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/signer"
@@ -16,8 +17,6 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/lmittmann/w3"
 )
-
-var oneMillion = new(big.Int).SetUint64(1_000_000)
 
 // IsthmusCostOracle implements OPCostOracle only for the Isthmus hard fork.
 type IsthmusCostOracle struct {
@@ -86,13 +85,10 @@ func (i *IsthmusCostOracle) SetParams(ctx context.Context) error {
 func (i *IsthmusCostOracle) OPCost(tx *types.Transaction) *big.Int {
 	params := i.costParams.Load()
 
-	l1CostFunc := types.NewL1CostFuncFjord(params.L1BaseFee, params.L1BlobBaseFee, params.L1BaseFeeScalar, params.L1BlobBaseFeeScalar)
-	l1Cost, _ := l1CostFunc(tx.RollupCostData())
+	l1CostFunc := fees.NewL1CostFuncFjord(params.L1BaseFee, params.L1BlobBaseFee, params.L1BaseFeeScalar, params.L1BlobBaseFeeScalar)
+	l1Cost, _ := l1CostFunc(fees.TxRollupCostData(tx))
 
-	operatorCost := new(big.Int).SetUint64(tx.Gas())
-	operatorCost.Mul(operatorCost, params.OperatorFeeScalar)
-	operatorCost.Div(operatorCost, oneMillion)
-	operatorCost.Add(operatorCost, params.OperatorFeeConstant)
+	operatorCost := fees.OperatorCostIsthmus(tx.Gas(), params.OperatorFeeScalar, params.OperatorFeeConstant)
 
 	return l1Cost.Add(l1Cost, operatorCost)
 }

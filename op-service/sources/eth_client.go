@@ -22,6 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
 
@@ -62,6 +63,10 @@ type EthClientConfig struct {
 	// If this is not checked, disabled header fields like the nonce or difficulty
 	// may be used to get a different block-hash.
 	MustBePostMerge bool
+
+	// L2 receipts must use the full transaction order, including deposits
+	// that cannot be decoded into geth transactions.
+	L2Receipts bool
 
 	// RPCProviderKind is a hint at what type of RPC provider we are dealing with
 	RPCProviderKind RPCProviderKind
@@ -128,6 +133,7 @@ type EthClient struct {
 	trustRPC bool
 
 	mustBePostMerge bool
+	l2Receipts      bool
 
 	log log.Logger
 
@@ -167,6 +173,7 @@ func NewEthClient(client client.RPC, log log.Logger, metrics caching.Metrics, co
 		recProvider:       recProvider,
 		trustRPC:          config.TrustRPC,
 		mustBePostMerge:   config.MustBePostMerge,
+		l2Receipts:        config.L2Receipts,
 		log:               log,
 		transactionsCache: caching.NewLRUCache[common.Hash, types.Transactions](metrics, "txs", config.TransactionsCacheSize),
 		headersCache:      caching.NewLRUCache[common.Hash, eth.BlockInfo](metrics, "headers", config.HeadersCacheSize),
@@ -253,24 +260,50 @@ func (s *EthClient) blockCall(ctx context.Context, method string, id rpcBlockID)
 	return info, txs, nil
 }
 
-func (s *EthClient) payloadCall(ctx context.Context, method string, id rpcBlockID) (*eth.ExecutionPayloadEnvelope, error) {
-	var block *RPCBlock
-	err := s.client.CallContext(ctx, &block, method, id.Arg(), true)
-	if err != nil {
-		return nil, eth.MaybeAsNotFoundErr(err)
-	}
-	if block == nil {
-		return nil, ethereum.NotFound
-	}
-	envelope, err := block.ExecutionPayloadEnvelope(s.trustRPC)
+// FetchL2Payload fetches and verifies a numbered L2 block using the caller's
+// existing RPC connection, including its transaction root and requested height.
+func FetchL2Payload(ctx context.Context, rpc rpcClient, number uint64) (*eth.ExecutionPayload, error) {
+	_, envelope, err := fetchPayload(ctx, rpc, "eth_getBlockByNumber", numberID(number), false)
 	if err != nil {
 		return nil, err
 	}
-	if err := id.CheckID(envelope.ExecutionPayload.ID()); err != nil {
-		return nil, fmt.Errorf("fetched payload does not match requested ID: %w", err)
+	return envelope.ExecutionPayload, nil
+}
+
+func fetchPayload(ctx context.Context, rpc rpcClient, method string, id rpcBlockID, trustRPC bool) (*RPCHeader, *eth.ExecutionPayloadEnvelope, error) {
+	var block *RPCPayload
+	err := rpc.CallContext(ctx, &block, method, id.Arg(), true)
+	if err != nil {
+		return nil, nil, eth.MaybeAsNotFoundErr(err)
 	}
-	s.payloadsCache.Add(envelope.ExecutionPayload.BlockHash, envelope)
-	return envelope, nil
+	if block == nil {
+		return nil, nil, ethereum.NotFound
+	}
+	envelope, err := block.ExecutionPayloadEnvelope(trustRPC)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := id.CheckID(envelope.ExecutionPayload.ID()); err != nil {
+		return nil, nil, fmt.Errorf("fetched payload does not match requested ID: %w", err)
+	}
+	return &block.RPCHeader, envelope, nil
+}
+
+func (s *EthClient) payloadCall(ctx context.Context, method string, id rpcBlockID) (*eth.ExecutionPayloadEnvelope, error) {
+	_, envelope, err := s.payloadWithHeader(ctx, method, id)
+	return envelope, err
+}
+
+func (s *EthClient) payloadWithHeader(ctx context.Context, method string, id rpcBlockID) (eth.BlockInfo, *eth.ExecutionPayloadEnvelope, error) {
+	hdr, envelope, err := fetchPayload(ctx, s.client, method, id, s.trustRPC)
+	if err != nil {
+		return nil, nil, err
+	}
+	// fetchPayload has already checked the block and the requested ID.
+	info := eth.HeaderBlockInfoTrusted(hdr.Hash, hdr.CreateGethHeader())
+	s.headersCache.Add(hdr.Hash, info)
+	s.payloadsCache.Add(hdr.Hash, envelope)
+	return info, envelope, nil
 }
 
 // ChainID fetches the chain id of the internal RPC.
@@ -348,17 +381,40 @@ func (s *EthClient) FetchReceiptsByNumber(ctx context.Context, number uint64) (e
 // It verifies the receipt hash in the block header against the receipt hash of the fetched receipts
 // to ensure that the execution engine did not fail to return any receipts.
 func (s *EthClient) FetchReceipts(ctx context.Context, blockHash common.Hash) (eth.BlockInfo, types.Receipts, error) {
-	info, txs, err := s.InfoAndTxsByHash(ctx, blockHash)
+	info, txHashes, err := s.receiptBlock(ctx, blockHash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("querying block: %w", err)
 	}
-
-	txHashes, _ := eth.TransactionsToHashes(txs), eth.ToBlockID(info)
 	receipts, err := s.recProvider.FetchReceipts(ctx, info, txHashes)
 	if err != nil {
 		return nil, nil, err
 	}
 	return info, receipts, nil
+}
+
+func (s *EthClient) receiptBlock(ctx context.Context, hash common.Hash) (eth.BlockInfo, []common.Hash, error) {
+	if !s.l2Receipts {
+		info, txs, err := s.InfoAndTxsByHash(ctx, hash)
+		if err != nil {
+			return nil, nil, err
+		}
+		return info, eth.TransactionsToHashes(txs), nil
+	}
+	info, hasHeader := s.headersCache.Get(hash)
+	envelope, hasPayload := s.payloadsCache.Get(hash)
+	if !hasHeader || !hasPayload {
+		var err error
+		info, envelope, err = s.payloadWithHeader(ctx, "eth_getBlockByHash", hashID(hash))
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	txs := envelope.ExecutionPayload.Transactions
+	hashes := make([]common.Hash, len(txs))
+	for i, raw := range txs {
+		hashes[i] = crypto.Keccak256Hash(raw)
+	}
+	return info, hashes, nil
 }
 
 // TransactionReceipt returns a receipt associated with transaction.

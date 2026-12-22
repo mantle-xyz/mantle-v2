@@ -6,6 +6,7 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl"
@@ -55,7 +56,7 @@ func TestExampleTxsTracing(gt *testing.T) {
 	ctx, transfer := tracer.Start(ctx, "transferring")
 	transferred := eth.GWei(42)
 	tx := alice.Transfer(bob.Address(), transferred)
-	logger.InfoContext(ctx, "transferred", "amount", transferred, "gas", tx.Included.Value().GasUsed)
+	oplog.WithContext(logger, ctx).Info("transferred", "amount", transferred, "gas", tx.Included.Value().GasUsed)
 	require.Equal(params.TxGas, tx.Included.Value().GasUsed, "transfers cost 21k gas")
 	transfer.End()
 

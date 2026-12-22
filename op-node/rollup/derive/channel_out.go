@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive/params"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -55,6 +57,7 @@ type ChannelOut interface {
 	ID() ChannelID
 	Reset() error
 	AddBlock(*rollup.Config, *types.Block) (*L1BlockInfo, error)
+	AddPayload(*rollup.Config, *eth.ExecutionPayload) (*L1BlockInfo, error)
 	InputBytes() int
 	ReadyBytes() int
 	Flush() error
@@ -122,6 +125,18 @@ func (co *SingularChannelOut) AddBlock(rollupCfg *rollup.Config, block *types.Bl
 	}
 
 	batch, l1Info, err := BlockToSingularBatch(rollupCfg, block)
+	if err != nil {
+		return nil, fmt.Errorf("converting block to batch: %w", err)
+	}
+	return l1Info, co.addSingularBatch(batch, l1Info.SequenceNumber)
+}
+
+func (co *SingularChannelOut) AddPayload(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*L1BlockInfo, error) {
+	if co.closed {
+		return nil, ErrChannelOutAlreadyClosed
+	}
+
+	batch, l1Info, err := PayloadToSingularBatch(rollupCfg, payload)
 	if err != nil {
 		return nil, fmt.Errorf("converting block to batch: %w", err)
 	}
@@ -222,6 +237,37 @@ func (co *SingularChannelOut) OutputFrame(w *bytes.Buffer, maxSize uint64) (uint
 	}
 }
 
+// PayloadToSingularBatch retains the canonical user transactions in their
+// original order and excludes the entire deposit prefix from batch data.
+func PayloadToSingularBatch(cfg *rollup.Config, payload *eth.ExecutionPayload) (*SingularBatch, *L1BlockInfo, error) {
+	if len(payload.Transactions) == 0 {
+		return nil, nil, fmt.Errorf("block %v has no transactions", payload.BlockHash)
+	}
+	if !optypes.IsDepositTxBytes(payload.Transactions[0]) {
+		return nil, nil, ErrNotDepositTx
+	}
+	info, err := payloadL1Info(cfg, payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	txs := make([]eth.Data, 0, len(payload.Transactions)-1)
+	for i, raw := range payload.Transactions {
+		if len(raw) == 0 {
+			return nil, nil, fmt.Errorf("empty transaction %d in block %s", i, payload.BlockHash)
+		}
+		if !optypes.IsDepositTxBytes(raw) {
+			txs = append(txs, raw)
+		}
+	}
+	return &SingularBatch{
+		ParentHash:   payload.ParentHash,
+		EpochNum:     rollup.Epoch(info.Number),
+		EpochHash:    info.BlockHash,
+		Timestamp:    uint64(payload.Timestamp),
+		Transactions: txs,
+	}, info, nil
+}
+
 // BlockToSingularBatch transforms a block into a batch object that can easily be RLP encoded.
 func BlockToSingularBatch(rollupCfg *rollup.Config, block *types.Block) (*SingularBatch, *L1BlockInfo, error) {
 	if len(block.Transactions()) == 0 {
@@ -230,7 +276,7 @@ func BlockToSingularBatch(rollupCfg *rollup.Config, block *types.Block) (*Singul
 
 	opaqueTxs := make([]hexutil.Bytes, 0, len(block.Transactions()))
 	for i, tx := range block.Transactions() {
-		if tx.Type() == types.DepositTxType {
+		if tx.Type() == optypes.DepositTxType {
 			continue
 		}
 		otx, err := tx.MarshalBinary()
@@ -241,7 +287,7 @@ func BlockToSingularBatch(rollupCfg *rollup.Config, block *types.Block) (*Singul
 	}
 
 	l1InfoTx := block.Transactions()[0]
-	if l1InfoTx.Type() != types.DepositTxType {
+	if l1InfoTx.Type() != optypes.DepositTxType {
 		return nil, nil, ErrNotDepositTx
 	}
 	l1Info, err := L1BlockInfoFromBytes(rollupCfg, block.Time(), l1InfoTx.Data())

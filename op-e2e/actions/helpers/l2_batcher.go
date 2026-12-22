@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
@@ -24,6 +23,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-batcher/batcher"
 	"github.com/ethereum-optimism/optimism/op-batcher/compressor"
 	batcherFlags "github.com/ethereum-optimism/optimism/op-batcher/flags"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
@@ -458,7 +458,7 @@ func (s *L2Batcher) ActL2BatchSubmitRaw(t Testing, payload []byte, txOpts ...fun
 			opt(rawTx)
 		}
 
-		gas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, rawTx.Data, nil)
+		gas, err := fees.FloorDataGas(true, rawTx.Data, nil)
 		require.NoError(t, err, "need to compute floor data gas")
 		rawTx.Gas = gas
 		txData = rawTx
@@ -533,7 +533,7 @@ func (s *L2Batcher) ActL2BatchSubmitMantleRaw(t Testing, payload []byte, txOpts 
 		for _, opt := range txOpts {
 			opt(rawTx)
 		}
-		gas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, rawTx.Data, nil)
+		gas, err := fees.FloorDataGas(true, rawTx.Data, nil)
 		require.NoError(t, err, "need to compute floor data gas")
 		rawTx.Gas = gas
 		txData = rawTx
@@ -645,7 +645,7 @@ func (s *L2Batcher) ActL2BatchSubmitMantleRawAtTime(t Testing, payload []byte, l
 		for _, opt := range txOpts {
 			opt(rawTx)
 		}
-		gas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, rawTx.Data, nil)
+		gas, err := fees.FloorDataGas(true, rawTx.Data, nil)
 		require.NoError(t, err, "need to compute floor data gas")
 		rawTx.Gas = gas
 		txData = rawTx

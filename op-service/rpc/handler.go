@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/node"
 	"github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/ethereum-optimism/optimism/op-service/jsonrpc"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	opmetrics "github.com/ethereum-optimism/optimism/op-service/metrics"
 	optls "github.com/ethereum-optimism/optimism/op-service/tls"
@@ -43,7 +44,8 @@ type Handler struct {
 
 	log         log.Logger
 	middlewares []Middleware
-	recorder    rpc.Recorder
+	recorder    jsonrpc.ServerRecorder
+	methods     sync.Map // bounded set of registered method labels for RPC metrics
 
 	// rpcRoutes is a collection of RPC servers
 	rpcRoutes     map[string]*rpc.Server
@@ -121,6 +123,9 @@ func (b *Handler) AddAPIToRPC(route string, api rpc.API) error {
 	if err := server.RegisterName(api.Namespace, api.Service); err != nil {
 		return fmt.Errorf("failed to register API namespace %s on route %q: %w", api.Namespace, route, err)
 	}
+	if b.recorder != nil {
+		b.trackMethods(api)
+	}
 	b.log.Info("registered API", "route", route, "namespace", api.Namespace)
 	return nil
 }
@@ -159,7 +164,6 @@ func (b *Handler) AddRPCWithAuthentication(route string, isAuthenticated *bool) 
 	}
 
 	srv := rpc.NewServer()
-	srv.SetRecorder(b.recorder)
 
 	if err := srv.RegisterName("health", &healthzAPI{
 		appVersion: b.appVersion,
@@ -222,10 +226,28 @@ func (b *Handler) newHealthMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// Both geth versions provide the same CORS, vhost and JWT checks. Upstream
+// added disableGzip. Keep compression enabled as in op-geth, and drop the
+// four-argument case when the root module switches to upstream geth.
+func newHTTPHandlerStack(handler http.Handler, cors, hosts []string, jwtSecret []byte) http.Handler {
+	switch stack := any(node.NewHTTPHandlerStack).(type) {
+	case func(http.Handler, []string, []string, []byte, bool) http.Handler:
+		return stack(handler, cors, hosts, jwtSecret, false)
+	case func(http.Handler, []string, []string, []byte) http.Handler:
+		return stack(handler, cors, hosts, jwtSecret)
+	default:
+		panic("unsupported geth HTTP handler stack signature")
+	}
+}
+
 func (b *Handler) newHttpRPCMiddleware(server *rpc.Server, next http.Handler, jwtSecret []byte) http.Handler {
 	// Only allow RPC handlers behind the appropriate CORS / vhost / JWT setup.
 	// Note that websockets have their own handler-stack, also configured with CORS and JWT, separately.
-	httpHandler := node.NewHTTPHandlerStack(server, b.corsHosts, b.vHosts, jwtSecret)
+	var rpcHandler http.Handler = server
+	if b.recorder != nil {
+		rpcHandler = b.recordHTTP(server)
+	}
+	httpHandler := newHTTPHandlerStack(rpcHandler, b.corsHosts, b.vHosts, jwtSecret)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// URL is already stripped with http.StripPrefix
 		if r.URL.Path == "" {

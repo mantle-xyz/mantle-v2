@@ -10,18 +10,18 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-sync-tester/metrics"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/miner"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/ethereum-optimism/optimism/op-sync-tester/synctester/backend/config"
@@ -444,7 +444,8 @@ func (s *SyncTester) forkchoiceUpdated(ctx context.Context, session *eth.SyncTes
 		}
 		// https://github.com/ethereum-optimism/specs/blob/7b39adb0bea3b0a56d6d3a7d61feef5c33e49b73/specs/protocol/isthmus/exec-engine.md#header-validity-rules
 		// Implicitly determine whether isthmus is enabled by inspecting withdrawalsRoot from read only EL data
-		isIsthmus := newBlock.WithdrawalsRoot() != nil && len(*newBlock.WithdrawalsRoot()) == 32
+		header := newBlock.Header()
+		isIsthmus := header.WithdrawalsHash != nil
 		// Initialize payload args for sane payload ID
 		// All attr fields already sanity checked
 		args := miner.BuildPayloadArgs{
@@ -455,10 +456,10 @@ func (s *SyncTester) forkchoiceUpdated(ctx context.Context, session *eth.SyncTes
 			BeaconRoot:   attr.ParentBeaconBlockRoot,
 			NoTxPool:     attr.NoTxPool,
 			Transactions: newBlock.Transactions(),
-			GasLimit:     &newBlock.Header().GasLimit,
+			GasLimit:     &header.GasLimit,
 			Version:      payloadVersion,
 		}
-		config := &params.ChainConfig{}
+		config := &opparams.ChainConfig{}
 		if isCanyon {
 			args.Withdrawals = *attr.Withdrawals
 			config.CanyonTime = new(uint64)
@@ -624,7 +625,7 @@ func (s *SyncTester) validatePayload(logger log.Logger, isCanyon, isIsthmus bool
 	// https://github.com/ethereum/execution-apis/blob/584905270d8ad665718058060267061ecfd79ca5/src/engine/shanghai.md#specification
 	// Spec: MUST return {status: INVALID, latestValidHash: null, validationError: errorMessage | null} if the blockHash validation has failed.
 	blockHash := block.Hash()
-	config := &params.ChainConfig{}
+	config := &opparams.ChainConfig{}
 	if isCanyon {
 		config.CanyonTime = new(uint64)
 	}

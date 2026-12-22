@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/stretchr/testify/require"
+
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 )
 
 func TestInputError(t *testing.T) {
@@ -191,4 +195,59 @@ func testBytesN(t *testing.T, n int, x BytesN, alloc func() BytesN) {
 		require.NoError(t, z.UnmarshalJSON([]byte(fmt.Sprintf("%q", xStr))))
 		require.Equal(t, x, z)
 	})
+}
+
+func TestBlockAsPayloadForks(t *testing.T) {
+	canyon, isthmus, skadi := uint64(10), uint64(20), uint64(30)
+	op := &opparams.ChainConfig{CanyonTime: &canyon, IsthmusTime: &isthmus}
+	mantle := &opparams.ChainConfig{MantleSkadiTime: &skadi}
+	genesis := &opparams.ChainConfig{MantleSkadiTime: new(uint64)}
+	root := common.HexToHash("0x4321")
+	for _, tc := range []struct {
+		name       string
+		config     *opparams.ChainConfig
+		time       uint64
+		list, root bool
+	}{
+		{"disabled", &opparams.ChainConfig{}, math.MaxUint64, false, false},
+		{"before Canyon", op, 9, false, false},
+		{"Canyon", op, 10, true, false},
+		{"before Isthmus", op, 19, true, false},
+		{"Isthmus", op, 20, true, true},
+		{"after Isthmus", op, 21, true, true},
+		{"before Skadi", mantle, 29, false, false},
+		{"Skadi", mantle, 30, true, true},
+		{"after Skadi", mantle, 31, true, true},
+		{"Skadi at genesis", genesis, 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := &types.Header{
+				Number: big.NewInt(1), Difficulty: new(big.Int), BaseFee: big.NewInt(100),
+				Time: tc.time, UncleHash: types.EmptyUncleHash, TxHash: types.EmptyTxsHash,
+			}
+			if tc.root {
+				header.WithdrawalsHash = &root
+				header.RequestsHash = &types.EmptyRequestsHash
+			} else if tc.list {
+				header.WithdrawalsHash = &types.EmptyWithdrawalsHash
+			}
+			block := types.NewBlockWithHeader(header)
+			env, err := BlockAsPayloadEnv(block, tc.config)
+			require.NoError(t, err)
+			payload := env.ExecutionPayload
+			if tc.list {
+				require.Equal(t, &types.Withdrawals{}, payload.Withdrawals)
+			} else {
+				require.Nil(t, payload.Withdrawals)
+			}
+			if tc.root {
+				require.Equal(t, &root, payload.WithdrawalsRoot)
+			} else {
+				require.Nil(t, payload.WithdrawalsRoot)
+			}
+			actual, ok := env.CheckBlockHash()
+			require.Equal(t, block.Hash(), actual)
+			require.True(t, ok)
+		})
+	}
 }

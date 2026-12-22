@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/ethereum-optimism/optimism/devnet-sdk/telemetry"
+	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/ethereum-optimism/optimism/op-service/log/logfilter"
 	"github.com/ethereum-optimism/optimism/op-service/logmods"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
@@ -187,8 +188,7 @@ func (t *testingT) WithCtx(ctx context.Context) T {
 	expected := TestScope(t.ctx)
 	got := TestScope(ctx)
 	t.req.Equal(expected, got, "cannot replace context with different test-scope")
-	logger := t.logger.New()
-	logger.SetContext(ctx)
+	logger := oplog.WithContext(t.logger, ctx)
 	out := &testingT{
 		t:      t.t,
 		logger: logger,
@@ -217,8 +217,7 @@ func (t *testingT) Run(name string, fn func(T)) {
 		subGoT.Cleanup(func() {
 			span.End()
 		})
-		logger := t.logger.New()
-		logger.SetContext(ctx) // attach the sub-test context as default log-context
+		logger := oplog.WithContext(t.logger, ctx)
 
 		subT := &testingT{
 			t:      subGoT,
@@ -319,7 +318,7 @@ func SerialT(t *testing.T) T {
 		// Apply default log level. This may be overridden later.
 		h.Set(logfilter.DefaultMute(logfilter.Level(log.LevelInfo).Show()))
 	}
-	logger.SetContext(ctx) // Set the default context; any log call without context will use this
+	logger = oplog.WithContext(logger, ctx)
 
 	out := &testingT{
 		t:      t,

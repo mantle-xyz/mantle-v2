@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
@@ -100,7 +101,7 @@ func runSetCodeTxTypeTest(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 		GasTipCap: uint256.NewInt(2),
 		AuthList:  []types.SetCodeAuthorization{auth1, auth2},
 	}
-	signer := types.NewIsthmusSigner(chainID)
+	signer := optypes.NewIsthmusSigner(chainID)
 	tx := types.MustSignNewTx(aliceSecret, signer, txdata)
 
 	err = cl.SendTransaction(t.Ctx(), tx)
@@ -389,7 +390,7 @@ func runSetCodeTxTypeWithContractCreationBitSetTest(gt *testing.T, testCfg *help
 
 	sequencer.ActL2EmptyBlock(t) // we'll inject the setcode tx in this block's batch
 
-	signer := types.NewIsthmusSigner(chainID)
+	signer := optypes.NewIsthmusSigner(chainID)
 
 	rng := rand.New(rand.NewSource(0))
 	tx := testutils.RandomSetCodeTx(rng, signer)

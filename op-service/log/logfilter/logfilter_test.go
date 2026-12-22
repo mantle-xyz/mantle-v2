@@ -11,6 +11,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/log"
 
+	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	. "github.com/ethereum-optimism/optimism/op-service/log/logfilter"
 	"github.com/ethereum-optimism/optimism/op-service/logmods"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
@@ -221,7 +222,7 @@ func TestFilterEvaluationOrder(t *testing.T) {
 
 	// Test error log with admin context - should be shown by final override
 	adminCtx := ContextWithFoo(context.Background(), "admin")
-	logger.ErrorContext(adminCtx, "error with admin")
+	oplog.WithContext(logger, adminCtx).Error("error with admin")
 
 	// Verify results
 	errorWithoutAdmin := capturer.FindLog(testlog.NewMessageFilter("error without admin"))
@@ -297,8 +298,8 @@ func TestMultiCriteriaFiltering(t *testing.T) {
 	userCtx := ContextWithUserID(context.Background(), "user")
 
 	logger.Debug("debug from admin", slog.String("ctx", "admin"))
-	logger.DebugContext(adminCtx, "debug from admin with context")
-	logger.DebugContext(userCtx, "debug from user")
+	oplog.WithContext(logger, adminCtx).Debug("debug from admin with context")
+	oplog.WithContext(logger, userCtx).Debug("debug from user")
 	logger.Error("error log")
 	logger.Info("info log")
 
@@ -338,9 +339,9 @@ func TestCascadingFilters(t *testing.T) {
 	adminCtx := ContextWithUserID(context.Background(), "admin")
 	adminMetricsCtx := ContextWithComponent(ContextWithUserID(context.Background(), "admin"), "metrics")
 
-	logger.ErrorContext(context.Background(), "error log")
-	logger.DebugContext(adminCtx, "admin debug")
-	logger.DebugContext(adminMetricsCtx, "admin metrics debug")
+	oplog.WithContext(logger, context.Background()).Error("error log")
+	oplog.WithContext(logger, adminCtx).Debug("admin debug")
+	oplog.WithContext(logger, adminMetricsCtx).Debug("admin metrics debug")
 
 	// Verify results
 	errorLog := capturer.FindLog(testlog.NewMessageFilter("error log"))
@@ -464,9 +465,9 @@ func TestWrapFilterHandler(t *testing.T) {
 	filterHandler.Set(DefaultMute(CtxTestKeySelector("alice").Show()))
 
 	// Log some things
-	logger.InfoContext(context.Background(), "unrecognized context 1")
-	logger.InfoContext(ContextWithFoo(context.Background(), "alice"), "matched context")
-	logger.InfoContext(context.Background(), "unrecognized context 2")
+	oplog.WithContext(logger, context.Background()).Info("unrecognized context 1")
+	oplog.WithContext(logger, ContextWithFoo(context.Background(), "alice")).Info("matched context")
+	oplog.WithContext(logger, context.Background()).Info("unrecognized context 2")
 
 	// Now see if the filter worked - only the matched context should be captured
 	rec := capturer.FindLog(testlog.NewMessageFilter("matched context"))
@@ -520,9 +521,9 @@ func TestREADMEExamples(t *testing.T) {
 		adminCtx := ContextWithUserID(context.Background(), "admin")
 		userCtx := ContextWithUserID(context.Background(), "user")
 
-		logger.InfoContext(adminCtx, "admin info")
-		logger.InfoContext(userCtx, "user info")
-		logger.ErrorContext(userCtx, "user error")
+		oplog.WithContext(logger, adminCtx).Info("admin info")
+		oplog.WithContext(logger, userCtx).Info("user info")
+		oplog.WithContext(logger, userCtx).Error("user error")
 
 		require.NotNil(t, capturer.FindLog(testlog.NewMessageFilter("admin info")))
 		require.Nil(t, capturer.FindLog(testlog.NewMessageFilter("user info")))
@@ -553,7 +554,7 @@ func TestProblematicBehaviorWithEarlyTermination(t *testing.T) {
 		// This log is admin context but INFO level
 		// Expected: Should be muted (matches admin selector)
 		// Actual: Might not be muted due to early termination
-		logger.InfoContext(adminCtx, "admin info log")
+		oplog.WithContext(logger, adminCtx).Info("admin info log")
 
 		// This log is debug level but not admin context
 		// Expected: Should be muted (matches debug level selector)
@@ -596,7 +597,7 @@ func TestProblematicBehaviorWithEarlyTermination(t *testing.T) {
 		// This log is admin context and INFO level
 		// Expected: Should be shown (matches admin selector)
 		// Actual: Should work if admin filter is evaluated
-		logger.InfoContext(adminCtx, "admin info log")
+		oplog.WithContext(logger, adminCtx).Info("admin info log")
 
 		// This log is error level but not admin context
 		// Expected: Should be shown (matches error level selector)

@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/intentbuilder"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -90,8 +91,7 @@ func WithGasOracleService(
 		operatorKey, err := orch.keys.Secret(devkeys.ChallengerRole.Key(l2ELID.ChainID().ToBig()))
 		require.NoError(err, "failed to get operator key")
 
-		logger := p.Logger()
-		logger.SetContext(p.Ctx())
+		logger := oplog.WithContext(p.Logger(), p.Ctx())
 		logger.Info("Starting GasOracle service",
 			"l1RPC", l1EL.UserRPC(),
 			"l2RPC", l2EL.UserRPC(),

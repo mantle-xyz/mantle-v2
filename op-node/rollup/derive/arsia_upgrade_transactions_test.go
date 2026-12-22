@@ -1,15 +1,15 @@
 package derive
 
 import (
-	"math/big"
 	"testing"
 
-	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 )
 
 func TestArsiaSourcesMatchSpec(t *testing.T) {
@@ -51,18 +51,12 @@ func TestArsiaSourcesMatchSpec(t *testing.T) {
 	}
 }
 
-func toDepositTxn(t *testing.T, data hexutil.Bytes) (common.Address, *types.Transaction) {
-	txn := new(types.Transaction)
-	err := txn.UnmarshalBinary(data)
+func toDepositTxn(t *testing.T, data hexutil.Bytes) (common.Address, *optypes.DepositTx) {
+	t.Helper()
+	txn, err := optypes.UnmarshalDepositTx(data)
 	require.NoError(t, err)
-	require.Truef(t, txn.IsDepositTx(), "expected deposit txn, got %v", txn.Type())
-	require.False(t, txn.IsSystemTx())
-
-	signer := types.NewLondonSigner(big.NewInt(420))
-	from, err := signer.Sender(txn)
-	require.NoError(t, err)
-
-	return from, txn
+	require.False(t, txn.IsSystemTransaction)
+	return txn.From, txn
 }
 
 func TestArsiaNetworkTransactions(t *testing.T) {
@@ -76,10 +70,10 @@ func TestArsiaNetworkTransactions(t *testing.T) {
 		"L1Block deployer should be 0x4250...0000")
 	require.Equal(t, common.HexToAddress("0x4250000000000000000000000000000000000000"), deployL1BlockSender,
 		"L1Block deployer address verification")
-	require.Equal(t, deployArsiaL1BlockSource.SourceHash(), deployL1Block.SourceHash(),
+	require.Equal(t, deployArsiaL1BlockSource.SourceHash(), deployL1Block.SourceHash,
 		"L1Block source hash should match")
-	require.Nil(t, deployL1Block.To(), "L1Block deployment should have nil To (contract creation)")
-	require.Equal(t, l1BlockArsiaDeploymentBytecode, deployL1Block.Data(),
+	require.Nil(t, deployL1Block.To, "L1Block deployment should have nil To (contract creation)")
+	require.Equal(t, l1BlockArsiaDeploymentBytecode, deployL1Block.Data,
 		"L1Block deployment bytecode should match")
 
 	// Test 2: Deploy GasPriceOracle implementation
@@ -88,10 +82,10 @@ func TestArsiaNetworkTransactions(t *testing.T) {
 		"GasPriceOracle deployer should be 0x4250...0001")
 	require.Equal(t, common.HexToAddress("0x4250000000000000000000000000000000000001"), deployGasPriceOracleSender,
 		"GasPriceOracle deployer address verification")
-	require.Equal(t, deployArsiaGasPriceOracleSource.SourceHash(), deployGasPriceOracle.SourceHash(),
+	require.Equal(t, deployArsiaGasPriceOracleSource.SourceHash(), deployGasPriceOracle.SourceHash,
 		"GasPriceOracle source hash should match")
-	require.Nil(t, deployGasPriceOracle.To(), "GasPriceOracle deployment should have nil To (contract creation)")
-	require.Equal(t, gasPriceOracleArsiaDeploymentBytecode, deployGasPriceOracle.Data(),
+	require.Nil(t, deployGasPriceOracle.To, "GasPriceOracle deployment should have nil To (contract creation)")
+	require.Equal(t, gasPriceOracleArsiaDeploymentBytecode, deployGasPriceOracle.Data,
 		"GasPriceOracle deployment bytecode should match")
 
 	// Test 3: Deploy OperatorFeeVault implementation
@@ -100,33 +94,33 @@ func TestArsiaNetworkTransactions(t *testing.T) {
 		"OperatorFeeVault deployer should be 0x4250...0002")
 	require.Equal(t, common.HexToAddress("0x4250000000000000000000000000000000000002"), deployOperatorFeeVaultSender,
 		"OperatorFeeVault deployer address verification")
-	require.Equal(t, deployArsiaOperatorFeeVaultSource.SourceHash(), deployOperatorFeeVault.SourceHash(),
+	require.Equal(t, deployArsiaOperatorFeeVaultSource.SourceHash(), deployOperatorFeeVault.SourceHash,
 		"OperatorFeeVault source hash should match")
-	require.Nil(t, deployOperatorFeeVault.To(), "OperatorFeeVault deployment should have nil To (contract creation)")
-	require.Equal(t, operatorFeeVaultArsiaDeploymentByteCode, deployOperatorFeeVault.Data(),
+	require.Nil(t, deployOperatorFeeVault.To, "OperatorFeeVault deployment should have nil To (contract creation)")
+	require.Equal(t, operatorFeeVaultArsiaDeploymentByteCode, deployOperatorFeeVault.Data,
 		"OperatorFeeVault deployment bytecode should match")
 
 	// Test 4: Update L1Block proxy
 	updateL1BlockProxySender, updateL1BlockProxy := toDepositTxn(t, upgradeTxns[3])
 	require.Equal(t, updateL1BlockProxySender, common.Address{},
 		"L1Block proxy update should be from zero address (proxy admin)")
-	require.Equal(t, updateArsiaL1BlockProxySource.SourceHash(), updateL1BlockProxy.SourceHash(),
+	require.Equal(t, updateArsiaL1BlockProxySource.SourceHash(), updateL1BlockProxy.SourceHash,
 		"L1Block proxy update source hash should match")
-	require.NotNil(t, updateL1BlockProxy.To(), "L1Block proxy update should have non-nil To")
-	require.Equal(t, predeploys.L1BlockAddr, *updateL1BlockProxy.To(),
+	require.NotNil(t, updateL1BlockProxy.To, "L1Block proxy update should have non-nil To")
+	require.Equal(t, predeploys.L1BlockAddr, *updateL1BlockProxy.To,
 		"L1Block proxy update should target L1Block predeploy address")
-	require.Equal(t, common.HexToAddress("0x4200000000000000000000000000000000000015"), *updateL1BlockProxy.To(),
+	require.Equal(t, common.HexToAddress("0x4200000000000000000000000000000000000015"), *updateL1BlockProxy.To,
 		"L1Block predeploy address verification")
 
 	// Verify upgradeTo calldata format: 0x3659cfe6 + padded address
-	require.Equal(t, 4+32, len(updateL1BlockProxy.Data()),
+	require.Equal(t, 4+32, len(updateL1BlockProxy.Data),
 		"L1Block proxy update calldata should be 36 bytes (4 byte selector + 32 byte address)")
-	require.Equal(t, common.FromHex("0x3659cfe6"), updateL1BlockProxy.Data()[:4],
+	require.Equal(t, common.FromHex("0x3659cfe6"), updateL1BlockProxy.Data[:4],
 		"L1Block proxy update should call upgradeTo(address)")
 
 	// Verify the new implementation address in calldata matches computed address
 	expectedL1BlockAddr := arsiaL1BlockAddress
-	calldataAddr := common.BytesToAddress(updateL1BlockProxy.Data()[4:])
+	calldataAddr := common.BytesToAddress(updateL1BlockProxy.Data[4:])
 	require.Equal(t, expectedL1BlockAddr, calldataAddr,
 		"L1Block proxy update should point to new implementation address")
 
@@ -134,23 +128,23 @@ func TestArsiaNetworkTransactions(t *testing.T) {
 	updateGasPriceOracleSender, updateGasPriceOracle := toDepositTxn(t, upgradeTxns[4])
 	require.Equal(t, updateGasPriceOracleSender, common.Address{},
 		"GasPriceOracle proxy update should be from zero address (proxy admin)")
-	require.Equal(t, updateArsiaGasPriceOracleProxySource.SourceHash(), updateGasPriceOracle.SourceHash(),
+	require.Equal(t, updateArsiaGasPriceOracleProxySource.SourceHash(), updateGasPriceOracle.SourceHash,
 		"GasPriceOracle proxy update source hash should match")
-	require.NotNil(t, updateGasPriceOracle.To(), "GasPriceOracle proxy update should have non-nil To")
-	require.Equal(t, predeploys.GasPriceOracleAddr, *updateGasPriceOracle.To(),
+	require.NotNil(t, updateGasPriceOracle.To, "GasPriceOracle proxy update should have non-nil To")
+	require.Equal(t, predeploys.GasPriceOracleAddr, *updateGasPriceOracle.To,
 		"GasPriceOracle proxy update should target GasPriceOracle predeploy address")
-	require.Equal(t, common.HexToAddress("0x420000000000000000000000000000000000000F"), *updateGasPriceOracle.To(),
+	require.Equal(t, common.HexToAddress("0x420000000000000000000000000000000000000F"), *updateGasPriceOracle.To,
 		"GasPriceOracle predeploy address verification")
 
 	// Verify upgradeTo calldata format
-	require.Equal(t, 4+32, len(updateGasPriceOracle.Data()),
+	require.Equal(t, 4+32, len(updateGasPriceOracle.Data),
 		"GasPriceOracle proxy update calldata should be 36 bytes")
-	require.Equal(t, common.FromHex("0x3659cfe6"), updateGasPriceOracle.Data()[:4],
+	require.Equal(t, common.FromHex("0x3659cfe6"), updateGasPriceOracle.Data[:4],
 		"GasPriceOracle proxy update should call upgradeTo(address)")
 
 	// Verify the new implementation address in calldata
 	expectedGPOAddr := arsiaGasPriceOracleAddress
-	calldataGPOAddr := common.BytesToAddress(updateGasPriceOracle.Data()[4:])
+	calldataGPOAddr := common.BytesToAddress(updateGasPriceOracle.Data[4:])
 	require.Equal(t, expectedGPOAddr, calldataGPOAddr,
 		"GasPriceOracle proxy update should point to new implementation address")
 
@@ -158,24 +152,24 @@ func TestArsiaNetworkTransactions(t *testing.T) {
 	updateOperatorFeeVaultSender, updateOperatorFeeVault := toDepositTxn(t, upgradeTxns[5])
 	require.Equal(t, updateOperatorFeeVaultSender, common.Address{},
 		"OperatorFeeVault proxy update should be from zero address (proxy admin)")
-	require.Equal(t, updateArsiaOperatorFeeVaultProxySource.SourceHash(), updateOperatorFeeVault.SourceHash(),
+	require.Equal(t, updateArsiaOperatorFeeVaultProxySource.SourceHash(), updateOperatorFeeVault.SourceHash,
 		"OperatorFeeVault proxy update source hash should match")
-	require.NotNil(t, updateOperatorFeeVault.To(), "OperatorFeeVault proxy update should have non-nil To")
-	require.Equal(t, predeploys.OperatorFeeVaultAddr, *updateOperatorFeeVault.To(),
+	require.NotNil(t, updateOperatorFeeVault.To, "OperatorFeeVault proxy update should have non-nil To")
+	require.Equal(t, predeploys.OperatorFeeVaultAddr, *updateOperatorFeeVault.To,
 		"OperatorFeeVault proxy update should target OperatorFeeVault predeploy address")
-	require.Equal(t, common.HexToAddress("0x420000000000000000000000000000000000001b"), *updateOperatorFeeVault.To(),
+	require.Equal(t, common.HexToAddress("0x420000000000000000000000000000000000001b"), *updateOperatorFeeVault.To,
 		"OperatorFeeVault predeploy address verification")
 
 	// Verify upgradeTo calldata format
-	require.Equal(t, 4+32, len(updateOperatorFeeVault.Data()),
+	require.Equal(t, 4+32, len(updateOperatorFeeVault.Data),
 		"OperatorFeeVault proxy update calldata should be 36 bytes")
-	require.Equal(t, common.FromHex("0x3659cfe6"), updateOperatorFeeVault.Data()[:4],
+	require.Equal(t, common.FromHex("0x3659cfe6"), updateOperatorFeeVault.Data[:4],
 		"OperatorFeeVault proxy update should call upgradeTo(address)")
 
 	// Verify the new implementation address in calldata
 
 	expectedOperatorFeeVaultAddr := arsiaOperatorFeeVaultAddress
-	calldataOperatorFeeVaultAddr := common.BytesToAddress(updateOperatorFeeVault.Data()[4:])
+	calldataOperatorFeeVaultAddr := common.BytesToAddress(updateOperatorFeeVault.Data[4:])
 	require.Equal(t, expectedOperatorFeeVaultAddr, calldataOperatorFeeVaultAddr,
 		"OperatorFeeVault proxy update should point to new implementation address")
 
@@ -185,16 +179,16 @@ func TestArsiaNetworkTransactions(t *testing.T) {
 		"Enable Arsia should be from L1InfoDepositer address")
 	require.Equal(t, common.HexToAddress("0xDeaDDEaDDeAdDeAdDEAdDEaddeAddEAdDEAd0001"), enableArsiaSender,
 		"L1InfoDepositer address verification")
-	require.Equal(t, enableArsiaSource.SourceHash(), enableArsia.SourceHash(),
+	require.Equal(t, enableArsiaSource.SourceHash(), enableArsia.SourceHash,
 		"Enable Arsia source hash should match")
-	require.NotNil(t, enableArsia.To(), "Enable Arsia should have non-nil To")
-	require.Equal(t, predeploys.GasPriceOracleAddr, *enableArsia.To(),
+	require.NotNil(t, enableArsia.To, "Enable Arsia should have non-nil To")
+	require.Equal(t, predeploys.GasPriceOracleAddr, *enableArsia.To,
 		"Enable Arsia should target GasPriceOracle predeploy address")
-	require.Equal(t, common.HexToAddress("0x420000000000000000000000000000000000000F"), *enableArsia.To(),
+	require.Equal(t, common.HexToAddress("0x420000000000000000000000000000000000000F"), *enableArsia.To,
 		"Enable Arsia target address verification")
-	require.Equal(t, enableArsiaInput, enableArsia.Data(),
+	require.Equal(t, enableArsiaInput, enableArsia.Data,
 		"Enable Arsia should call setArsia()")
-	require.Equal(t, 4, len(enableArsia.Data()),
+	require.Equal(t, 4, len(enableArsia.Data),
 		"Enable Arsia calldata should be 4 bytes (function selector only)")
 }
 
@@ -236,45 +230,17 @@ func TestArsiaUpgradeTransactionOrder(t *testing.T) {
 	upgradeTxns, err := MantleArsiaNetworkUpgradeTransactions()
 	require.NoError(t, err)
 
-	// Expected order:
-	// 1. Deploy L1Block implementation
-	// 2. Deploy GasPriceOracle implementation
-	// 3. Deploy OperatorFeeVault implementation
-	// 4. Upgrade L1Block proxy
-	// 5. Upgrade GasPriceOracle proxy
-	// 6. Upgrade OperatorFeeVault proxy
-	// 7. Enable Arsia mode
+	require.Len(t, upgradeTxns, 7)
+	// The three deployments must precede the proxy upgrades and activation.
+	for i, raw := range upgradeTxns {
+		_, tx := toDepositTxn(t, raw)
+		if i < 3 {
+			require.Nil(t, tx.To, "expected deployment at %d", i)
+		} else {
+			require.NotNil(t, tx.To, "expected contract call at %d", i)
+		}
+	}
 
-	// Check deployment transactions come before proxy upgrades
-	deployL1Block := upgradeTxns[0]
-	deployGPO := upgradeTxns[1]
-	deployOperatorFeeVault := upgradeTxns[2]
-	upgradeL1BlockProxy := upgradeTxns[3]
-	upgradeGPOProxy := upgradeTxns[4]
-	upgradeOperatorFeeVaultProxy := upgradeTxns[5]
-	enableArsiaTx := upgradeTxns[6]
-
-	// Deployments should have nil To (contract creation)
-	var deployL1BlockTx, deployGPOTx, deployOperatorFeeVaultTx types.Transaction
-	require.NoError(t, deployL1BlockTx.UnmarshalBinary(deployL1Block))
-	require.NoError(t, deployGPOTx.UnmarshalBinary(deployGPO))
-	require.NoError(t, deployOperatorFeeVaultTx.UnmarshalBinary(deployOperatorFeeVault))
-	require.Nil(t, deployL1BlockTx.To(), "First tx should be L1Block deployment")
-	require.Nil(t, deployGPOTx.To(), "Second tx should be GasPriceOracle deployment")
-	require.Nil(t, deployOperatorFeeVaultTx.To(), "Third tx should be OperatorFeeVault deployment")
-
-	// Proxy upgrades should have non-nil To
-	var upgradeL1BlockProxyTx, upgradeGPOProxyTx, upgradeOperatorFeeVaultProxyTx, enableArsiaTxParsed types.Transaction
-	require.NoError(t, upgradeL1BlockProxyTx.UnmarshalBinary(upgradeL1BlockProxy))
-	require.NoError(t, upgradeGPOProxyTx.UnmarshalBinary(upgradeGPOProxy))
-	require.NoError(t, upgradeOperatorFeeVaultProxyTx.UnmarshalBinary(upgradeOperatorFeeVaultProxy))
-	require.NoError(t, enableArsiaTxParsed.UnmarshalBinary(enableArsiaTx))
-	require.NotNil(t, upgradeL1BlockProxyTx.To(), "Third tx should be L1Block proxy upgrade")
-	require.NotNil(t, upgradeGPOProxyTx.To(), "Fourth tx should be GasPriceOracle proxy upgrade")
-	require.NotNil(t, upgradeOperatorFeeVaultProxyTx.To(), "Fifth tx should be OperatorFeeVault proxy upgrade")
-	require.NotNil(t, enableArsiaTxParsed.To(), "Fifth tx should be enable Arsia")
-
-	t.Log("✅ Arsia upgrade transaction order is correct")
 }
 
 func TestArsiaComputedAddresses(t *testing.T) {

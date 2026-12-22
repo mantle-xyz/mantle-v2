@@ -1,9 +1,13 @@
 package rpc
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,4 +111,30 @@ func TestHandlerAuthentication(t *testing.T) {
 		require.NoError(t, defaultAuthenticatedClient.CallContext(ctx, &res, namespace+"_frobnicate", 6))
 		require.Equal(t, 12, res)
 	})
+}
+
+func TestHTTPHandlerStackCompatibility(t *testing.T) {
+	const origin = "https://app.example.org"
+	h := NewHandler("test", WithCORSHosts([]string{origin}), WithVHosts([]string{"node.example.org"}))
+	t.Cleanup(h.Stop)
+	call := func(host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"health_status"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	require.Equal(t, http.StatusForbidden, call("other.example.org").Code)
+	w := call("node.example.org")
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, origin, w.Header().Get("Access-Control-Allow-Origin"))
+	require.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
+	gz, err := gzip.NewReader(w.Body)
+	require.NoError(t, err)
+	body, err := io.ReadAll(gz)
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+	require.JSONEq(t, `{"jsonrpc":"2.0","id":1,"result":"test"}`, string(body))
 }

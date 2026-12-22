@@ -11,6 +11,8 @@ import (
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
+
+	"github.com/ethereum-optimism/optimism/op-service/jsonrpc"
 )
 
 // OutOfEventsErrCode is the RPC error-code used to signal that no buffered events are available to dequeue.
@@ -242,7 +244,7 @@ func (evs *Stream[E]) Serve() (*E, error) {
 	// we don't want to push events over a subscription at the same time as a client is pulling.
 	evs.closeSub()
 	if len(evs.queue) == 0 {
-		return nil, &gethrpc.JsonError{
+		return nil, &jsonrpc.Error{
 			Code:    OutOfEventsErrCode,
 			Message: "out of events",
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	nodeflags "github.com/ethereum-optimism/optimism/op-node/flags"
 )
 
@@ -52,10 +53,9 @@ func TestNewL1ChainConfig_CustomDirectAndEmbeddedAndNil(t *testing.T) {
 
 	// Indicative of an L2 chain config
 	// Which is what L3 chains need to provide
-	customOPStack := &params.ChainConfig{
-		ChainID:            testChainID,
-		BlobScheduleConfig: nil,
-		Optimism:           &params.OptimismConfig{},
+	customOPStack := &opparams.ChainConfig{
+		ChainID: testChainID, Optimism: &opparams.OptimismConfig{},
+		CanyonTime: new(uint64), ShanghaiTime: new(uint64),
 	}
 
 	// Prepare temp dir
@@ -86,7 +86,7 @@ func TestNewL1ChainConfig_CustomDirectAndEmbeddedAndNil(t *testing.T) {
 
 	// Embedded JSON file that contains { "config": <ChainConfig> }
 	customOPStackPath := filepath.Join(dir, "optimism_chain.json")
-	encode(customOPStackPath, wrapper{Config: customOPStack})
+	encode(customOPStackPath, map[string]any{"config": customOPStack, "alloc": map[string]any{}})
 
 	// Helper to run the CLI with a given file path
 	runWithPath := func(path string) (*params.ChainConfig, error) {
@@ -116,6 +116,31 @@ func TestNewL1ChainConfig_CustomDirectAndEmbeddedAndNil(t *testing.T) {
 		require.NotNil(t, cfg)
 		require.Equal(t, custom.ChainID, cfg.ChainID)
 	})
+
+	t.Run("direct-op-parent", func(t *testing.T) {
+		path := filepath.Join(dir, "op.json")
+		encode(path, customOPStack)
+		cfg, err := runWithPath(path)
+		require.NoError(t, err)
+		require.Equal(t, testChainID, cfg.ChainID)
+		require.NotNil(t, cfg.ShanghaiTime)
+		require.Nil(t, cfg.BlobScheduleConfig)
+	})
+	for name, raw := range map[string]string{
+		"missing-id":       `{"blobSchedule":{}}`,
+		"wrong-id":         `{"chainId":42,"optimism":{}}`,
+		"unknown-l1-field": `{"chainId":424242,"blobSchedule":{},"typo":true}`,
+		"unknown-op-field": `{"config":{"chainId":424242,"optimism":{},"canyontim":0}}`,
+		"null-optimism":    `{"chainId":424242,"optimism":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(dir, name+".json")
+			require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
+			cfg, err := runWithPath(path)
+			require.Error(t, err)
+			require.Nil(t, cfg)
+		})
+	}
 
 	t.Run("nil-chainid-panics", func(t *testing.T) {
 		app := cli.NewApp()

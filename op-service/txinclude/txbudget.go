@@ -3,6 +3,7 @@ package txinclude
 import (
 	"math/big"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/core/types"
 )
@@ -88,8 +89,8 @@ func (b *TxBudget) AfterIncluded(budgetedCost eth.ETH, tx *IncludedTx) {
 	if receipt.L1BaseFeeScalar != nil {
 		l1BaseFeeScalar := new(big.Int).SetUint64(*receipt.L1BaseFeeScalar)
 		l1BlobBaseFeeScalar := new(big.Int).SetUint64(*receipt.L1BlobBaseFeeScalar)
-		costFunc := types.NewL1CostFuncFjord(receipt.L1GasPrice, receipt.L1BlobBaseFee, l1BaseFeeScalar, l1BlobBaseFeeScalar)
-		l1Cost, _ := costFunc(tx.Transaction.RollupCostData())
+		costFunc := fees.NewL1CostFuncFjord(receipt.L1GasPrice, receipt.L1BlobBaseFee, l1BaseFeeScalar, l1BlobBaseFeeScalar)
+		l1Cost, _ := costFunc(fees.TxRollupCostData(tx.Transaction))
 		actualCost.Add(actualCost, l1Cost)
 	}
 
@@ -99,10 +100,7 @@ func (b *TxBudget) AfterIncluded(budgetedCost eth.ETH, tx *IncludedTx) {
 		// Also see: https://specs.optimism.io/protocol/isthmus/exec-engine.html#operator-fee
 		// TODO(17817): This currently uses the Isthmus formula (divide by 1e6). Need to update to handle both
 		// Isthmus and Jovian formulas based on fork activation. Jovian formula multiplies by 100 instead.
-		operatorCost := new(big.Int).SetUint64(receipt.GasUsed)
-		operatorCost.Mul(operatorCost, new(big.Int).SetUint64(*receipt.OperatorFeeScalar))
-		operatorCost = operatorCost.Div(operatorCost, oneMillion)
-		operatorCost = operatorCost.Add(operatorCost, new(big.Int).SetUint64(*receipt.OperatorFeeConstant))
+		operatorCost := fees.OperatorCostIsthmus(receipt.GasUsed, new(big.Int).SetUint64(*receipt.OperatorFeeScalar), new(big.Int).SetUint64(*receipt.OperatorFeeConstant))
 		actualCost.Add(actualCost, operatorCost)
 	}
 

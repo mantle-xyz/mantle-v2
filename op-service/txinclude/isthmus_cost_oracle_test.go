@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-service/txinclude"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -100,7 +101,7 @@ func TestIsthmusCostOracleOPCost(t *testing.T) {
 		require.NoError(t, oracle.SetParams(context.Background()))
 		tx := types.NewTx(&types.DynamicFeeTx{})
 		got := oracle.OPCost(tx)
-		want, _ := types.NewL1CostFuncFjord(big.NewInt(102), big.NewInt(104), big.NewInt(103), big.NewInt(105))(tx.RollupCostData())
+		want, _ := fees.NewL1CostFuncFjord(big.NewInt(102), big.NewInt(104), big.NewInt(103), big.NewInt(105))(fees.TxRollupCostData(tx))
 		require.Equal(t, want, got)
 	})
 }

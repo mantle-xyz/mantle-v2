@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/consensus/misc/eip4844"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,5 +29,40 @@ func TestL1ChainConfigByChainID(t *testing.T) {
 		} else {
 			require.Equal(t, tc.expectedDepositContractAddress, config.DepositContractAddress)
 		}
+	}
+}
+
+func TestHoleskyBlobSchedule(t *testing.T) {
+	cfg := L1ChainConfigByChainID(ChainIDFromUInt64(17000))
+	require.NotNil(t, cfg)
+	require.NoError(t, cfg.CheckConfigForkOrder())
+	require.Equal(t, uint64(1696000704), *cfg.ShanghaiTime)
+
+	// Expected max blobs and base fees from Mantle op-geth v1.6.4 with
+	// nonzero excess gas, so changes to the update fraction are visible.
+	excess := uint64(20_000_000)
+	var previousMax int
+	for _, tc := range []struct {
+		name       string
+		activation *uint64
+		timestamp  uint64
+		maxBlobs   int
+		fee        uint64
+	}{
+		{"Cancun", cfg.CancunTime, 1707305664, 6, 399},
+		{"Prague", cfg.PragueTime, 1740434112, 9, 54},
+		{"Osaka", cfg.OsakaTime, 1759308480, 9, 54},
+		{"BPO1", cfg.BPO1Time, 1759800000, 15, 10},
+		{"BPO2", cfg.BPO2Time, 1760389824, 21, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotNil(t, tc.activation)
+			require.Equal(t, tc.timestamp, *tc.activation)
+			require.Equal(t, previousMax, eip4844.MaxBlobsPerBlock(cfg, tc.timestamp-1))
+			require.Equal(t, tc.maxBlobs, eip4844.MaxBlobsPerBlock(cfg, tc.timestamp))
+			fee := eip4844.CalcBlobFee(cfg, &types.Header{Time: tc.timestamp, ExcessBlobGas: &excess})
+			require.Equal(t, tc.fee, fee.Uint64())
+		})
+		previousMax = tc.maxBlobs
 	}
 }

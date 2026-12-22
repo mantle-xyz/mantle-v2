@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/ethereum/go-ethereum/ethclient"
+
+	"github.com/ethereum-optimism/optimism/op-core/superchain/bundle"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum/go-ethereum/ethclient"
-	"github.com/ethereum/go-ethereum/superchain"
 )
 
 type RegistryFullConfigSetSource struct {
@@ -20,7 +21,7 @@ func NewRegistryFullConfigSetSource(l1RPCURL string, networks []string) (*Regist
 	rollupCfgs := make([]*rollup.Config, 0, len(networks))
 	var dependencySet DependencySet
 	for _, network := range networks {
-		chainID, err := superchain.ChainIDByName(network)
+		chainID, err := bundle.ChainIDByName(network)
 		if err != nil {
 			return nil, err
 		}

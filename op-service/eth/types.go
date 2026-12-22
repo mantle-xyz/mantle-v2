@@ -16,9 +16,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/holiman/uint256"
+
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 )
 
 type ErrorCode int
@@ -435,10 +437,8 @@ func (envelope *ExecutionPayloadEnvelope) CheckBlockHash() (actual common.Hash, 
 	return blockHash, blockHash == payload.BlockHash
 }
 
-// BlockAsPayload converts a [*types.Block] to an [ExecutionPayload]. It can only be used to convert
-// OP-Stack blocks, as it follows Canyon and Isthmus rules to set the Withdrawals and
-// WithdrawalsRoot fields.
-func BlockAsPayload(bl *types.Block, config *params.ChainConfig) (*ExecutionPayload, error) {
+// BlockAsPayload converts an OP Stack or Mantle block using its L2 fork schedule.
+func BlockAsPayload(bl *types.Block, config *opparams.ChainConfig) (*ExecutionPayload, error) {
 	baseFee, overflow := uint256.FromBig(bl.BaseFee())
 	if overflow {
 		return nil, fmt.Errorf("invalid base fee in block: %s", bl.BaseFee())
@@ -472,25 +472,23 @@ func BlockAsPayload(bl *types.Block, config *params.ChainConfig) (*ExecutionPayl
 		Transactions:  opaqueTxs,
 		ExcessBlobGas: (*Uint64Quantity)(bl.ExcessBlobGas()),
 		BlobGasUsed:   (*Uint64Quantity)(bl.BlobGasUsed()),
-		// WithdrawalsRoot is only set starting at Isthmus
 	}
 
-	// MANTLE_FEATURES
-	// After MantleSkadi, the withdrawals list is non nil and empty
-	if config.IsCanyon(uint64(payload.Timestamp)) || config.IsMantleSkadi(uint64(payload.Timestamp)) {
+	// Skadi enables both the empty withdrawals list and the message passer
+	// storage root. OP chains enable them separately at Canyon and Isthmus.
+	timestamp := bl.Time()
+	skadi := config.IsMantleSkadi(timestamp)
+	if skadi || config.IsCanyon(timestamp) {
 		payload.Withdrawals = &types.Withdrawals{}
 	}
-
-	// MANTLE_FEATURES
-	// After MantleSkadi, the withdrawals root is set
-	if config.IsIsthmus(uint64(payload.Timestamp)) || config.IsMantleSkadi(uint64(payload.Timestamp)) {
+	if skadi || config.IsIsthmus(timestamp) {
 		payload.WithdrawalsRoot = bl.Header().WithdrawalsHash
 	}
 
 	return payload, nil
 }
 
-func BlockAsPayloadEnv(bl *types.Block, config *params.ChainConfig) (*ExecutionPayloadEnvelope, error) {
+func BlockAsPayloadEnv(bl *types.Block, config *opparams.ChainConfig) (*ExecutionPayloadEnvelope, error) {
 	payload, err := BlockAsPayload(bl, config)
 	if err != nil {
 		return nil, err
@@ -533,7 +531,7 @@ type PayloadAttributes struct {
 // type. Empty transactions are also considered non-Deposit transactions.
 func (a *PayloadAttributes) IsDepositsOnly() bool {
 	for _, tx := range a.Transactions {
-		if len(tx) == 0 || tx[0] != types.DepositTxType {
+		if !optypes.IsDepositTxBytes(tx) {
 			return false
 		}
 	}
@@ -546,7 +544,7 @@ func (a *PayloadAttributes) WithDepositsOnly() *PayloadAttributes {
 	clone := *a
 	depositTxs := make([]Data, 0, len(a.Transactions))
 	for _, tx := range a.Transactions {
-		if len(tx) > 0 && tx[0] == types.DepositTxType {
+		if optypes.IsDepositTxBytes(tx) {
 			depositTxs = append(depositTxs, tx)
 		}
 	}

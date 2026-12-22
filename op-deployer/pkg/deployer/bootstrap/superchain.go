@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
@@ -22,7 +23,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/urfave/cli/v2"
 )
@@ -40,8 +40,8 @@ type SuperchainConfig struct {
 	ProtocolVersionsOwner      common.Address
 	Guardian                   common.Address
 	Paused                     bool
-	RequiredProtocolVersion    params.ProtocolVersion
-	RecommendedProtocolVersion params.ProtocolVersion
+	RequiredProtocolVersion    opparams.ProtocolVersion
+	RecommendedProtocolVersion opparams.ProtocolVersion
 }
 
 func (c *SuperchainConfig) Check() error {
@@ -115,13 +115,13 @@ func SuperchainCLI(cliCtx *cli.Context) error {
 		Paused:                    paused,
 	}
 
-	// Default to op-geth params.OPStackSupport if not specified for required and recommended protocolversions
+	// Use the node version for unspecified required and recommended versions.
 	if requiredVersionStr != "" {
 		if err := cfg.RequiredProtocolVersion.UnmarshalText([]byte(requiredVersionStr)); err != nil {
 			return fmt.Errorf("failed to parse required protocol version: %w", err)
 		}
 	} else {
-		cfg.RequiredProtocolVersion = params.OPStackSupport
+		cfg.RequiredProtocolVersion = opparams.OPStackSupport
 	}
 
 	if recommendedVersionStr != "" {
@@ -129,7 +129,7 @@ func SuperchainCLI(cliCtx *cli.Context) error {
 			return fmt.Errorf("failed to parse recommended protocol version: %w", err)
 		}
 	} else {
-		cfg.RecommendedProtocolVersion = params.OPStackSupport
+		cfg.RecommendedProtocolVersion = opparams.OPStackSupport
 	}
 
 	ctx := ctxinterrupt.WithCancelOnInterrupt(cliCtx.Context)

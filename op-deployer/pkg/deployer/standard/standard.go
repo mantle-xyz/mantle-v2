@@ -3,15 +3,14 @@ package standard
 import (
 	"fmt"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
-	"github.com/ethereum-optimism/optimism/op-core/forks"
-
 	"github.com/ethereum-optimism/superchain-registry/validation"
-
-	"github.com/ethereum/go-ethereum/superchain"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+
+	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	"github.com/ethereum-optimism/optimism/op-core/forks"
+	"github.com/ethereum-optimism/optimism/op-core/superchain"
+	"github.com/ethereum-optimism/optimism/op-core/superchain/bundle"
 )
 
 const (
@@ -91,9 +90,9 @@ func ChallengerAddressFor(chainID uint64) (common.Address, error) {
 func SuperchainFor(chainID uint64) (superchain.Superchain, error) {
 	switch chainID {
 	case 1:
-		return superchain.GetSuperchain("mainnet")
+		return bundle.GetSuperchain("mainnet")
 	case 11155111:
-		return superchain.GetSuperchain("sepolia")
+		return bundle.GetSuperchain("sepolia")
 	default:
 		return superchain.Superchain{}, fmt.Errorf("unsupported chain ID: %d", chainID)
 	}

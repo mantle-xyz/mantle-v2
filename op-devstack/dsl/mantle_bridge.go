@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
@@ -243,7 +244,7 @@ func (b *MantleBridge) DepositETH(amount eth.ETH, from *EOA) MantleDeposit {
 	b.require.NoError(err, "failed to send ETH deposit")
 	b.require.Equal(types.ReceiptStatusSuccessful, l1Receipt.Status, "ETH deposit failed")
 
-	var l2DepositTx *types.DepositTx
+	var l2DepositTx *optypes.DepositTx
 	for _, log := range l1Receipt.Logs {
 		if dep, err := derive.UnmarshalDepositLogEvent(log); err == nil {
 			l2DepositTx = dep
@@ -252,7 +253,7 @@ func (b *MantleBridge) DepositETH(amount eth.ETH, from *EOA) MantleDeposit {
 	}
 	b.require.NotNil(l2DepositTx, "Could not find L2 deposit transaction in logs")
 
-	l2DepositTxHash := types.NewTx(l2DepositTx).Hash()
+	l2DepositTxHash := l2DepositTx.Hash()
 	sequencingWindowDuration := time.Duration(b.rollupCfg.SeqWindowSize) * b.l1Client.EstimateBlockTime()
 	var l2DepositReceipt *types.Receipt
 	b.require.Eventually(func() bool {
@@ -275,7 +276,7 @@ func (b *MantleBridge) DepositMNT(amount eth.ETH, from *EOA) MantleDeposit {
 	b.require.NoError(err, "failed to send MNT deposit")
 	b.require.Equal(types.ReceiptStatusSuccessful, l1Receipt.Status, "MNT deposit failed")
 
-	var l2DepositTx *types.DepositTx
+	var l2DepositTx *optypes.DepositTx
 	for _, log := range l1Receipt.Logs {
 		if dep, err := derive.UnmarshalDepositLogEvent(log); err == nil {
 			l2DepositTx = dep
@@ -284,7 +285,7 @@ func (b *MantleBridge) DepositMNT(amount eth.ETH, from *EOA) MantleDeposit {
 	}
 	b.require.NotNil(l2DepositTx, "Could not find L2 deposit transaction in logs")
 
-	l2DepositTxHash := types.NewTx(l2DepositTx).Hash()
+	l2DepositTxHash := l2DepositTx.Hash()
 	sequencingWindowDuration := time.Duration(b.rollupCfg.SeqWindowSize) * b.l1Client.EstimateBlockTime()
 	var l2DepositReceipt *types.Receipt
 	b.require.Eventually(func() bool {

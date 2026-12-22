@@ -1,9 +1,12 @@
 package sysgo
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-node/chaincfg"
@@ -22,18 +25,8 @@ func WithL2NetworkFromSuperchainRegistry(l2NetworkID stack.L2NetworkID, networkN
 		rollupCfg, err := chaincfg.GetRollupConfig(networkName)
 		require.NoError(err, "failed to load rollup config for network %s", networkName)
 
-		// Get the chain config from the superchain registry
-		chainCfg := chaincfg.ChainByName(networkName)
-		require.NotNil(chainCfg, "chain config not found for network %s", networkName)
-
-		// Load the chain config using superutil
-		paramsChainConfig, err := superutil.LoadOPStackChainConfigFromChainID(chainCfg.ChainID)
-		require.NoError(err, "failed to load chain config for network %s", networkName)
-
-		// Create a genesis config from the chain config
-		genesis := &core.Genesis{
-			Config: paramsChainConfig,
-		}
+		genesis, err := registryGenesis(rollupCfg.L2ChainID.Uint64())
+		require.NoError(err, "failed to load genesis config for network %s", networkName)
 
 		// Create the L2 network
 		l2Net := &L2Network{
@@ -47,6 +40,26 @@ func WithL2NetworkFromSuperchainRegistry(l2NetworkID stack.L2NetworkID, networkN
 		require.True(orch.l2Nets.SetIfMissing(l2NetworkID.ChainID(), l2Net),
 			fmt.Sprintf("must not already exist: %s", l2NetworkID))
 	})
+}
+
+// Devstack still constructs a legacy core.Genesis. Keep the conversion
+// here until the genesis migration and reject unsupported fork fields.
+func registryGenesis(chainID uint64) (*core.Genesis, error) {
+	cfg, err := superutil.LoadOPStackChainConfigFromChainID(chainID)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	executionCfg := new(params.ChainConfig)
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(executionCfg); err != nil {
+		return nil, fmt.Errorf("decoding registry chain %d: %w", chainID, err)
+	}
+	return &core.Genesis{Config: executionCfg}, nil
 }
 
 // WithEmptyDepSet creates an L2 network using the rollup config from the superchain registry

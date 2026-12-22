@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum-optimism/optimism/op-core/superchain/bundle"
 	"github.com/ethereum-optimism/optimism/op-node/params"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum/go-ethereum/superchain"
-	"github.com/stretchr/testify/require"
 )
 
 func TestDependencySet(t *testing.T) {
@@ -125,7 +126,7 @@ func testDependencySetSerialization(
 }
 
 func TestLoadDependencySetFromRegistry(t *testing.T) {
-	chainID, err := superchain.ChainIDByName("op-mainnet")
+	chainID, err := bundle.ChainIDByName("op-mainnet")
 	require.NoError(t, err)
 	depSet, err := FromRegistry(eth.ChainIDFromUInt64(chainID))
 	require.NoError(t, err)

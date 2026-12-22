@@ -3,9 +3,11 @@ package depset
 import (
 	"fmt"
 
-	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common/math"
-	"github.com/ethereum/go-ethereum/superchain"
+
+	"github.com/ethereum-optimism/optimism/op-core/superchain"
+	"github.com/ethereum-optimism/optimism/op-core/superchain/bundle"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
 type DependencySetSource interface {
@@ -33,7 +35,7 @@ func FromRegistry(chainID eth.ChainID) (DependencySet, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %v", superchain.ErrUnknownChain, chainID)
 	}
-	depSet, err := superchain.GetDepset(id)
+	depSet, err := bundle.GetDepset(id)
 	if err != nil {
 		return nil, err
 	}

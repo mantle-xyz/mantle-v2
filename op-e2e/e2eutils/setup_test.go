@@ -26,9 +26,14 @@ func TestSetup(t *testing.T) {
 		L1BlockTime:         15,
 		AllocType:           config.DefaultAllocType,
 	}
-	dp := MakeDeployParams(t, tp)
+	dp := MakeMantleDeployParams(t, tp)
 	alloc := &AllocParams{PrefundTestUsers: true}
-	sd := Setup(t, dp, alloc)
+	sd := SetupMantleNormal(t, dp, alloc)
+	require.NotNil(t, sd.RollupCfg.ChainOpConfig)
+	require.Equal(t, dp.DeployConfig.EIP1559Elasticity, sd.RollupCfg.ChainOpConfig.EIP1559Elasticity)
+	require.Equal(t, dp.DeployConfig.EIP1559Denominator, sd.RollupCfg.ChainOpConfig.EIP1559Denominator)
+	require.Equal(t, dp.DeployConfig.EIP1559Denominator, *sd.RollupCfg.ChainOpConfig.EIP1559DenominatorCanyon)
+
 	require.Contains(t, sd.L1Cfg.Alloc, dp.Addresses.Alice)
 	require.Equal(t, sd.L1Cfg.Alloc[dp.Addresses.Alice].Balance, Ether(1e12))
 

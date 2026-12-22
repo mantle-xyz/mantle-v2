@@ -8,11 +8,11 @@ import (
 	"strings"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/crossdomain"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/bigs"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -205,7 +205,7 @@ func makeDepositTx(
 	data []byte,
 	l1BlockHash common.Hash,
 	logIndex *big.Int,
-) types.DepositTx {
+) optypes.DepositTx {
 	// Create deposit transaction source
 	udp := derive.UserDepositSource{
 		L1BlockHash: l1BlockHash,
@@ -213,7 +213,7 @@ func makeDepositTx(
 	}
 
 	// Create deposit transaction
-	depositTx := types.DepositTx{
+	depositTx := optypes.DepositTx{
 		SourceHash:          udp.SourceHash(),
 		From:                from,
 		Value:               mntTxValue,

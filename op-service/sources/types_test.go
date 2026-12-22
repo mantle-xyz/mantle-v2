@@ -183,9 +183,9 @@ func TestBlockToExecutionPayloadIncludesEcotoneProperties(t *testing.T) {
 		ExcessBlobGas:    (*hexutil.Uint64)(hdr.ExcessBlobGas),
 	}
 
-	block := RPCBlock{
+	block := RPCPayload{
 		RPCHeader:    rhdr,
-		Transactions: types.Transactions{},
+		Transactions: RawTransactions{},
 		Withdrawals:  &types.Withdrawals{},
 	}
 
