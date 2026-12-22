@@ -448,7 +448,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use alloy_consensus::Sealable;
     use alloy_primitives::{Bytes, U256, b256};
@@ -687,7 +687,7 @@ mod tests {
     }
 
     /// Records the preimage of `node` and of every node below it.
-    fn record_preimages(node: &TrieNode, nodes: &mut HashMap<B256, Bytes>) {
+    pub(crate) fn record_preimages(node: &TrieNode, nodes: &mut HashMap<B256, Bytes>) {
         let mut preimage = Vec::new();
         node.encode(&mut preimage);
         nodes.insert(keccak256(&preimage), preimage.into());
