@@ -16,6 +16,14 @@ and not only against unit tests.
 A failing gas comparison also prints the three terms behind `tx_gas_used` and the inputs
 to intrinsic gas, so a mismatch says which term diverged, not just which transaction.
 
+With `op-evm2`, a block that mismatches is replayed once more, step by step against the
+node's `debug_traceTransaction`, until a transaction differs. The output then ends with the
+first step that starts differently: elsewhere in the code, with other gas or on another
+stack. The step before it is the one that ran differently, and both are printed. If every
+step is alike the output says so: the difference is then in the intrinsic gas, the refund,
+the fees or the deposit rules. A block that matches is not traced, so a range that matches
+pays nothing for this.
+
 Both engines start each block from the same RPC-backed parent state and go through the
 same checks. `op-revm` writes the EIP-4788 / EIP-2935 slots itself; `op-evm2`'s executor
 makes those system calls. With `op-evm2` the receipt fields come from the receipts the
@@ -80,12 +88,13 @@ gradually.
 
 Public endpoints rate-limit (HTTP 429) and serve historical state slowly, at seconds to
 minutes per block. Beyond a spot check, point `MANTLE_URL` at an archive node without a rate
-limit, such as an internal one.
+limit, such as an internal one. They do not serve `debug_traceTransaction` either, so there
+a mismatch names the transaction but not the step.
 
 To replay a chain's whole history after an op-evm2 change, run op-reth's `re-execute` on an
 archive datadir instead: it reads state from the database, checks every state change against
-the changesets, and covers millions of blocks in minutes. This tool then gives the
-per-transaction detail on the blocks that `re-execute` flags.
+the changesets, and covers millions of blocks in minutes. This tool then names the
+transaction and the step on the blocks that `re-execute` flags.
 
 ## Out of scope
 

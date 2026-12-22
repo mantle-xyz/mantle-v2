@@ -32,12 +32,14 @@ use alloy_provider::{
     },
 };
 use alloy_rpc_client::RpcClient;
+use alloy_rpc_types_trace::geth::{DefaultFrame, GethDefaultTracingOptions, StructLog};
 use dotenv::dotenv;
 use evm2::block::{BlockExecutor as _, BlockTransactionResult as _};
+use evm2_inspectors::tracing::{TracingInspector, TracingInspectorConfig};
 use futures::stream::{self, StreamExt};
 use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpReceiptEnvelope, OpTxEnvelope, TxDeposit};
 use op_alloy_network::Optimism;
-use op_evm2::{OpBlockExecutionCtx, OpBlockExecutor, OpEvmEnv, OpTx, op_precompiles};
+use op_evm2::{OpBlockExecutionCtx, OpBlockExecutor, OpEvm, OpEvmEnv, OpTx, op_precompiles};
 use op_revm::{
     OpTransaction,
     api::{builder::OpBuilder, default_ctx::DefaultOp},
@@ -421,8 +423,17 @@ async fn main() -> anyhow::Result<()> {
                 let replay = async {
                     match mantle_chain {
                         Some(chain) => {
-                            process_block_evm2(i, chain_id, chain, state_verify, client, &mut out)
-                                .await
+                            let client = client.clone();
+                            process_block_evm2(
+                                i,
+                                chain_id,
+                                chain,
+                                state_verify,
+                                client,
+                                &mut out,
+                                None,
+                            )
+                            .await
                         }
                         None => {
                             process_block(
@@ -431,7 +442,7 @@ async fn main() -> anyhow::Result<()> {
                                 spec_override,
                                 state_verify,
                                 export_cache_db,
-                                client,
+                                client.clone(),
                                 &mut out,
                             )
                             .await
@@ -447,6 +458,28 @@ async fn main() -> anyhow::Result<()> {
                     Ok(r) => r,
                     Err(_) => Err(anyhow::anyhow!("block timed out after {block_timeout_secs}s")),
                 };
+                // Only a block that mismatches is traced, in a second replay, so that a range
+                // that matches pays nothing for it.
+                if let (Ok(false), Some(chain)) = (&r, mantle_chain) {
+                    let mut steps = String::new();
+                    let mut detail = String::new();
+                    let trace = process_block_evm2(
+                        i,
+                        chain_id,
+                        chain,
+                        false,
+                        client,
+                        &mut detail,
+                        Some(&mut steps),
+                    );
+                    let timeout = std::time::Duration::from_secs(block_timeout_secs);
+                    match tokio::time::timeout(timeout, trace).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(e)) => logln!(steps, "  step trace failed: {e}"),
+                        Err(_) => logln!(steps, "  step trace timed out"),
+                    }
+                    logln!(out, "---- first different step ----\n{}", steps.trim_end());
+                }
                 (i, r, out)
             }
         })
@@ -778,6 +811,9 @@ async fn process_block(
 /// [`process_block`] on op-evm2's block executor, the one op-reth runs, from the same parent
 /// state and against the same checks. The executor makes the pre-block system calls itself, and
 /// the receipts and DA footprint are checked as it produced them.
+///
+/// With `steps`, it also runs each transaction step by step against the node's trace, until one
+/// differs, and writes there where.
 async fn process_block_evm2(
     block_number: u64,
     chain_id: u64,
@@ -785,6 +821,7 @@ async fn process_block_evm2(
     state_verify: bool,
     client: impl Provider<Optimism> + Clone,
     out: &mut String,
+    mut steps: Option<&mut String>,
 ) -> anyhow::Result<bool> {
     let block = client
         .get_block_by_number(block_number.into())
@@ -836,6 +873,12 @@ async fn process_block_evm2(
         logln!(out, "is_deposit: {}", tx.is_deposit());
 
         let evm_tx = Recovered::new_unchecked(OpTx::from_encoded(tx.clone(), raw_tx), caller);
+        if let Some(report) = steps.as_deref_mut() &&
+            report_first_step_difference(executor.evm_mut(), &evm_tx, tx_hash, &client, report)
+                .await?
+        {
+            steps = None;
+        }
         let output = executor.execute_transaction_without_commit((evm_tx, &tx)).map_err(|e| {
             anyhow::anyhow!("block {block_number} tx {tx_hash}: execution failed: {e}")
         })?;
@@ -863,8 +906,23 @@ async fn process_block_evm2(
             gas_refunded,
             gas_floor,
         };
-        all_receipts_match &=
+        let receipt_ok =
             check_receipt(&client, tx_hash, &tx, local, &mut local_receipts, out).await?;
+        all_receipts_match &= receipt_ok;
+        if !receipt_ok && let Some(report) = steps.take() {
+            logln!(
+                report,
+                "  tx {tx_hash}: every step runs like the node's, but its receipt differs: look \
+                 outside the steps, at the intrinsic gas, the refund, the fees or the deposit rules"
+            );
+        }
+    }
+    if let Some(report) = steps {
+        logln!(
+            report,
+            "  every step and receipt of the block is like the node's: look outside them, at the \
+             fees, the vaults, the pre-block writes or the DA footprint"
+        );
     }
 
     let mut block_ok = check_receipts_root(
@@ -921,6 +979,81 @@ async fn process_block_evm2(
     logln!(out, "Finished block {block_number}. Total CPU time: {:.6}s", elapsed.as_secs_f64());
 
     Ok(block_ok)
+}
+
+/// Runs `tx` on `evm`, without committing it, and compares its steps with those that the node's
+/// `debug_traceTransaction` reports. Writes the first difference to `report` and returns whether
+/// the search is over: there is one, or the node does not serve the trace.
+async fn report_first_step_difference(
+    evm: &mut OpEvm<'_, OpTx>,
+    tx: &Recovered<OpTx>,
+    tx_hash: &B256,
+    client: &(impl Provider<Optimism> + Clone),
+    report: &mut String,
+) -> anyhow::Result<bool> {
+    let opts = GethDefaultTracingOptions::default().disable_storage();
+    let mut inspector = TracingInspector::new(TracingInspectorConfig::from_geth_config(&opts));
+    let result = evm
+        .transact_with_inspector(tx, &mut inspector)
+        .map_err(|e| anyhow::anyhow!("tx {tx_hash}: execution failed: {e}"))?
+        .discard();
+    let local = inspector
+        .into_geth_builder()
+        .geth_traces_with_result_gas(&result, Bytes::new(), opts)
+        .struct_logs;
+    let trace = client.raw_request("debug_traceTransaction".into(), (tx_hash, opts)).await;
+    let remote = match trace {
+        Ok(DefaultFrame { struct_logs, .. }) => struct_logs,
+        Err(e) => {
+            logln!(report, "  the node serves no debug_traceTransaction to compare with: {e}");
+            return Ok(true);
+        }
+    };
+
+    let Some(index) = first_step_difference(&local, &remote) else { return Ok(false) };
+    logln!(
+        report,
+        "  ❌ tx {tx_hash}: step {index} is the first to start differently (steps: local={} \
+         onchain={}), so the one before it ran differently",
+        local.len(),
+        remote.len()
+    );
+    for index in index.saturating_sub(1)..=index {
+        for (side, steps) in [("local", &local), ("onchain", &remote)] {
+            match steps.get(index) {
+                Some(step) => logln!(report, "    #{index} {side:<7} {}", describe_step(step)),
+                None => logln!(report, "    #{index} {side:<7} has no such step"),
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The first step that starts differently in the two traces of a transaction: elsewhere, with
+/// other gas or on another stack. The cost of a step shows in the gas of the next one, and its
+/// name follows from where it is, so neither is compared: clients report them differently.
+fn first_step_difference(local: &[StructLog], remote: &[StructLog]) -> Option<usize> {
+    let start = |step: &StructLog| (step.depth, step.pc, step.gas, step.stack.clone());
+    local
+        .iter()
+        .zip(remote)
+        .position(|(local, remote)| start(local) != start(remote))
+        .or_else(|| (local.len() != remote.len()).then(|| local.len().min(remote.len())))
+}
+
+/// A step, with the top of its stack first.
+fn describe_step(step: &StructLog) -> String {
+    let stack = step.stack.iter().flatten().rev().take(7);
+    let stack: Vec<_> = stack.map(|word| format!("{word:#x}")).collect();
+    format!(
+        "depth={} pc={} {} gas={} cost={} stack=[{}]",
+        step.depth,
+        step.pc,
+        step.op,
+        step.gas,
+        step.gas_cost,
+        stack.join(", ")
+    )
 }
 
 /// Fetches a transaction's EIP-2718 encoding, which the L1 data fee is computed from, and
@@ -1664,7 +1797,7 @@ async fn verify_state_with_plain_reads(
 
 #[cfg(test)]
 mod tests {
-    use super::loggable_endpoint;
+    use super::{StructLog, U256, first_step_difference, loggable_endpoint};
 
     #[track_caller]
     fn check(url: &str, expected: &str) {
@@ -1704,6 +1837,43 @@ mod tests {
 
     /// A progress file counts only the running engine's blocks; lines written before the engine
     /// was recorded are op-revm's.
+    /// Steps of the given gas, one after another.
+    fn steps(gas: &[u64]) -> Vec<StructLog> {
+        let step = |(pc, gas): (usize, &u64)| StructLog {
+            pc: pc as u64,
+            gas: *gas,
+            depth: 1,
+            stack: Some(vec![U256::from(pc)]),
+            ..Default::default()
+        };
+        gas.iter().enumerate().map(step).collect()
+    }
+
+    #[test]
+    fn the_first_different_step_is_found() {
+        let trace = steps(&[100, 97, 94]);
+        assert_eq!(first_step_difference(&trace, &trace), None);
+        assert_eq!(first_step_difference(&trace, &steps(&[100, 97, 90])), Some(2));
+        let mut stack = trace.clone();
+        stack[1].stack = Some(vec![U256::from(7)]);
+        assert_eq!(first_step_difference(&trace, &stack), Some(1));
+    }
+
+    #[test]
+    fn a_trace_that_ends_early_differs_where_it_ends() {
+        assert_eq!(first_step_difference(&steps(&[100, 97, 94]), &steps(&[100, 97])), Some(2));
+    }
+
+    /// Clients name and price some steps differently, which changes nothing by itself.
+    #[test]
+    fn the_name_and_cost_of_a_step_are_not_compared() {
+        let trace = steps(&[100, 97]);
+        let mut other = trace.clone();
+        other[0].op = "KECCAK256".into();
+        other[0].gas_cost = 3;
+        assert_eq!(first_step_difference(&trace, &other), None);
+    }
+
     #[test]
     fn progress_is_per_engine() {
         use std::collections::HashSet;

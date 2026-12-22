@@ -3264,6 +3264,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "evm2-inspectors"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "798151ffea08880cbdef54b9d72cfe78936e0482ce74b60793c4384d96d71e3e"
+dependencies = [
+ "alloy-consensus",
+ "alloy-eip2930",
+ "alloy-eips",
+ "alloy-primitives",
+ "alloy-rpc-types-eth",
+ "alloy-rpc-types-trace",
+ "alloy-sol-types",
+ "colorchoice",
+ "evm2",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "evm2-macros"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7047,9 +7066,11 @@ dependencies = [
  "alloy-primitives",
  "alloy-provider",
  "alloy-rpc-client",
+ "alloy-rpc-types-trace",
  "anyhow",
  "dotenv",
  "evm2",
+ "evm2-inspectors",
  "futures",
  "op-alloy-consensus",
  "op-alloy-network",

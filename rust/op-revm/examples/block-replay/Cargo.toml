@@ -25,6 +25,9 @@ op-revm = { workspace = true, features = ["std", "serde"] }
 # `ENGINE=op-evm2`: the block executor op-reth runs, on the same RPC-backed state.
 op-evm2 = { workspace = true, features = ["std"] }
 evm2 = { workspace = true, features = ["std", "block"] }
+# The step traces of a block that mismatches, compared with the node's `debug_traceTransaction`.
+evm2-inspectors.workspace = true
+alloy-rpc-types-trace.workspace = true
 # `EthereumHardfork`, to implement the hardfork traits for the Mantle schedule op-evm2 reads.
 alloy-hardforks.workspace = true
 
