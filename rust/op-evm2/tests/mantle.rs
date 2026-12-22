@@ -10,7 +10,7 @@ use alloy_primitives::{
 };
 use common::{
     Account, COMPARED_SPECS, EarlierTx, Evm2Run, Scenario, Status, assert_parity_after,
-    assert_parity_run, run_evm2_after,
+    assert_parity_run, ratio_setter_code, run_evm2_after,
 };
 use op_alloy_consensus::TxDeposit;
 use op_evm2::{
@@ -324,8 +324,7 @@ fn l1_data_fee_scales_with_the_token_ratio() {
 }
 
 /// A transaction to `GasOracle` that sets the token ratio pays the ratio before it, and the next
-/// transaction of the block pays the new one: the transaction to `GasOracle` makes the EVM read
-/// the fee parameters again.
+/// transaction of the block pays the new one.
 #[test]
 fn token_ratio_set_in_a_block_applies_from_the_next_transaction() {
     for spec in COMPARED_SPECS {
@@ -343,10 +342,32 @@ fn token_ratio_set_in_a_block_applies_from_the_next_transaction() {
     }
 }
 
-/// A token ratio that a deposit sets applies from the next block only: a deposit does not make
-/// the EVM read the fee parameters again.
+/// Sets the token ratio by calling `GasOracle`, see [`ratio_setter_code`].
+const RATIO_SETTER: Address = address!("0x00000000000000000000000000000000000000c2");
+
+/// A token ratio that a contract sets applies from the next transaction too, although no
+/// transaction calls `GasOracle` directly: op-geth reads the ratio for every transaction.
 #[test]
-fn token_ratio_set_by_a_deposit_waits_for_the_next_block() {
+fn token_ratio_set_by_a_contract_applies_from_the_next_transaction() {
+    for spec in COMPARED_SPECS {
+        let set_ratio = EarlierTx {
+            caller: SENDER,
+            tx: user_tx(RATIO_SETTER, 0, 100_000, word(5)),
+            encoded: encoded(),
+        };
+        let mut scenario = fee_scenario(spec, user_tx(TARGET, 1, 50_000, Bytes::new()), 1);
+        scenario.state.insert(RATIO_SETTER, Account::with_code(ratio_setter_code()));
+
+        let fees = l1_fees(&scenario, &[set_ratio]);
+
+        assert!(!fees[0].is_zero(), "{spec:?}");
+        assert_eq!(fees[1], fees[0] * U256::from(5), "{spec:?}");
+    }
+}
+
+/// So does a token ratio that a deposit sets after a transaction of a user.
+#[test]
+fn token_ratio_set_by_a_deposit_applies_from_the_next_transaction() {
     for spec in COMPARED_SPECS {
         let first = EarlierTx {
             caller: SENDER,
@@ -364,7 +385,7 @@ fn token_ratio_set_by_a_deposit_waits_for_the_next_block() {
 
         let fees = l1_fees(&scenario, &[first, set_ratio]);
 
-        assert_eq!(fees[2], fees[0], "{spec:?}");
+        assert_eq!(fees[2], fees[0] * U256::from(5), "{spec:?}");
     }
 }
 
