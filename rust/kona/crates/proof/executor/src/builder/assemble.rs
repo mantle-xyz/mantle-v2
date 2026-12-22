@@ -8,7 +8,8 @@ use crate::{
 use alloc::vec::Vec;
 use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, Eip2718EncodableReceipt, Header, Sealed, TxReceipt};
 use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
-use alloy_primitives::{B256, Sealable, U256, logs_bloom};
+use alloy_primitives::{B256, Bytes, Sealable, U256, logs_bloom};
+use alloy_rlp::{EMPTY_LIST_CODE, Encodable, length_of_length};
 use alloy_trie::EMPTY_ROOT_HASH;
 use kona_genesis::RollupConfig;
 use kona_mpt::{TrieHinter, ordered_trie_with_encoder};
@@ -21,6 +22,46 @@ use evm2::{
     evm::env::BlockEnv,
 };
 use op_evm2::OpEvmTypes;
+
+/// `[MANTLE]` The largest RLP-encoded block that Mantle accepts from Limb, EIP-7934's limit:
+/// op-geth's `params.MaxBlockSize` and reth's `MAX_RLP_BLOCK_SIZE`.
+pub const MAX_RLP_BLOCK_SIZE: usize = 8_388_608;
+
+/// `[MANTLE]` **Consensus.** Rejects a block larger than [`MAX_RLP_BLOCK_SIZE`] from Limb, which
+/// activates Osaka on Mantle. OP Stack chains are exempt from EIP-7934, but Mantle's op-geth
+/// (`BlockValidator.ValidateBody`) and op-reth enforce it, so a proof that kept such a block would
+/// commit to a chain that no node follows.
+pub(crate) fn validate_block_size(
+    config: &RollupConfig,
+    header: &Header,
+    transactions: &[Bytes],
+) -> ExecutorResult<()> {
+    if !config.is_mantle_limb_active(header.timestamp) {
+        return Ok(());
+    }
+    let size = block_rlp_length(header, transactions);
+    if size > MAX_RLP_BLOCK_SIZE {
+        return Err(ExecutorError::BlockTooLarge { size, max: MAX_RLP_BLOCK_SIZE });
+    }
+    Ok(())
+}
+
+/// The length of the RLP-encoded block `[header, transactions, ommers, withdrawals]`, with the
+/// empty ommers and withdrawals lists of every Mantle block from Skadi. `transactions` are
+/// EIP-2718 encodings: a legacy one is itself an RLP list, and a typed one is wrapped in an RLP
+/// string.
+fn block_rlp_length(header: &Header, transactions: &[Bytes]) -> usize {
+    let list = |payload: usize| length_of_length(payload) + payload;
+    let transactions = transactions
+        .iter()
+        .map(|tx| match tx.first() {
+            Some(&first) if first >= EMPTY_LIST_CODE => tx.len(),
+            _ => tx.length(),
+        })
+        .sum();
+    const EMPTY_LISTS: usize = 2;
+    list(header.length() + list(transactions) + EMPTY_LISTS)
+}
 
 impl<P, H, F> StatelessL2Builder<'_, P, H, F>
 where
@@ -346,5 +387,87 @@ mod mantle_receipts_root_tests {
             roots[0], unstripped_root,
             "fixture is degenerate: stripping the nonce changed nothing",
         );
+    }
+}
+
+#[cfg(test)]
+mod block_size_tests {
+    use super::*;
+    use alloc::vec;
+    use alloy_consensus::{Block, BlockBody, SignableTransaction, TxEip1559, TxLegacy};
+    use alloy_eips::Encodable2718;
+    use alloy_primitives::Signature;
+    use kona_genesis::MantleHardForkConfig;
+    use op_alloy_consensus::{OpTxEnvelope, TxDeposit};
+
+    const LIMB: u64 = 100;
+
+    fn header(timestamp: u64) -> Header {
+        Header {
+            timestamp,
+            gas_limit: 60_000_000,
+            withdrawals_root: Some(EMPTY_ROOT_HASH),
+            requests_hash: Some(EMPTY_REQUESTS_HASH),
+            ..Default::default()
+        }
+    }
+
+    /// The length equals that of the whole block as alloy encodes it, for legacy, typed and deposit
+    /// transactions, around the sizes at which an RLP length prefix grows.
+    #[test]
+    fn block_rlp_length_matches_the_encoded_block() {
+        let signature = Signature::test_signature();
+        for input_len in [0usize, 1, 54, 55, 56, 200, 255, 256, 65_535, 65_536] {
+            let input: Bytes = vec![1u8; input_len].into();
+            let transactions = [
+                OpTxEnvelope::Deposit(
+                    TxDeposit { input: input.clone(), ..Default::default() }.seal_slow(),
+                ),
+                OpTxEnvelope::Legacy(
+                    TxLegacy { input: input.clone(), ..Default::default() }.into_signed(signature),
+                ),
+                OpTxEnvelope::Eip1559(
+                    TxEip1559 { input, ..Default::default() }.into_signed(signature),
+                ),
+            ];
+            for count in 0..=transactions.len() {
+                let transactions = transactions[..count].to_vec();
+                let encoded: Vec<Bytes> =
+                    transactions.iter().map(|tx| tx.encoded_2718().into()).collect();
+                let header = header(LIMB);
+                let body = BlockBody {
+                    transactions,
+                    ommers: Vec::<Header>::new(),
+                    withdrawals: Some(Default::default()),
+                };
+                let block = Block::new(header.clone(), body);
+                assert_eq!(
+                    block_rlp_length(&header, &encoded),
+                    alloy_rlp::encode(&block).len(),
+                    "{count} transactions with {input_len} bytes of input"
+                );
+            }
+        }
+    }
+
+    /// The limit starts at Limb, and never applies to a chain that is not Mantle.
+    #[test]
+    fn block_size_limit_starts_at_limb_on_mantle_only() {
+        let transactions = [Bytes::from(vec![0x7e; MAX_RLP_BLOCK_SIZE])];
+        let mantle = RollupConfig {
+            mantle_hardforks: MantleHardForkConfig {
+                mantle_limb_time: Some(LIMB),
+                ..MantleHardForkConfig::NONE
+            },
+            ..Default::default()
+        };
+
+        assert!(validate_block_size(&mantle, &header(LIMB - 1), &transactions).is_ok());
+        assert!(matches!(
+            validate_block_size(&mantle, &header(LIMB), &transactions),
+            Err(ExecutorError::BlockTooLarge { .. })
+        ));
+        let op = RollupConfig::default();
+        assert!(validate_block_size(&op, &header(u64::MAX), &transactions).is_ok());
     }
 }

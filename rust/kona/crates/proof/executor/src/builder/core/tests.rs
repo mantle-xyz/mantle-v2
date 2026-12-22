@@ -1,15 +1,16 @@
 use crate::{
-    BlockBuildingOutcome, ExecutorError, StatelessL2Builder,
+    BlockBuildingOutcome, ExecutorError, MAX_RLP_BLOCK_SIZE, StatelessL2Builder,
     test_utils::{
         ExecutorTestFixture, LoadedExecutorTestFixture, execute_loaded_fixture, load_test_fixture,
         run_test_fixture,
     },
 };
-use alloy_consensus::{Header, Transaction};
-use alloy_eips::Encodable2718;
-use alloy_primitives::{Address, Sealable, U256};
+use alloy_consensus::{Block, BlockBody, Header, Sealed, Transaction};
+use alloy_eips::{Decodable2718, Encodable2718};
+use alloy_primitives::{Address, Bytes, Sealable, U256};
+use alloy_rlp::Encodable;
 use kona_mpt::NoopTrieHinter;
-use op_alloy_consensus::{OpReceipt, SDMGasEntry, build_post_exec_tx};
+use op_alloy_consensus::{OpReceipt, OpTxEnvelope, SDMGasEntry, build_post_exec_tx};
 use op_evm2::constants::{BASE_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT};
 use rstest::rstest;
 use std::{
@@ -600,4 +601,58 @@ async fn mantle_spec_resolves_arsia_from_the_rollup_config() {
 
     assert_eq!(spec_by_timestamp_after_bedrock(config, arsia), OpSpecId::ARSIA);
     assert_ne!(spec_by_timestamp_after_bedrock(config, arsia - 1), OpSpecId::ARSIA);
+}
+
+/// `block-2300046` with a deposit appended whose input is `input_len` bytes. The deposit's gas
+/// limit is below its intrinsic gas, so it fails, but the block still includes it: a block of any
+/// size, within the gas limit, that needs no state beyond the fixture's.
+async fn fixture_with_deposit_input(input_len: usize) -> LoadedExecutorTestFixture {
+    let mut loaded = load_test_fixture(fixture_path("block-2300046.tar.gz")).await;
+    let txs = loaded.fixture.executing_payload.transactions.as_mut().unwrap();
+    let OpTxEnvelope::Deposit(l1_info) = OpTxEnvelope::decode_2718_exact(&txs[0]).unwrap() else {
+        panic!("the first transaction is the L1 info deposit")
+    };
+    let mut deposit = l1_info.into_inner();
+    deposit.input = vec![0u8; input_len].into();
+    deposit.gas_limit = 21_000;
+    txs.push(OpTxEnvelope::Deposit(Sealed::new(deposit)).encoded_2718().into());
+    loaded
+}
+
+/// The block's RLP length as alloy encodes the whole block, for `txs` under `header`.
+fn block_rlp_length(header: &Header, txs: &[Bytes]) -> usize {
+    let transactions =
+        txs.iter().map(|tx| OpTxEnvelope::decode_2718_exact(tx).unwrap()).collect::<Vec<_>>();
+    // Shanghai is active, so the body carries an empty withdrawals list.
+    let body = BlockBody { transactions, ommers: vec![], withdrawals: Some(Default::default()) };
+    Block::<OpTxEnvelope>::new(header.clone(), body).length()
+}
+
+/// `[MANTLE]` From Limb, a block larger than EIP-7934's limit is an invalid payload, as Mantle's
+/// op-geth has it (`BlockValidator.ValidateBody`), so the driver replaces it with its deposits.
+/// A block of exactly the limit is valid.
+#[tokio::test]
+async fn block_above_the_eip7934_limit_is_invalid() {
+    // A probe a few kilobytes below the limit, to find the input length that hits it exactly.
+    let probe_len = MAX_RLP_BLOCK_SIZE - 4_096;
+    let loaded = fixture_with_deposit_input(probe_len).await;
+    let txs = loaded.fixture.executing_payload.transactions.clone().unwrap();
+    let probe = execute_loaded_fixture(loaded, None).unwrap();
+    let probe_size = block_rlp_length(&probe.header, &txs);
+    assert!(probe_size < MAX_RLP_BLOCK_SIZE);
+    let exact_len = probe_len + (MAX_RLP_BLOCK_SIZE - probe_size);
+
+    let loaded = fixture_with_deposit_input(exact_len).await;
+    let txs = loaded.fixture.executing_payload.transactions.clone().unwrap();
+    let outcome = execute_loaded_fixture(loaded, None).expect("a block of the limit is valid");
+    assert_eq!(block_rlp_length(&outcome.header, &txs), MAX_RLP_BLOCK_SIZE);
+
+    let err =
+        execute_loaded_fixture(fixture_with_deposit_input(exact_len + 1).await, None).unwrap_err();
+    assert!(
+        matches!(err, ExecutorError::BlockTooLarge { size, max }
+            if size == MAX_RLP_BLOCK_SIZE + 1 && max == MAX_RLP_BLOCK_SIZE),
+        "{err}"
+    );
+    assert!(err.is_invalid_payload(), "{err}");
 }

@@ -4,6 +4,7 @@
 //! for OP Stack L2 chains that operates in a stateless manner, pulling required state
 //! data from a [`TrieDB`] during execution rather than maintaining full state.
 
+use super::assemble::validate_block_size;
 use crate::{ExecutorError, ExecutorResult, TrieDB, TrieDBError, TrieDBProvider};
 use alloc::{string::ToString, vec::Vec};
 use alloy_consensus::{Header, Sealed, crypto::RecoveryError, transaction::Recovered};
@@ -350,6 +351,15 @@ where
 
         // Step 4. Seal the block, applying the block's changeset to the trie.
         let header = self.seal_block(&attrs, parent_hash, &block_env, &ex_result, output.state)?;
+
+        // [MANTLE] EIP-7934, which Mantle enforces from Limb. Sealing has applied the changeset to
+        // the trie: on this error, as on any other, the builder must not be reused, and the driver
+        // resets it with `update_safe_head` before it retries with the deposits only.
+        validate_block_size(
+            self.config,
+            &header,
+            attrs.transactions.as_deref().unwrap_or_default(),
+        )?;
 
         info!(
             target: "block_builder",

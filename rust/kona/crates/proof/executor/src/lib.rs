@@ -17,8 +17,8 @@ pub use db::{NoopTrieDBProvider, TrieDB, TrieDBProvider};
 
 mod builder;
 pub use builder::{
-    BlockBuildingOutcome, DefaultOpPrecompiles, OpPrecompilesFactory, StatelessL2Builder,
-    compute_receipts_root,
+    BlockBuildingOutcome, DefaultOpPrecompiles, MAX_RLP_BLOCK_SIZE, OpPrecompilesFactory,
+    StatelessL2Builder, compute_receipts_root,
 };
 
 mod errors;
