@@ -157,7 +157,7 @@ func (lf *LimbFees) ValidateTransaction(from *EOA, to *EOA, amount *big.Int) Lim
 }
 
 func (lf *LimbFees) findSignedTx(client apis.EthClient, receipt *types.Receipt) *types.Transaction {
-	_, txs, err := client.InfoAndTxsByHash(lf.ctx, receipt.BlockHash)
+	_, txs, err := client.InfoAndUserTxsByHash(lf.ctx, receipt.BlockHash)
 	lf.require.NoError(err)
 
 	for _, tx := range txs {

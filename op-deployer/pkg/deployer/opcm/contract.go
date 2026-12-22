@@ -12,12 +12,18 @@ import (
 )
 
 type Contract struct {
-	addr   common.Address
-	client *ethclient.Client
+	addr      common.Address
+	client    *ethclient.Client
+	blockHash *common.Hash
 }
 
 func NewContract(addr common.Address, client *ethclient.Client) *Contract {
 	return &Contract{addr: addr, client: client}
+}
+
+// NewContractAtHash pins all calls to one L1 snapshot.
+func NewContractAtHash(addr common.Address, client *ethclient.Client, block common.Hash) *Contract {
+	return &Contract{addr: addr, client: client, blockHash: &block}
 }
 
 func (c *Contract) SuperchainConfig(ctx context.Context) (common.Address, error) {
@@ -79,7 +85,12 @@ func (c *Contract) callContractMethod(ctx context.Context, methodName string, in
 		To:   &c.addr,
 		Data: append(bytes.Clone(method.ID), calldata...),
 	}
-	result, err := c.client.CallContract(ctx, msg, nil)
+	var result []byte
+	if c.blockHash != nil {
+		result, err = c.client.CallContractAtHash(ctx, msg, *c.blockHash)
+	} else {
+		result, err = c.client.CallContract(ctx, msg, nil)
+	}
 	if err != nil {
 		return common.Address{}, fmt.Errorf("failed to call contract: %w", err)
 	}

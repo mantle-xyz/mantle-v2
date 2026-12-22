@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
-
-	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/ethclient"
+
+	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
 )
 
 func IsSupportedStateVersion(version int) bool {
@@ -26,6 +27,19 @@ func InitLiveStrategy(ctx context.Context, env *Env, intent *state.Intent, st *s
 		return err
 	}
 
+	l1ChainID, err := env.L1Client.ChainID(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get L1 chain ID: %w", err)
+	}
+
+	if l1ChainID.Cmp(intent.L1ChainIDBig()) != 0 {
+		return fmt.Errorf("l1 chain ID mismatch: got %d, expected %d", l1ChainID, intent.L1ChainID)
+	}
+
+	if env.Live != nil && env.Live.ChainID() != intent.L1ChainID {
+		return fmt.Errorf("live signer chain ID mismatch: got %d, expected %d", env.Live.ChainID(), intent.L1ChainID)
+	}
+
 	hasPredeployedOPCM := intent.OPCMAddress != nil
 
 	if hasPredeployedOPCM {
@@ -37,7 +51,7 @@ func InitLiveStrategy(ctx context.Context, env *Env, intent *state.Intent, st *s
 			return fmt.Errorf("cannot set superchain roles for predeployed OPCM")
 		}
 
-		superDeployment, superRoles, err := PopulateSuperchainState(env.L1ScriptHost, *intent.OPCMAddress)
+		superDeployment, superRoles, err := PopulateSuperchainState(ctx, env.L1Client, *intent.OPCMAddress, nil)
 		if err != nil {
 			return fmt.Errorf("error populating superchain state: %w", err)
 		}
@@ -50,16 +64,7 @@ func InitLiveStrategy(ctx context.Context, env *Env, intent *state.Intent, st *s
 		}
 	}
 
-	l1ChainID, err := env.L1Client.ChainID(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get L1 chain ID: %w", err)
-	}
-
-	if l1ChainID.Cmp(intent.L1ChainIDBig()) != 0 {
-		return fmt.Errorf("l1 chain ID mismatch: got %d, expected %d", l1ChainID, intent.L1ChainID)
-	}
-
-	deployerCode, err := env.L1Client.CodeAt(ctx, script.DeterministicDeployerAddress, nil)
+	deployerCode, err := env.L1Client.CodeAt(ctx, broadcaster.DeterministicDeployerAddress, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get deployer code: %w", err)
 	}
@@ -125,30 +130,55 @@ func immutableErr(field string, was, is any) error {
 	return fmt.Errorf("%s is immutable: was %v, is %v", field, was, is)
 }
 
-func PopulateSuperchainState(host *script.Host, opcmAddr common.Address) (*addresses.SuperchainContracts, *addresses.SuperchainRoles, error) {
-	readScript, err := opcm.NewReadSuperchainDeploymentScript(host)
+// PopulateSuperchainState reads the OPCM deployment at one L1 block. The
+// OP proxies answer admin and implementation calls from the zero address.
+// Mantle's supported releases still expose ProtocolVersions on the OPCM.
+func PopulateSuperchainState(ctx context.Context, client *ethclient.Client, manager common.Address, number *big.Int) (*addresses.SuperchainContracts, *addresses.SuperchainRoles, error) {
+	head, err := client.HeaderByNumber(ctx, number)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error generating read superchain deployment script: %w", err)
+		return nil, nil, fmt.Errorf("read L1 header: %w", err)
 	}
-
-	out, err := readScript.Run(opcm.ReadSuperchainDeploymentInput{
-		OPCMAddress: opcmAddr,
-	})
+	hash := head.Hash()
+	get := func(addr common.Address, name string) (common.Address, error) {
+		value, err := opcm.NewContractAtHash(addr, client, hash).GenericAddressGetter(ctx, name)
+		if err != nil {
+			return common.Address{}, fmt.Errorf("read %s.%s at %s: %w", addr, name, hash, err)
+		}
+		return value, nil
+	}
+	var dep addresses.SuperchainContracts
+	var roles addresses.SuperchainRoles
+	dep.SuperchainConfigProxy, err = get(manager, "superchainConfig")
 	if err != nil {
-		return nil, nil, fmt.Errorf("error reading superchain deployment: %w", err)
+		return nil, nil, err
 	}
-
-	deployment := &addresses.SuperchainContracts{
-		SuperchainProxyAdminImpl: out.SuperchainProxyAdmin,
-		SuperchainConfigProxy:    out.SuperchainConfigProxy,
-		SuperchainConfigImpl:     out.SuperchainConfigImpl,
-		ProtocolVersionsProxy:    out.ProtocolVersionsProxy,
-		ProtocolVersionsImpl:     out.ProtocolVersionsImpl,
+	dep.ProtocolVersionsProxy, err = get(manager, "protocolVersions")
+	if err != nil {
+		return nil, nil, err
 	}
-	roles := &addresses.SuperchainRoles{
-		SuperchainProxyAdminOwner: out.SuperchainProxyAdminOwner,
-		SuperchainGuardian:        out.Guardian,
-		ProtocolVersionsOwner:     out.ProtocolVersionsOwner,
+	dep.SuperchainProxyAdminImpl, err = get(dep.SuperchainConfigProxy, "admin")
+	if err != nil {
+		return nil, nil, err
 	}
-	return deployment, roles, nil
+	dep.SuperchainConfigImpl, err = get(dep.SuperchainConfigProxy, "implementation")
+	if err != nil {
+		return nil, nil, err
+	}
+	dep.ProtocolVersionsImpl, err = get(dep.ProtocolVersionsProxy, "implementation")
+	if err != nil {
+		return nil, nil, err
+	}
+	roles.SuperchainGuardian, err = get(dep.SuperchainConfigProxy, "guardian")
+	if err != nil {
+		return nil, nil, err
+	}
+	roles.SuperchainProxyAdminOwner, err = get(dep.SuperchainProxyAdminImpl, "owner")
+	if err != nil {
+		return nil, nil, err
+	}
+	roles.ProtocolVersionsOwner, err = get(dep.ProtocolVersionsProxy, "owner")
+	if err != nil {
+		return nil, nil, err
+	}
+	return &dep, &roles, nil
 }

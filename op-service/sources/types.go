@@ -158,43 +158,48 @@ func (hdr *RPCHeader) BlockID() eth.BlockID {
 
 type RPCBlock struct {
 	RPCHeader
-	Transactions []*types.Transaction `json:"transactions"`
-	Withdrawals  *types.Withdrawals   `json:"withdrawals,omitempty"`
-}
-
-// RPCPayload reads full L2 RPC transactions without requiring geth to
-// understand deposits. RPCBlock remains the typed path for L1 callers.
-type RPCPayload struct {
-	RPCHeader
 	Transactions RawTransactions    `json:"transactions"`
 	Withdrawals  *types.Withdrawals `json:"withdrawals,omitempty"`
 }
 
-func (block *RPCBlock) Verify() error {
+func (block *RPCBlock) checkTransactions() error {
 	for i, tx := range block.Transactions {
-		if tx == nil {
-			return fmt.Errorf("block tx %d is nil", i)
+		if len(tx) == 0 {
+			return fmt.Errorf("block tx %d is nil or empty", i)
 		}
 	}
-	firstDeposit := len(block.Transactions) > 0 && block.Transactions[0].Type() == optypes.DepositTxType
-	return block.verifyBody(types.Transactions(block.Transactions), firstDeposit, block.Withdrawals)
+	return nil
 }
 
-func (hdr *RPCHeader) verifyBody(txs types.DerivableList, firstDeposit bool, withdrawals *types.Withdrawals) error {
-	if computed := hdr.computeBlockHash(); computed != hdr.Hash {
-		return fmt.Errorf("failed to verify block hash: computed %s but RPC said %s", computed, hdr.Hash)
+func (block *RPCBlock) Verify() error {
+	if computed := block.computeBlockHash(); computed != block.Hash {
+		return fmt.Errorf("failed to verify block hash: computed %s but RPC said %s", computed, block.Hash)
 	}
-	if computed := types.DeriveSha(txs, trie.NewStackTrie(nil)); hdr.TxHash != computed {
-		return fmt.Errorf("failed to verify transactions list: computed %s but RPC said %s", computed, hdr.TxHash)
+	if err := block.checkTransactions(); err != nil {
+		return err
 	}
-	// The L2 genesis block has no transactions but has a known fee recipient.
-	if firstDeposit || (hdr.Number == 0 && hdr.Coinbase == predeploys.SequencerFeeVaultAddr) {
-		return hdr.validateL2Withdrawals(withdrawals, hdr.WithdrawalsRoot)
+	if computed := types.DeriveSha(block.Transactions, trie.NewStackTrie(nil)); block.TxHash != computed {
+		return fmt.Errorf("failed to verify transactions list: computed %s but RPC said %s", computed, block.TxHash)
 	}
-	return hdr.validateL1Withdrawals(withdrawals, hdr.WithdrawalsRoot)
+
+	// Withdrawals validation is different between L1 and L2.
+	// It is possible to determine that it is an L2 block if the first transaction is a deposit.
+	// The genesis block does not have transactions, but does have a known fee-recipient predeploy address.
+	isL2 := (len(block.Transactions) > 0 && block.Transactions[0].Type() == optypes.DepositTxType) ||
+		(block.Number == 0 && block.Coinbase == predeploys.SequencerFeeVaultAddr)
+	if isL2 {
+		if err := block.validateL2Withdrawals(block.Withdrawals, block.WithdrawalsRoot); err != nil {
+			return err
+		}
+	} else {
+		if err := block.validateL1Withdrawals(block.Withdrawals, block.WithdrawalsRoot); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (hdr *RPCHeader) validateL1Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
+func (block *RPCBlock) validateL1Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
 	if withdrawalsRoot != nil {
 		if withdrawals == nil {
 			return errors.New("expected withdrawals")
@@ -215,7 +220,7 @@ func (hdr *RPCHeader) validateL1Withdrawals(withdrawals *types.Withdrawals, with
 	return nil
 }
 
-func (hdr *RPCHeader) validateL2Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
+func (block *RPCBlock) validateL2Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
 	if withdrawalsRoot != nil {
 		if withdrawals == nil {
 			return errors.New("expected empty withdrawals, got null")
@@ -227,7 +232,7 @@ func (hdr *RPCHeader) validateL2Withdrawals(withdrawals *types.Withdrawals, with
 	return nil
 }
 
-func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInfo, types.Transactions, error) {
+func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInfo, RawTransactions, error) {
 	if mustBePostMerge {
 		if err := block.checkPostMerge(); err != nil {
 			return nil, nil, err
@@ -237,6 +242,8 @@ func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInf
 		if err := block.Verify(); err != nil {
 			return nil, nil, err
 		}
+	} else if err := block.checkTransactions(); err != nil {
+		return nil, nil, err
 	}
 
 	// verify the header data
@@ -248,18 +255,26 @@ func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInf
 	return info, block.Transactions, nil
 }
 
-func (block *RPCPayload) ExecutionPayloadEnvelope(trustCache bool) (*eth.ExecutionPayloadEnvelope, error) {
+func (block *RPCBlock) ExecutionPayloadEnvelope(trustCache bool) (*eth.ExecutionPayloadEnvelope, error) {
 	if err := block.checkPostMerge(); err != nil {
 		return nil, err
 	}
 	if !trustCache {
-		firstDeposit := len(block.Transactions) > 0 && optypes.IsDepositTxBytes(block.Transactions[0])
-		if err := block.verifyBody(block.Transactions, firstDeposit, block.Withdrawals); err != nil {
+		if err := block.Verify(); err != nil {
 			return nil, err
 		}
+	} else if err := block.checkTransactions(); err != nil {
+		return nil, err
 	}
 	var baseFee uint256.Int
 	baseFee.SetFromBig((*big.Int)(block.BaseFee))
+
+	// Transactions are already held in their canonical binary encoding;
+	// the payload's opaque form is a straight copy.
+	opaqueTxs := make([]hexutil.Bytes, len(block.Transactions))
+	for i, tx := range block.Transactions {
+		opaqueTxs[i] = hexutil.Bytes(tx)
+	}
 
 	payload := &eth.ExecutionPayload{
 		ParentHash:    block.ParentHash,
@@ -275,7 +290,7 @@ func (block *RPCPayload) ExecutionPayloadEnvelope(trustCache bool) (*eth.Executi
 		ExtraData:     eth.BytesMax32(block.Extra),
 		BaseFeePerGas: eth.Uint256Quantity(baseFee),
 		BlockHash:     block.Hash,
-		Transactions:  block.Transactions,
+		Transactions:  opaqueTxs,
 		Withdrawals:   block.Withdrawals,
 		BlobGasUsed:   block.BlobGasUsed,
 		ExcessBlobGas: block.ExcessBlobGas,

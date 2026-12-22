@@ -28,6 +28,7 @@ type Client struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	Wd     string
+	Env    []string // nil inherits the environment, as in exec.Cmd
 }
 
 func NewStandardClient(workdir string) (*Client, error) {
@@ -119,6 +120,7 @@ func (c *Client) execCmd(ctx context.Context, stdout io.Writer, stderr io.Writer
 	cmd.Stdout = mwStdout
 	cmd.Stderr = mwStderr
 	cmd.Dir = c.Wd
+	cmd.Env = c.Env
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to run forge command: %w", err)
 	}

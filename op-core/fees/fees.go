@@ -64,13 +64,6 @@ func L1CostBedrock(rollupDataGas uint64, l1BaseFee, overhead, scalar, tokenRatio
 	return l1Cost.Div(l1Cost, oneMillion)
 }
 
-// OperatorCostIsthmus computes the txinclude budget using full-width RPC values.
-func OperatorCostIsthmus(gasUsed uint64, scalar, constant *big.Int) *big.Int {
-	cost := new(big.Int).SetUint64(gasUsed)
-	cost.Mul(cost, scalar).Div(cost, oneMillion)
-	return cost.Add(cost, constant)
-}
-
 // NewL1CostFuncFjord returns the L1 fee and calldata gas used. Keep the
 // fractional size until the final division. The fee excludes token conversion.
 func NewL1CostFuncFjord(l1BaseFee, l1BlobBaseFee, baseFeeScalar, blobFeeScalar *big.Int) func(RollupCostData) (*big.Int, *big.Int) {

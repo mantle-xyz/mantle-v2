@@ -61,12 +61,7 @@ func deployDisputeGame(
 	var vmAddr common.Address
 	switch game.VMType {
 	case state.VMTypeAlphabet:
-		deployAlphabetVM, err := opcm.NewDeployAlphabetVMScript(env.L1ScriptHost)
-		if err != nil {
-			return fmt.Errorf("failed to load DeployAlphabetVM script: %w", err)
-		}
-
-		out, err := deployAlphabetVM.Run(opcm.DeployAlphabetVMInput{
+		out, err := env.Scripts.DeployAlphabetVM.Run(opcm.DeployAlphabetVMInput{
 			AbsolutePrestate: game.DisputeAbsolutePrestate,
 			PreimageOracle:   st.ImplementationsDeployment.PreimageOracleImpl,
 		})
@@ -75,8 +70,8 @@ func deployDisputeGame(
 		}
 		vmAddr = out.AlphabetVM
 	case state.VMTypeCannon, state.VMTypeCannonNext:
-		out, err := opcm.DeployMIPS(env.L1ScriptHost, opcm.DeployMIPSInput{
-			MipsVersion:    game.VMType.MipsVersion(),
+		out, err := env.Scripts.DeployMIPS.Run(opcm.DeployMIPS2Input{
+			MipsVersion:    new(big.Int).SetUint64(game.VMType.MipsVersion()),
 			PreimageOracle: st.ImplementationsDeployment.PreimageOracleImpl,
 		})
 		if err != nil {
@@ -146,10 +141,7 @@ func deployDisputeGame(
 	if game.MakeRespected {
 		sdgiInput.AnchorStateRegistry = thisState.OpChainContracts.AnchorStateRegistryProxy
 	}
-	if err := opcm.SetDisputeGameImpl(
-		env.L1ScriptHost,
-		sdgiInput,
-	); err != nil {
+	if err := env.Scripts.SetDisputeGameImpl(sdgiInput); err != nil {
 		return fmt.Errorf("failed to set dispute game impl: %w", err)
 	}
 

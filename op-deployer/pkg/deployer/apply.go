@@ -4,30 +4,24 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/ethereum-optimism/optimism/op-service/ioutil"
 
 	"github.com/ethereum-optimism/optimism/devnet-sdk/proofs/prestate"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script/forking"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/pipeline"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/verify"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
-	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
 	"github.com/ethereum-optimism/optimism/op-service/ctxinterrupt"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/urfave/cli/v2"
 )
 
@@ -43,6 +37,9 @@ type ApplyConfig struct {
 }
 
 func (a *ApplyConfig) Check() error {
+	if _, err := NewDeploymentTarget(string(a.DeploymentTarget)); err != nil {
+		return err
+	}
 	if a.Workdir == "" {
 		return fmt.Errorf("workdir must be specified")
 	}
@@ -89,15 +86,14 @@ func ApplyCLI() func(cliCtx *cli.Context) error {
 		privateKey := cliCtx.String(PrivateKeyFlagName)
 		cacheDir := cliCtx.String(CacheDirFlagName)
 		depTarget, err := NewDeploymentTarget(cliCtx.String(DeploymentTargetFlag.Name))
+		if err != nil {
+			return fmt.Errorf("failed to parse deployment target: %w", err)
+		}
 		opProgramSvcUrl := cliCtx.String(OpProgramSvcUrlFlag.Name)
 
 		var preStateBuilder pipeline.PreStateBuilder
 		if opProgramSvcUrl != "" {
 			preStateBuilder = prestate.NewPrestateBuilderClient(opProgramSvcUrl)
-		}
-
-		if err != nil {
-			return fmt.Errorf("failed to parse deployment target: %w", err)
 		}
 
 		ctx := ctxinterrupt.WithCancelOnInterrupt(cliCtx.Context)
@@ -196,11 +192,27 @@ func ApplyPipeline(
 	ctx context.Context,
 	opts ApplyPipelineOpts,
 ) error {
+	if _, err := NewDeploymentTarget(string(opts.DeploymentTarget)); err != nil {
+		return err
+	}
 	intent := opts.Intent
 	if err := intent.Check(); err != nil {
 		return err
 	}
 	st := opts.State
+	deployer := common.Address{0x01}
+	if opts.DeployerPrivateKey != nil {
+		deployer = crypto.PubkeyToAddress(opts.DeployerPrivateKey.PublicKey)
+	}
+	if opts.DeploymentTarget == DeploymentTargetGenesis {
+		if err := checkNoL1DeployerPrefund(intent, deployer); err != nil {
+			return err
+		}
+	}
+	games, err := requiredGameScripts(intent)
+	if err != nil {
+		return err
+	}
 
 	l1ArtifactsFS, err := artifacts.Download(ctx, intent.L1ContractsLocator, ioutil.BarProgressor(), opts.CacheDir)
 	if err != nil {
@@ -223,123 +235,42 @@ func ApplyPipeline(
 		L2: l2ArtifactsFS,
 	}
 
-	deployer := common.Address{0x01}
-	if opts.DeployerPrivateKey != nil {
-		deployer = crypto.PubkeyToAddress(opts.DeployerPrivateKey.PublicKey)
-	}
-
-	var bcaster broadcaster.Broadcaster
-	var l1RPC *rpc.Client
 	var l1Client *ethclient.Client
-	var l1Host *script.Host
-
-	initForkHost := func() error {
-		l1Host, err = env.DefaultScriptHost(
-			bcaster,
-			opts.Logger,
-			deployer,
-			bundle.L1,
-			script.WithForkHook(func(cfg *script.ForkConfig) (forking.ForkSource, error) {
-				src, err := forking.RPCSourceByNumber(cfg.URLOrAlias, l1RPC, *cfg.BlockNumber)
-				if err != nil {
-					return nil, fmt.Errorf("failed to create RPC fork source: %w", err)
-				}
-				return forking.Cache(src), nil
-			}),
-		)
-		if err != nil {
-			return fmt.Errorf("failed to create L1 script host: %w", err)
-		}
-
-		latest, err := l1Client.HeaderByNumber(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("failed to get latest block: %w", err)
-		}
-
-		if _, err := l1Host.CreateSelectFork(
-			script.ForkWithURLOrAlias("main"),
-			script.ForkWithBlockNumberU256(latest.Number),
-		); err != nil {
-			return fmt.Errorf("failed to select fork: %w", err)
-		}
-
-		return nil
-	}
-
+	var live *opcm.ForgeLive
+	var genesis *forge.GenesisState
+	var opcmScripts *opcm.Scripts
 	switch opts.DeploymentTarget {
 	case DeploymentTargetLive:
-		l1RPC, err = rpc.Dial(opts.L1RPCUrl)
+		live, err = opcm.NewForgeLive(ctx, bundle.L1, opts.L1RPCUrl, opts.DeployerPrivateKey, opts.Logger)
 		if err != nil {
-			return fmt.Errorf("failed to connect to L1 RPC: %w", err)
+			return fmt.Errorf("prepare Forge deployment: %w", err)
 		}
-
-		l1Client = ethclient.NewClient(l1RPC)
-
-		chainID, err := l1Client.ChainID(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to get chain ID: %w", err)
-		}
-
-		signer := opcrypto.SignerFnFromBind(opcrypto.PrivateKeySignerFn(opts.DeployerPrivateKey, chainID))
-
-		bcaster, err = broadcaster.NewKeyedBroadcaster(broadcaster.KeyedBroadcasterOpts{
-			Logger:  opts.Logger,
-			ChainID: new(big.Int).SetUint64(intent.L1ChainID),
-			Client:  l1Client,
-			Signer:  signer,
-			From:    deployer,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create broadcaster: %w", err)
-		}
-
-		if err := initForkHost(); err != nil {
-			return fmt.Errorf("failed to initialize L1 host: %w", err)
-		}
-	case DeploymentTargetCalldata, DeploymentTargetNoop:
-		l1RPC, err = rpc.Dial(opts.L1RPCUrl)
-		if err != nil {
-			return fmt.Errorf("failed to connect to L1 RPC: %w", err)
-		}
-
-		l1Client = ethclient.NewClient(l1RPC)
-
-		bcaster = new(broadcaster.CalldataBroadcaster)
-
-		if err := initForkHost(); err != nil {
-			return fmt.Errorf("failed to initialize L1 host: %w", err)
-		}
+		defer live.Close()
+		l1Client = live.Client
+		opcmScripts, err = opcm.NewLiveScripts(ctx, live, games)
 	case DeploymentTargetGenesis:
-		bcaster = broadcaster.NoopBroadcaster()
-		l1Host, err = env.DefaultScriptHost(
-			bcaster,
-			opts.Logger,
-			deployer,
-			bundle.L1,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to create L1 script host: %w", err)
+		genesis = forge.NewGenesisState(deployer, intent.L1ChainID, true)
+		runner, errBundle := forge.NewGenesisBundle(ctx, bundle.L1, genesis)
+		if errBundle != nil {
+			return fmt.Errorf("prepare L1 genesis: %w", errBundle)
 		}
+		defer runner.Close()
+		opcmScripts, err = opcm.NewGenesisScripts(ctx, runner, bundle.L1, games)
 	default:
 		return fmt.Errorf("invalid deployment target: '%s'", opts.DeploymentTarget)
 	}
-
-	// Now that we have the host, we can load the deployment scripts
-	//
-	// This step will error out if the ABIs don't match the Go types
-	opcmScripts, err := opcm.NewScripts(l1Host)
 	if err != nil {
-		return fmt.Errorf("failed to load OPCM script: %w", err)
+		return fmt.Errorf("load OPCM scripts: %w", err)
 	}
 
 	pEnv := &pipeline.Env{
-		StateWriter:  opts.StateWriter,
-		L1ScriptHost: l1Host,
-		L1Client:     l1Client,
-		Logger:       opts.Logger,
-		Broadcaster:  bcaster,
-		Deployer:     deployer,
-		Scripts:      opcmScripts,
+		StateWriter: opts.StateWriter,
+		Genesis:     genesis,
+		Live:        live,
+		L1Client:    l1Client,
+		Logger:      opts.Logger,
+		Deployer:    deployer,
+		Scripts:     opcmScripts,
 	}
 
 	pline := []pipelineStage{
@@ -378,7 +309,7 @@ func ApplyPipeline(
 		}, pipelineStage{
 			fmt.Sprintf("generate-l2-genesis-%s", chainID.Hex()),
 			func() error {
-				return pipeline.GenerateL2Genesis(pEnv, intent, bundle, st, chainID)
+				return pipeline.GenerateL2Genesis(ctx, pEnv, intent, bundle, st, chainID)
 			},
 		})
 	}
@@ -452,19 +383,8 @@ func ApplyPipeline(
 		if err := stage.apply(); err != nil {
 			return fmt.Errorf("error in pipeline stage apply: %w", err)
 		}
-		if _, err := pEnv.Broadcaster.Broadcast(ctx); err != nil {
-			return fmt.Errorf("failed to broadcast stage %s: %w", stage.name, err)
-		}
 		if err := pEnv.StateWriter.WriteState(st); err != nil {
 			return fmt.Errorf("failed to write state: %w", err)
-		}
-	}
-
-	if opts.DeploymentTarget == DeploymentTargetCalldata {
-		cdCaster := pEnv.Broadcaster.(*broadcaster.CalldataBroadcaster)
-		st.DeploymentCalldata, err = cdCaster.Dump()
-		if err != nil {
-			return fmt.Errorf("failed to dump calldata: %w", err)
 		}
 	}
 
@@ -474,4 +394,23 @@ func ApplyPipeline(
 	}
 
 	return nil
+}
+
+// Only bind the VM scripts needed by the selected chains. An unsupported
+// game must fail before any script can submit a transaction.
+func requiredGameScripts(intent *state.Intent) (opcm.GameScripts, error) {
+	var scripts opcm.GameScripts
+	for _, chain := range intent.Chains {
+		for _, game := range chain.AdditionalDisputeGames {
+			switch game.VMType {
+			case state.VMTypeAlphabet:
+				scripts.Alphabet = true
+			case state.VMTypeCannon, state.VMTypeCannonNext:
+				scripts.MIPS = true
+			default:
+				return scripts, fmt.Errorf("unsupported VM type: %v", game.VMType)
+			}
+		}
+	}
+	return scripts, nil
 }

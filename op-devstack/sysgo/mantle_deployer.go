@@ -270,7 +270,8 @@ func (wb *worldBuilder) buildMantleL2Genesis() {
 		l2Genesis, l2RollupCfg, err := inspect.MantleGenesisAndRollup(wb.output, ch.ID)
 		wb.require.NoError(err, "need L2 genesis and rollup")
 		id := eth.ChainIDFromBytes32(ch.ID)
-		wb.outL2Genesis[id] = l2Genesis
+		wb.outL2Genesis[id], err = l2Genesis.ToOpGeth()
+		wb.require.NoError(err, "load test engine genesis")
 		wb.outL2RollupCfg[id] = l2RollupCfg
 	}
 }

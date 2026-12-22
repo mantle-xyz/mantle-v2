@@ -47,6 +47,14 @@ func NewResubmitter(inner Sender, blockTime time.Duration, opts ...ResubmitterOp
 	}
 }
 
+// Match definitive RPC rejections across the legacy EL and Reth. Timeouts
+// and temporary supervisor failures must remain retryable.
+var (
+	errInsufficientBalanceWitness = errors.New("insufficient funds to cover witness access costs for transaction")
+	errTxFilteredOut              = errors.New("transaction filtered out")
+	errCrossChainTxPreInterop     = errors.New("cross chain tx is invalid before interop")
+)
+
 var fatalErrs = []error{
 	// Nonces
 	core.ErrNonceTooLow,
@@ -70,7 +78,7 @@ var fatalErrs = []error{
 	txpool.ErrNegativeValue,
 	core.ErrInsufficientFunds,
 	core.ErrInsufficientFundsForTransfer,
-	core.ErrInsufficientBalanceWitness,
+	errInsufficientBalanceWitness,
 	core.ErrGasUintOverflow,
 	core.ErrIntrinsicGas,
 	core.ErrFloorDataGas,
@@ -88,7 +96,8 @@ var fatalErrs = []error{
 	core.ErrEmptyAuthList,
 	core.ErrSetCodeTxCreate,
 	// Interop.
-	core.ErrTxFilteredOut,
+	errTxFilteredOut,
+	errCrossChainTxPreInterop,
 }
 
 var recognizedErrs = append([]error{

@@ -3,11 +3,12 @@ package opcm
 import (
 	"fmt"
 	"math/big"
+	"reflect"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
-	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 )
 
 // MantleDeployProxiesInput matches the Input struct from DeployProxies.s.sol
@@ -26,11 +27,7 @@ type MantleDeployProxiesOutput struct {
 	SystemConfigProxy                 common.Address
 }
 
-type MantleDeployProxiesScript script.ForgeScript
-
-func NewMantleDeployProxiesScript(host *script.Host) (MantleDeployProxiesScript, error) {
-	return script.NewForgeScriptFromFile(host, "DeployProxies.s.sol", "DeployProxies")
-}
+type MantleDeployProxiesScript forge.ForgeScript
 
 func RunMantleDeployProxiesScript(s MantleDeployProxiesScript) (MantleDeployProxiesOutput, error) {
 	packed, err := s.ABI().Pack("run")
@@ -48,8 +45,15 @@ func RunMantleDeployProxiesScript(s MantleDeployProxiesScript) (MantleDeployProx
 		return MantleDeployProxiesOutput{}, err
 	}
 
-	// And finally we convert the anonymous struct into our typed output
-	return *abi.ConvertType(unpacked[0], new(MantleDeployProxiesOutput)).(*MantleDeployProxiesOutput), nil
+	if len(unpacked) != 1 {
+		return MantleDeployProxiesOutput{}, fmt.Errorf("expected one DeployProxies output, got %d", len(unpacked))
+	}
+	out := reflect.ValueOf(unpacked[0])
+	typ := reflect.TypeFor[MantleDeployProxiesOutput]()
+	if !out.CanConvert(typ) {
+		return MantleDeployProxiesOutput{}, fmt.Errorf("incompatible DeployProxies output: %s", out.Type())
+	}
+	return out.Convert(typ).Interface().(MantleDeployProxiesOutput), nil
 }
 
 type ResourceConfig struct {
@@ -111,11 +115,7 @@ type MantleDeployImplementationsOutput struct {
 	L2OutputOracleImpl               common.Address
 }
 
-type MantleDeployImplementationsScript script.DeployScriptWithOutput[MantleDeployImplementationsInput, MantleDeployImplementationsOutput]
-
-func NewMantleDeployImplementationsScript(host *script.Host) (MantleDeployImplementationsScript, error) {
-	return script.NewDeployScriptWithOutputFromFile[MantleDeployImplementationsInput, MantleDeployImplementationsOutput](host, "DeployImplementations.s.sol", "DeployImplementations")
-}
+type MantleDeployImplementationsScript forge.DeployScriptWithOutput[MantleDeployImplementationsInput, MantleDeployImplementationsOutput]
 
 // MantleDeployOPChainInput matches the Input struct from DeployOPChain.s.sol
 type MantleDeployOPChainInput struct {
@@ -146,83 +146,12 @@ type MantleDeployOPChainInput struct {
 	L2OutputOracleStartingTimestamp   *big.Int
 }
 
-type MantleDeployOPChainScript script.DeployScriptWithoutOutput[MantleDeployOPChainInput]
-
-func NewMantleDeployOPChainScript(host *script.Host) (MantleDeployOPChainScript, error) {
-	return script.NewDeployScriptWithoutOutputFromFile[MantleDeployOPChainInput](host, "DeployOPChain.s.sol", "DeployOPChain")
-}
-
-type MantleL2GenesisInput struct {
-	L1ChainID                   *big.Int
-	L2ChainID                   *big.Int
-	L1CrossDomainMessengerProxy common.Address
-	L1StandardBridgeProxy       common.Address
-	L1ERC721BridgeProxy         common.Address
-	L1MNTAddress                common.Address
-	OpChainProxyAdminOwner      common.Address
-	SequencerFeeVaultRecipient  common.Address
-	BaseFeeVaultRecipient       common.Address
-	L1FeeVaultRecipient         common.Address
-	OperatorFeeVaultRecipient   common.Address
-	GasPriceOracleOwner         common.Address
-	GasPriceOracleTokenRatio    *big.Int
-	MantleFork                  *big.Int
-	FundDevAccounts             bool
-}
-
-type MantleL2GenesisScript script.DeployScriptWithoutOutput[MantleL2GenesisInput]
-
-func NewMantleL2GenesisScript(host *script.Host) (MantleL2GenesisScript, error) {
-	return script.NewDeployScriptWithoutOutputFromFile[MantleL2GenesisInput](host, "L2Genesis.s.sol", "L2Genesis")
-}
+type MantleDeployOPChainScript forge.DeployScriptWithoutOutput[MantleDeployOPChainInput]
 
 // MantleScripts contains all the deployment scripts for ease of passing them around
 type MantleScripts struct {
 	DeployProxies         MantleDeployProxiesScript
 	DeployImplementations MantleDeployImplementationsScript
 	DeployOPChain         MantleDeployOPChainScript
-}
-
-// NewMantleScripts collects all the deployment scripts, raising exceptions if any of them
-// are not found or if the Go types don't match the ABI
-func NewMantleScripts(host *script.Host) (*MantleScripts, error) {
-	deployProxies, err := NewMantleDeployProxiesScript(host)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load DeployProxies script: %w", err)
-	}
-
-	deployImplementations, err := NewMantleDeployImplementationsScript(host)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load DeployImplementations script: %w", err)
-	}
-
-	deployOPChain, err := NewMantleDeployOPChainScript(host)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load DeployOPChain script: %w", err)
-	}
-
-	return &MantleScripts{
-		DeployProxies:         deployProxies,
-		DeployImplementations: deployImplementations,
-		DeployOPChain:         deployOPChain,
-	}, nil
-}
-
-type MantlePreinstallsScript struct {
-	SetMantlePreinstalls func() error
-}
-
-// InsertMantlePreinstalls inserts mantle preinstalls in the given host.
-// This is part of the L2Genesis already, but is isolated to be reused for L1 dev genesis.
-func InsertMantlePreinstalls(host *script.Host) error {
-	l2GenesisScript, cleanupL2Genesis, err := script.WithScript[MantlePreinstallsScript](host, "SetPreinstalls.s.sol", "SetPreinstalls")
-	if err != nil {
-		return fmt.Errorf("failed to load SetPreinstalls script: %w", err)
-	}
-	defer cleanupL2Genesis()
-
-	if err := l2GenesisScript.SetMantlePreinstalls(); err != nil {
-		return fmt.Errorf("failed to set mantle preinstalls: %w", err)
-	}
-	return nil
+	SetPreinstalls        func() error
 }

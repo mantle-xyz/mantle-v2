@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
+	"github.com/ethereum-optimism/optimism/op-service/testutils/opgethtest"
 )
 
 // RandomL2Block returns a random block whose first transaction is a random pre-Ecotone upgrade
@@ -29,9 +30,9 @@ func RandomL2Block(rng *rand.Rand, txCount int, t time.Time) (*types.Block, []*t
 		panic("L1InfoDeposit: " + err.Error())
 	}
 	if t.IsZero() {
-		return testutils.RandomBlockPrependTxs(rng, txCount, testutils.GethDeposit(l1InfoTx))
+		return testutils.RandomBlockPrependTxs(rng, txCount, opgethtest.Deposit(l1InfoTx))
 	} else {
-		return testutils.RandomBlockPrependTxsWithTime(rng, txCount, uint64(t.Unix()), testutils.GethDeposit(l1InfoTx))
+		return testutils.RandomBlockPrependTxsWithTime(rng, txCount, uint64(t.Unix()), opgethtest.Deposit(l1InfoTx))
 	}
 
 }

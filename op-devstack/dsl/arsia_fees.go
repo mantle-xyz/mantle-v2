@@ -178,7 +178,7 @@ func (af *ArsiaFees) ValidateTransaction(from *EOA, to *EOA, amount *big.Int) Ar
 }
 
 func (af *ArsiaFees) findSignedTx(client apis.EthClient, receipt *types.Receipt) *types.Transaction {
-	_, txs, err := client.InfoAndTxsByHash(af.ctx, receipt.BlockHash)
+	_, txs, err := client.InfoAndUserTxsByHash(af.ctx, receipt.BlockHash)
 	af.require.NoError(err)
 
 	for _, tx := range txs {
@@ -228,7 +228,7 @@ func (af *ArsiaFees) validateFeatures(receipt *types.Receipt, l1Fee *big.Int) (u
 
 	client := af.l2Network.inner.L2ELNode(match.FirstL2EL).EthClient()
 
-	_, txs, err := client.InfoAndTxsByHash(af.ctx, receipt.BlockHash)
+	_, txs, err := client.InfoAndUserTxsByHash(af.ctx, receipt.BlockHash)
 	af.require.NoError(err)
 
 	var signedTx *types.Transaction

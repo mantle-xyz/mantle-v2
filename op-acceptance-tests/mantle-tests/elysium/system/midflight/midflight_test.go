@@ -122,7 +122,7 @@ func TestL1UpgradeMidFlight(gt *testing.T) {
 		return bi.NumberU64() >= sample, nil
 	})
 	ref := sys.L2EL.BlockRefByNumber(sample)
-	info, _, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(ctx, ref.Hash)
+	info, err := sys.L2EL.Escape().EthClient().InfoByHash(ctx, ref.Hash)
 	require.NoErrorf(err, "must read L2 block %d by hash", sample)
 	require.Equalf(sample, info.NumberU64(), "L2 block %d returned unexpected number", sample)
 	header := info.Header()

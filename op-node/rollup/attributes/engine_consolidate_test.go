@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
+	"github.com/ethereum-optimism/optimism/op-service/testutils/opgethtest"
 )
 
 var defaultOpConfig = &opparams.OptimismConfig{
@@ -649,7 +650,7 @@ func TestGetMissingTxnHashes(t *testing.T) {
 	for i := 0; i < len(depositTxs); i++ {
 		rng := rand.New(rand.NewSource(1234 + int64(i)))
 		safeDeposit := testutils.GenerateDeposit(testutils.RandomHash(rng), rng)
-		depositTxs[i] = testutils.GethDeposit(safeDeposit)
+		depositTxs[i] = opgethtest.Deposit(safeDeposit)
 	}
 
 	tests := []struct {

@@ -3,9 +3,9 @@ package opcm
 import (
 	"math/big"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 )
 
 type DeployImplementationsInput struct {
@@ -59,12 +59,7 @@ type DeployImplementationsOutput struct {
 	StorageSetterImpl                common.Address `json:"storageSetterImplAddress"`
 }
 
-type DeployImplementationsScript script.DeployScriptWithOutput[DeployImplementationsInput, DeployImplementationsOutput]
-
-// NewDeployImplementationsScript loads and validates the DeployImplementations script contract
-func NewDeployImplementationsScript(host *script.Host) (DeployImplementationsScript, error) {
-	return script.NewDeployScriptWithOutputFromFile[DeployImplementationsInput, DeployImplementationsOutput](host, "DeployImplementations.s.sol", "DeployImplementations")
-}
+type DeployImplementationsScript forge.DeployScriptWithOutput[DeployImplementationsInput, DeployImplementationsOutput]
 
 func NewDeployImplementationsForgeCaller(client *forge.Client) forge.ScriptCaller[DeployImplementationsInput, DeployImplementationsOutput] {
 	return forge.NewScriptCaller(

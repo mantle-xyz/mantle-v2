@@ -671,19 +671,20 @@ func checkUpgradeTxs(ctx context.Context, env *actionEnv) error {
 	if err != nil {
 		return fmt.Errorf("failed to create eth client")
 	}
-	activeBlock, txs, err := l2EthCl.InfoAndTxsByNumber(ctx, activationBlockNum)
+	envelope, err := l2EthCl.PayloadByNumber(ctx, activationBlockNum)
 	if err != nil {
 		return fmt.Errorf("failed to get activation block: %w", err)
 	}
+	txs := envelope.ExecutionPayload.Transactions
 	if len(txs) < 7 {
 		return fmt.Errorf("expected at least 7 txs in Ecotone activation block, but got %d", len(txs))
 	}
 	for i, tx := range txs {
-		if !tx.IsDepositTx() {
-			return fmt.Errorf("unexpected non-deposit tx in activation block, index %d, hash %s", i, tx.Hash())
+		if !optypes.IsDepositTxBytes(tx) {
+			return fmt.Errorf("unexpected non-deposit tx in activation block, index %d, hash %s", i, sources.RawTransaction(tx).Hash())
 		}
 	}
-	_, receipts, err := l2EthCl.FetchReceipts(ctx, activeBlock.Hash())
+	_, receipts, err := l2EthCl.FetchReceipts(ctx, envelope.ExecutionPayload.BlockHash)
 	if err != nil {
 		return fmt.Errorf("failed to fetch receipts of activation block: %w", err)
 	}

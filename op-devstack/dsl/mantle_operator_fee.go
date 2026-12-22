@@ -20,7 +20,7 @@ func (of *OperatorFee) ValidateMantleTransactionFees(from *EOA, to *EOA, amount 
 	of.require.Equal(types.ReceiptStatusSuccessful, receipt.Status)
 
 	blockHash := receipt.BlockHash
-	_, txs, err := from.el.stackEL().EthClient().InfoAndTxsByHash(of.ctx, blockHash)
+	_, txs, err := from.el.stackEL().EthClient().InfoAndUserTxsByHash(of.ctx, blockHash)
 	of.require.NoError(err)
 
 	// Verify GPO upgraded when arsia is active
@@ -41,9 +41,6 @@ func (of *OperatorFee) ValidateMantleTransactionFees(from *EOA, to *EOA, amount 
 		// The test submits one user transaction but we loop over all user transactions
 		// to make the test robust to any other traffic on the chain.
 		for _, tx := range txs {
-			if tx.Type() == types.DepositTxType {
-				continue
-			}
 			receipt, err := from.el.stackEL().EthClient().TransactionReceipt(of.ctx, tx.Hash())
 			of.require.NoError(err)
 

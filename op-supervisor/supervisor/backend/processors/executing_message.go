@@ -4,15 +4,15 @@ import (
 	"fmt"
 
 	ethTypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/params"
 
+	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-supervisor/supervisor/types"
 )
 
 type EventDecoderFn func(*ethTypes.Log) (*types.ExecutingMessage, error)
 
 func MessageFromLog(l *ethTypes.Log) (*types.Message, error) {
-	if l.Address != params.InteropCrossL2InboxAddress {
+	if l.Address != predeploys.CrossL2InboxAddr {
 		return nil, nil
 	}
 	if len(l.Topics) != 2 { // topics: event-id and payload-hash

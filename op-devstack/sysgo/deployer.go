@@ -429,12 +429,7 @@ func (wb *worldBuilder) buildL1Genesis() {
 	wb.require.NotNil(wb.output.L1DevGenesis, "must have L1 genesis outer config")
 	wb.require.NotNil(wb.output.L1StateDump, "must have L1 genesis alloc")
 
-	genesisOuter := wb.output.L1DevGenesis
-	genesisAlloc := wb.output.L1StateDump.Data.Accounts
-	genesisCfg := *genesisOuter
-	genesisCfg.StateHash = nil
-	genesisCfg.Alloc = genesisAlloc
-
+	genesisCfg := *wb.output.L1DevGenesis
 	wb.outL1Genesis = &genesisCfg
 }
 
@@ -445,7 +440,8 @@ func (wb *worldBuilder) buildL2Genesis() {
 		l2Genesis, l2RollupCfg, err := inspect.GenesisAndRollup(wb.output, ch.ID)
 		wb.require.NoError(err, "need L2 genesis and rollup")
 		id := eth.ChainIDFromBytes32(ch.ID)
-		wb.outL2Genesis[id] = l2Genesis
+		wb.outL2Genesis[id], err = l2Genesis.ToOpGeth()
+		wb.require.NoError(err, "load test engine genesis")
 		wb.outL2RollupCfg[id] = l2RollupCfg
 	}
 }

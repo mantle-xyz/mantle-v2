@@ -5,7 +5,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 )
 
 type DeployDisputeGameInput struct {
@@ -30,9 +30,4 @@ type DeployDisputeGameOutput struct {
 	DisputeGameImpl common.Address
 }
 
-type DeployDisputeGameScript script.DeployScriptWithOutput[DeployDisputeGameInput, DeployDisputeGameOutput]
-
-// NewDeployDisputeGameScript loads and validates the DeployDisputeGame2 script contract
-func NewDeployDisputeGameScript(host *script.Host) (DeployDisputeGameScript, error) {
-	return script.NewDeployScriptWithOutputFromFile[DeployDisputeGameInput, DeployDisputeGameOutput](host, "DeployDisputeGame.s.sol", "DeployDisputeGame")
-}
+type DeployDisputeGameScript forge.DeployScriptWithOutput[DeployDisputeGameInput, DeployDisputeGameOutput]

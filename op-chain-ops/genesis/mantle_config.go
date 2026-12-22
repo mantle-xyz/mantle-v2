@@ -7,12 +7,12 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
 	"github.com/ethereum-optimism/optimism/op-core/eip1559"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	op_service "github.com/ethereum-optimism/optimism/op-service"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
@@ -111,7 +111,7 @@ func DefaultMantleHardforkSchedule() *UpgradeScheduleDeployConfig {
 /////////////////////////////////////////////////////////////
 
 // BuildMantleGenesis will build the mantle genesis block.
-func BuildMantleGenesis(config *DeployConfig, dump *foundry.ForgeAllocs, l1StartBlock *eth.BlockRef) (*core.Genesis, error) {
+func BuildMantleGenesis(config *DeployConfig, dump *foundry.ForgeAllocs, l1StartBlock *eth.BlockRef) (*opgenesis.Genesis, error) {
 	genesis, err := BuildL2Genesis(config, dump, l1StartBlock)
 	if err != nil {
 		return nil, err
@@ -140,7 +140,7 @@ func BuildMantleGenesis(config *DeployConfig, dump *foundry.ForgeAllocs, l1Start
 }
 
 // Avoid modifying BuildL2Genesis function directly
-func fillInMantleForksIntoGenesis(config *DeployConfig, genesis *core.Genesis, l1StartBlockTimestamp uint64) {
+func fillInMantleForksIntoGenesis(config *DeployConfig, genesis *opgenesis.Genesis, l1StartBlockTimestamp uint64) {
 	chainConfig := genesis.Config
 	chainConfig.BaseFeeTime = config.MantleBaseFeeTime(l1StartBlockTimestamp)
 	chainConfig.BVMETHMintUpgradeTime = config.MantleBVMETHMintUpgradeTime(l1StartBlockTimestamp)
@@ -156,7 +156,7 @@ func fillInMantleForksIntoGenesis(config *DeployConfig, genesis *core.Genesis, l
 
 // alignEthWithMantle aligns the Ethereum forks with the Mantle forks.
 // Optimism forks are aligned as well to avoid potential errors.
-func alignEthWithMantle(genesis *core.Genesis) {
+func alignEthWithMantle(genesis *opgenesis.Genesis) {
 	chainConfig := genesis.Config
 
 	// Skadi

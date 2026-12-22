@@ -47,14 +47,21 @@ func TestMixedPayload(t *testing.T) {
 	reader := payloadReader{response: raw}
 	got, err := FetchL2Payload(context.Background(), reader, 42)
 	require.NoError(t, err)
-	require.Equal(t, []hexutil.Bytes(want), got.Transactions)
+	require.Equal(t, []hexutil.Bytes{first, second}, got.Transactions)
 	_, err = FetchL2Payload(context.Background(), reader, 41)
 	require.ErrorContains(t, err, "expected block number 41")
-	var block RPCPayload
+	var block RPCBlock
 	require.NoError(t, json.Unmarshal(raw, &block))
+	encoded, err := json.Marshal(block.Transactions)
+	require.NoError(t, err)
+	var roundTrip RawTransactions
+	require.NoError(t, json.Unmarshal(encoded, &roundTrip))
+	require.Equal(t, want, roundTrip)
+	require.Equal(t, []common.Hash{dep.Hash(), tx.Hash()}, roundTrip.Hashes())
+
 	envelope, err := block.ExecutionPayloadEnvelope(false)
 	require.NoError(t, err)
-	require.Equal(t, []hexutil.Bytes(want), envelope.ExecutionPayload.Transactions)
+	require.Equal(t, []hexutil.Bytes{first, second}, envelope.ExecutionPayload.Transactions)
 	require.Equal(t, &root, envelope.ExecutionPayload.WithdrawalsRoot)
 
 	block.Transactions[1], block.Transactions[0] = block.Transactions[0], block.Transactions[1]
@@ -70,10 +77,39 @@ func TestMixedPayload(t *testing.T) {
 }
 
 func TestMalformedRPCTransactions(t *testing.T) {
-	for _, obj := range []string{"null", `"0x1234"`, `{"type":"0x7e"}`, `{"type":"0x2"}`, `{"type":"0x7f"}`, `{"type":"0x17e"}`} {
-		var txs RawTransactions
-		err := json.Unmarshal([]byte("["+obj+"]"), &txs)
-		require.ErrorContains(t, err, "transaction 0")
-		require.Nil(t, txs)
+	for _, obj := range []string{`"0x1234"`, `{"type":"0x7e"}`, `{"type":"0x2"}`, `{"type":"0x7f"}`, `{"type":"0x17e"}`} {
+		var tx RawTransaction
+		require.Error(t, json.Unmarshal([]byte(obj), &tx), obj)
+		require.Nil(t, tx)
 	}
+	var invalid RawTransaction
+	require.ErrorIs(t, json.Unmarshal([]byte(`{"type":"0x102"}`), &invalid), types.ErrTxTypeNotSupported)
+	var block RPCBlock
+	require.NoError(t, json.Unmarshal([]byte(`{"transactions":[null]}`), &block))
+	block.Hash = block.computeBlockHash()
+	for _, trust := range []bool{false, true} {
+		_, _, err := block.Info(trust, false)
+		require.ErrorContains(t, err, "block tx 0 is nil")
+	}
+}
+
+func TestL1TransactionAccess(t *testing.T) {
+	// An OP transaction anywhere in the block must fail a whole-body L1 read.
+	tx := types.NewTx(&types.LegacyTx{Gas: 21000, GasPrice: big.NewInt(1)})
+	raw := mustRawTransactions(types.Transactions{tx})
+	txs, err := raw.Geth()
+	require.NoError(t, err)
+	require.Equal(t, tx.Hash(), txs[0].Hash())
+	_, err = raw.FirstDeposit()
+	require.ErrorIs(t, err, ErrMissingFirstDeposit)
+	_, err = RawTransactions{}.FirstDeposit()
+	require.ErrorIs(t, err, ErrMissingFirstDeposit)
+
+	deposit, err := (&optypes.DepositTx{Value: big.NewInt(1), EthValue: big.NewInt(2)}).MarshalBinary()
+	require.NoError(t, err)
+	mixed := append(raw, deposit)
+	_, err = mixed.Geth()
+	require.ErrorIs(t, err, ErrOpTxInBody)
+	_, err = mixed.FirstDeposit()
+	require.ErrorIs(t, err, ErrMissingFirstDeposit)
 }

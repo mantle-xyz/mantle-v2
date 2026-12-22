@@ -1,12 +1,11 @@
 package opcm
 
 import (
-	_ "embed"
 	"math/big"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 )
 
 // PermissionedGameStartingAnchorRoot is a root of bytes32(hex"dead") for the permissioned game at block 0,
@@ -66,12 +65,7 @@ type DeployOPChainOutput struct {
 	DelayedWETHPermissionlessGameProxy common.Address
 }
 
-type DeployOPChainScript script.DeployScriptWithOutput[DeployOPChainInput, DeployOPChainOutput]
-
-// NewDeployOPChainScript loads and validates the DeployOPChain script contract
-func NewDeployOPChainScript(host *script.Host) (DeployOPChainScript, error) {
-	return script.NewDeployScriptWithOutputFromFile[DeployOPChainInput, DeployOPChainOutput](host, "DeployOPChain.s.sol", "DeployOPChain")
-}
+type DeployOPChainScript forge.DeployScriptWithOutput[DeployOPChainInput, DeployOPChainOutput]
 
 func NewDeployOPChainForgeCaller(client *forge.Client) forge.ScriptCaller[DeployOPChainInput, DeployOPChainOutput] {
 	return forge.NewScriptCaller(
@@ -120,12 +114,7 @@ type ReadImplementationAddressesOutput struct {
 	OpcmInteropMigrator          common.Address
 }
 
-type ReadImplementationAddressesScript script.DeployScriptWithOutput[ReadImplementationAddressesInput, ReadImplementationAddressesOutput]
-
-// NewReadImplementationAddressesScript loads and validates the ReadImplementationAddresses script contract
-func NewReadImplementationAddressesScript(host *script.Host) (ReadImplementationAddressesScript, error) {
-	return script.NewDeployScriptWithOutputFromFile[ReadImplementationAddressesInput, ReadImplementationAddressesOutput](host, "ReadImplementationAddresses.s.sol", "ReadImplementationAddresses")
-}
+type ReadImplementationAddressesScript forge.DeployScriptWithOutput[ReadImplementationAddressesInput, ReadImplementationAddressesOutput]
 
 func NewReadImplementationAddressesForgeCaller(client *forge.Client) forge.ScriptCaller[ReadImplementationAddressesInput, ReadImplementationAddressesOutput] {
 	return forge.NewScriptCaller(

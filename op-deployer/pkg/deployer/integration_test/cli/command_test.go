@@ -93,16 +93,16 @@ func TestApplyCommandFlagValidation(t *testing.T) {
 			expectContains: []string{"l1 RPC URL must be specified"},
 		},
 		{
-			name:           "valid noop deployment target",
+			name:           "removed noop deployment target",
 			args:           []string{"apply", "--deployment-target", "noop"},
-			expectError:    true, // Will fail because no intent file, but tests flag parsing
-			expectContains: []string{"failed to read intent file"},
+			expectError:    true,
+			expectContains: []string{"invalid deployment target: noop"},
 		},
 		{
-			name:           "valid calldata deployment target",
+			name:           "removed calldata deployment target",
 			args:           []string{"apply", "--deployment-target", "calldata"},
-			expectError:    true, // Will fail because no intent file, but tests flag parsing
-			expectContains: []string{"failed to read intent file"},
+			expectError:    true,
+			expectContains: []string{"invalid deployment target: calldata"},
 		},
 		{
 			name:           "valid genesis deployment target",
@@ -129,6 +129,16 @@ func TestApplyCommandFlagValidation(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+func TestApplyRejectsRemovedTargetFromEnv(t *testing.T) {
+	for _, target := range []string{"calldata", "noop"} {
+		t.Run(target, func(t *testing.T) {
+			t.Setenv("DEPLOYER_DEPLOYMENT_TARGET", target)
+			runner := NewCLITestRunner(t)
+			runner.ExpectErrorContains(t, []string{"apply", "--workdir", runner.GetWorkDir()}, nil, "invalid deployment target: "+target)
 		})
 	}
 }
@@ -229,7 +239,7 @@ func TestCLIApplyMissingIntent(t *testing.T) {
 
 	runner.ExpectErrorContains(t, []string{
 		"apply",
-		"--deployment-target", "noop",
+		"--deployment-target", "genesis",
 		"--workdir", workDir,
 	}, nil, "failed to read intent file")
 }
@@ -249,7 +259,7 @@ func TestCLIApplyMissingState(t *testing.T) {
 
 	runner.ExpectErrorContains(t, []string{
 		"apply",
-		"--deployment-target", "noop",
+		"--deployment-target", "genesis",
 		"--workdir", workDir,
 	}, nil, "failed to read state file")
 }

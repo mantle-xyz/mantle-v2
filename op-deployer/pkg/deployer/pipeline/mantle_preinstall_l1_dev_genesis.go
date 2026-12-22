@@ -3,7 +3,6 @@ package pipeline
 import (
 	"fmt"
 
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
 )
 
@@ -11,10 +10,13 @@ func PreinstallMantleL1DevGenesis(env *Env, intent *state.Intent, st *state.Stat
 	lgr := env.Logger.New("stage", "preinstall-l1-dev-genesis")
 	lgr.Info("Adding mantle preinstalls to L1 dev genesis")
 
-	if err := opcm.InsertMantlePreinstalls(env.L1ScriptHost); err != nil {
+	if env.Genesis == nil || env.MantleScripts == nil || env.MantleScripts.SetPreinstalls == nil {
+		return fmt.Errorf("missing Mantle L1 genesis environment")
+	}
+	if err := env.MantleScripts.SetPreinstalls(); err != nil {
 		return fmt.Errorf("failed to add mantle preinstalls to L1 dev state: %w", err)
 	}
-	env.L1ScriptHost.Wipe(env.Deployer)
+	env.Genesis.Wipe(env.Deployer)
 
 	return nil
 }

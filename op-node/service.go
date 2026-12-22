@@ -357,10 +357,7 @@ func loadParentChainConfig(ctx cliiface.Context) (*params.ChainConfig, bool, err
 			return nil, false, err
 		}
 		// Validate OP-specific fields before projecting onto upstream geth.
-		var op struct {
-			opparams.ChainConfig
-			DepositContractAddress common.Address `json:"depositContractAddress"`
-		}
+		var op opparams.ChainConfig
 		if err := decodeStrict(&op); err != nil {
 			return nil, false, err
 		}

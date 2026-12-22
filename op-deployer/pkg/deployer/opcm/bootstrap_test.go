@@ -1,34 +1,40 @@
 package opcm
 
 import (
-	"math/big"
+	"os"
+	"path/filepath"
 	"testing"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
-	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
+	opservice "github.com/ethereum-optimism/optimism/op-service"
 )
 
-// createTestHost is a helper function for testing deploy script wrappers
-func createTestHost(t *testing.T) *script.Host {
+// The Mantle bundle does not ship OP's superchain or dispute-game scripts.
+// Set OP_INTEROP_ARTIFACTS to the compatible OP release's forge-artifacts directory.
+func opGenesis(t *testing.T) (*Scripts, *forge.GenesisState) {
 	t.Helper()
-
-	// Create a logger
-	logger, _ := testlog.CaptureLogger(t, log.LevelInfo)
-
-	// Create an artifact filesystem pointing to the bedrock contracts artifact directory
-	af := foundry.OpenArtifactsDir("../../../../packages/contracts-bedrock/forge-artifacts")
-
-	// Now put a host together
-	host := script.NewHost(logger, af, nil, script.DefaultContext, script.WithCreate2Deployer())
-	host.SetTxOrigin(common.BigToAddress(big.NewInt(6)))
-
-	// And enable cheats
-	err := host.EnableCheats()
+	if testing.Short() {
+		t.Skip("requires Forge and OP contract artifacts")
+	}
+	dir := os.Getenv("OP_INTEROP_ARTIFACTS")
+	if dir == "" {
+		root, err := opservice.FindMonorepoRoot(".")
+		require.NoError(t, err)
+		dir = filepath.Join(root, "packages", "contracts-bedrock", "forge-artifacts")
+		if _, err := os.Stat(filepath.Join(dir, "DeploySuperchain.s.sol", "DeploySuperchain.json")); os.IsNotExist(err) {
+			t.Skip("set OP_INTEROP_ARTIFACTS to the OP contracts forge-artifacts directory")
+		}
+	}
+	artifacts := foundry.OpenArtifactsDir(dir)
+	state := forge.NewGenesisState(common.Address{1}, 900, true)
+	bundle, err := forge.NewGenesisBundle(t.Context(), artifacts.FS, state)
 	require.NoError(t, err)
-
-	return host
+	t.Cleanup(func() { require.NoError(t, bundle.Close()) })
+	scripts, err := NewGenesisScripts(t.Context(), bundle, artifacts.FS, GameScripts{Alphabet: true, MIPS: true})
+	require.NoError(t, err)
+	return scripts, state
 }

@@ -1,7 +1,12 @@
 // Package params holds the L2 chain parameters used by Mantle services.
 package params
 
-import "math/big"
+import (
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/params"
+)
 
 // OptimismConfig is serialized in rollup.Config as chain_op_config.
 type OptimismConfig struct {
@@ -19,21 +24,20 @@ type ChainConfig struct {
 	ChainID *big.Int `json:"chainId"`
 
 	// Registry-backed devnets include the pre-Bedrock Ethereum schedule.
-	HomesteadBlock          *big.Int `json:"homesteadBlock,omitempty"`
-	EIP150Block             *big.Int `json:"eip150Block,omitempty"`
-	EIP155Block             *big.Int `json:"eip155Block,omitempty"`
-	EIP158Block             *big.Int `json:"eip158Block,omitempty"`
-	ByzantiumBlock          *big.Int `json:"byzantiumBlock,omitempty"`
-	ConstantinopleBlock     *big.Int `json:"constantinopleBlock,omitempty"`
-	PetersburgBlock         *big.Int `json:"petersburgBlock,omitempty"`
-	IstanbulBlock           *big.Int `json:"istanbulBlock,omitempty"`
-	MuirGlacierBlock        *big.Int `json:"muirGlacierBlock,omitempty"`
-	BerlinBlock             *big.Int `json:"berlinBlock,omitempty"`
-	LondonBlock             *big.Int `json:"londonBlock,omitempty"`
-	ArrowGlacierBlock       *big.Int `json:"arrowGlacierBlock,omitempty"`
-	GrayGlacierBlock        *big.Int `json:"grayGlacierBlock,omitempty"`
-	MergeNetsplitBlock      *big.Int `json:"mergeNetsplitBlock,omitempty"`
-	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
+	HomesteadBlock      *big.Int `json:"homesteadBlock,omitempty"`
+	EIP150Block         *big.Int `json:"eip150Block,omitempty"`
+	EIP155Block         *big.Int `json:"eip155Block,omitempty"`
+	EIP158Block         *big.Int `json:"eip158Block,omitempty"`
+	ByzantiumBlock      *big.Int `json:"byzantiumBlock,omitempty"`
+	ConstantinopleBlock *big.Int `json:"constantinopleBlock,omitempty"`
+	PetersburgBlock     *big.Int `json:"petersburgBlock,omitempty"`
+	IstanbulBlock       *big.Int `json:"istanbulBlock,omitempty"`
+	MuirGlacierBlock    *big.Int `json:"muirGlacierBlock,omitempty"`
+	BerlinBlock         *big.Int `json:"berlinBlock,omitempty"`
+	LondonBlock         *big.Int `json:"londonBlock,omitempty"`
+	ArrowGlacierBlock   *big.Int `json:"arrowGlacierBlock,omitempty"`
+	GrayGlacierBlock    *big.Int `json:"grayGlacierBlock,omitempty"`
+	MergeNetsplitBlock  *big.Int `json:"mergeNetsplitBlock,omitempty"`
 
 	ShanghaiTime  *uint64 `json:"shanghaiTime,omitempty"`
 	CancunTime    *uint64 `json:"cancunTime,omitempty"`
@@ -64,7 +68,9 @@ type ChainConfig struct {
 	MantleElysiumTime         *uint64 `json:"mantleElysiumTime,omitempty"`
 	MantleHoodiBvmUpgradeTime *uint64 `json:"mantleHoodiBvmUpgradeTime,omitempty"`
 
-	Optimism *OptimismConfig `json:"optimism,omitempty"`
+	TerminalTotalDifficulty *big.Int        `json:"terminalTotalDifficulty,omitempty"`
+	DepositContractAddress  *common.Address `json:"depositContractAddress,omitempty"`
+	Optimism                *OptimismConfig `json:"optimism,omitempty"`
 }
 
 func (c *ChainConfig) IsCanyon(timestamp uint64) bool {
@@ -77,4 +83,52 @@ func (c *ChainConfig) IsIsthmus(timestamp uint64) bool {
 
 func (c *ChainConfig) IsMantleSkadi(timestamp uint64) bool {
 	return c.MantleSkadiTime != nil && timestamp >= *c.MantleSkadiTime
+}
+
+func (c *ChainConfig) IsEcotone(timestamp uint64) bool {
+	return c.EcotoneTime != nil && timestamp >= *c.EcotoneTime
+}
+
+func (c *ChainConfig) IsHolocene(timestamp uint64) bool {
+	return c.HoloceneTime != nil && timestamp >= *c.HoloceneTime
+}
+
+func (c *ChainConfig) IsJovian(timestamp uint64) bool {
+	return c.JovianTime != nil && timestamp >= *c.JovianTime
+}
+
+func (c *ChainConfig) IsMantleArsia(timestamp uint64) bool {
+	return c.MantleArsiaTime != nil && timestamp >= *c.MantleArsiaTime
+}
+
+// GethChainConfig projects the Ethereum fork schedule selected by the
+// genesis builder. Mantle maps Prague to Skadi, independently of Isthmus.
+func (c *ChainConfig) GethChainConfig() *params.ChainConfig {
+	out := &params.ChainConfig{
+		ChainID:                 c.ChainID,
+		HomesteadBlock:          c.HomesteadBlock,
+		EIP150Block:             c.EIP150Block,
+		EIP155Block:             c.EIP155Block,
+		EIP158Block:             c.EIP158Block,
+		ByzantiumBlock:          c.ByzantiumBlock,
+		ConstantinopleBlock:     c.ConstantinopleBlock,
+		PetersburgBlock:         c.PetersburgBlock,
+		IstanbulBlock:           c.IstanbulBlock,
+		MuirGlacierBlock:        c.MuirGlacierBlock,
+		BerlinBlock:             c.BerlinBlock,
+		LondonBlock:             c.LondonBlock,
+		ArrowGlacierBlock:       c.ArrowGlacierBlock,
+		GrayGlacierBlock:        c.GrayGlacierBlock,
+		MergeNetsplitBlock:      c.MergeNetsplitBlock,
+		TerminalTotalDifficulty: c.TerminalTotalDifficulty,
+		ShanghaiTime:            c.ShanghaiTime,
+		CancunTime:              c.CancunTime,
+		PragueTime:              c.PragueTime,
+		OsakaTime:               c.OsakaTime,
+		AmsterdamTime:           c.AmsterdamTime,
+	}
+	if c.DepositContractAddress != nil {
+		out.DepositContractAddress = *c.DepositContractAddress
+	}
+	return out
 }

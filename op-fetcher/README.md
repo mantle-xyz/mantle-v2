@@ -1,17 +1,20 @@
-## op-fetcher
+# op-fetcher
 
-This is a service that takes `SystemConfigProxy` and `L1StandardBridgeProxy` as inputs, and uses those addresses to fetch additional chain configuration information from onchain. All of the L1 rpc calls are made via a single solidity script, `FetchChainInfo.s.sol`. The compiled `forge-artifacts` for that script are then embedded in the go code so that `op-fetcher` can be used as a go library in addition to a cli tool. Current information fetched from onchain with this service (can be expanded in the future):
-* all L1 contract addresses except `SystemConfigProxy` and `L1StandardBridgeProxy`
-* all L1 roles
-* `fault_proof_status` fields (to determine no fault proofs vs. permissioned vs. permissionless)
+Read L1 contract addresses and roles from the SystemConfig and L1StandardBridge proxies.
+The fetcher pins all RPC reads to the same L1 block hash. It uses legacy getters for
+Mantle's Portal and L2OutputOracle and omits `faultProofs` when the Portal has no
+respected game type. The JSON keeps the existing Mantle address fields. Fields without
+a corresponding getter retain their zero values.
+
+Go callers can use `op-fetcher/fetch.NewFetcher` and call `Config()` on the returned
+`chaininfo.Info` to get the CLI output structure. These packages replace
+`op-fetcher/pkg/fetcher/fetch` and its `script` subpackage.
 
 ## Usage
-1. Build (compiles solidity script used by this service, as well as go code):
-```
-cd <repo-root>/op-fetcher
-just build-all
-```
-2. Fetch data onchain for a single opchain and print results
+
+Run from the `op-fetcher` directory. The command prints JSON to stdout. Pass
+`--output-file <path>` to write the result to a file instead.
+
 ```
 go run ./cmd fetch \
   --l1-rpc-url "<l1-rpc-url>" \

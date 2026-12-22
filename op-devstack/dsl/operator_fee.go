@@ -142,7 +142,7 @@ func (of *OperatorFee) ValidateTransactionFees(from *EOA, to *EOA, amount *big.I
 	of.require.Equal(types.ReceiptStatusSuccessful, receipt.Status)
 
 	blockHash := receipt.BlockHash
-	info, txs, err := from.el.stackEL().EthClient().InfoAndTxsByHash(of.ctx, blockHash)
+	info, txs, err := from.el.stackEL().EthClient().InfoAndUserTxsByHash(of.ctx, blockHash)
 	of.require.NoError(err)
 
 	// Infer active fork from block info
@@ -170,9 +170,6 @@ func (of *OperatorFee) ValidateTransactionFees(from *EOA, to *EOA, amount *big.I
 		// The test submits one user transaction but we loop over all user transactions
 		// to make the test robust to any other traffic on the chain.
 		for _, tx := range txs {
-			if tx.Type() == types.DepositTxType {
-				continue
-			}
 			receipt, err := from.el.stackEL().EthClient().TransactionReceipt(of.ctx, tx.Hash())
 			of.require.NoError(err)
 

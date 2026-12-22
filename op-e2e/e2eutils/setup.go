@@ -215,7 +215,9 @@ func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *
 
 	allocsMode := GetL2AllocsMode(deployConf, l1Block.Time())
 	l2Allocs := config.L2Allocs(deployParams.AllocType, allocsMode)
-	l2Genesis, err := genesis.BuildL2Genesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
+	spec, err := genesis.BuildL2Genesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
+	require.NoError(t, err, "failed to create l2 genesis")
+	l2Genesis, err := spec.ToOpGeth()
 	require.NoError(t, err, "failed to create l2 genesis")
 	if alloc.PrefundTestUsers {
 		for _, addr := range deployParams.Addresses.All() {
@@ -472,7 +474,9 @@ func SetupMantleNormal(t require.TestingT, deployParams *DeployParams, alloc *Al
 	l2Allocs := config.L2Allocs(deployParams.AllocType, allocsMode)
 	// Use BuildMantleGenesis instead of BuildL2Genesis to apply Mantle-specific overrides
 	// This ensures ShanghaiTime and CancunTime are correctly mapped to MantleSkadiTime
-	l2Genesis, err := genesis.BuildMantleGenesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
+	spec, err := genesis.BuildMantleGenesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
+	require.NoError(t, err, "failed to create l2 genesis")
+	l2Genesis, err := spec.ToOpGeth()
 	require.NoError(t, err, "failed to create l2 genesis")
 	if alloc.PrefundTestUsers {
 		for _, addr := range deployParams.Addresses.All() {

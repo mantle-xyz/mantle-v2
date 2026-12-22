@@ -37,7 +37,7 @@ func GetChainConfig(ctx context.Context, open client.RPC) (cfg *opparams.ChainCo
 }
 
 func getPayload(ctx context.Context, client client.RPC, tag string) (*eth.ExecutionPayloadEnvelope, error) {
-	var block *sources.RPCPayload
+	var block *sources.RPCBlock
 	if err := client.CallContext(ctx, &block, methodEthGetBlockByNumber, tag, true); err != nil {
 		return nil, err
 	}

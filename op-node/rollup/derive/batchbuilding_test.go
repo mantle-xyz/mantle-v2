@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
+	"github.com/ethereum-optimism/optimism/op-service/testutils/opgethtest"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
@@ -122,7 +123,7 @@ func singularBatchToBlock(rollupCfg *rollup.Config, batch *derive.SingularBatch)
 	if err != nil {
 		return nil, fmt.Errorf("could not build L1 Info transaction: %w", err)
 	}
-	txs := []*types.Transaction{testutils.GethDeposit(l1InfoTx)}
+	txs := []*types.Transaction{opgethtest.Deposit(l1InfoTx)}
 	for i, opaqueTx := range batch.Transactions {
 		var tx types.Transaction
 		err = tx.UnmarshalBinary(opaqueTx)

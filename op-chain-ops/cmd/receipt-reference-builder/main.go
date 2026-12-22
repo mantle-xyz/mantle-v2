@@ -73,7 +73,6 @@ var (
 		"gob":  gobAggregateReaderWriter{},
 	}
 	systemAddress = common.HexToAddress("0xDeaDDEaDDeAdDeAdDEAdDEaddeAddEAdDEAd0001")
-	depositType   = uint8(126)
 )
 
 func main() {

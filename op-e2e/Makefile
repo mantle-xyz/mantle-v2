@@ -20,7 +20,7 @@ test-external-%:
 	$(go_test) $(go_test_flags) --externalL2 ./external_$*/
 
 test-ws:
-	$(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/... ./interop/...
+	$(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/...
 .PHONY: test-ws
 
 test-actions:
@@ -28,7 +28,7 @@ test-actions:
 .PHONY: test-actions
 
 test-http:
-	OP_E2E_USE_HTTP=true $(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/... ./interop/...
+	OP_E2E_USE_HTTP=true $(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/...
 .PHONY: test-http
 
 clean:

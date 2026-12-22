@@ -42,10 +42,6 @@ func TestRollupCostData(t *testing.T) {
 
 func TestFeeScaling(t *testing.T) {
 	require.Equal(t, big.NewInt(1), L1CostBedrock(1, big.NewInt(1), big.NewInt(0), big.NewInt(500_000), big.NewInt(3)))
-	scalar := new(big.Int).Lsh(big.NewInt(1), 100)
-	want := new(big.Int).Add(scalar, big.NewInt(7))
-	require.Equal(t, want, OperatorCostIsthmus(1_000_000, scalar, big.NewInt(7)))
-	require.Equal(t, big.NewInt(7), OperatorCostIsthmus(1, big.NewInt(999_999), big.NewInt(7)))
 }
 
 func TestFloorDataGas(t *testing.T) {

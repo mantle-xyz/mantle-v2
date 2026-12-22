@@ -9,12 +9,6 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// GethDeposit adapts a Mantle deposit for tests that still build in-process
-// op-geth blocks. Remove this adapter when those tests move to raw payloads.
-func GethDeposit(dep *optypes.DepositTx) *types.Transaction {
-	return types.NewTx((*types.DepositTx)(dep))
-}
-
 // GenerateDeposit returns a random deposit with the supplied source hash.
 func GenerateDeposit(sourceHash common.Hash, rng *rand.Rand) *optypes.DepositTx {
 	dataLen := rng.Int63n(10_000)

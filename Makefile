@@ -186,7 +186,7 @@ semgrep: ## Runs Semgrep checks
 # Common prerequisites and package list for Go tests
 TEST_DEPS := build-contracts
 
-# Excludes: op-validator, op-deployer/pkg/{validation,deployer/{bootstrap,manage,opcm,pipeline,upgrade}} (need RPC)
+# Excludes: op-validator, op-deployer/pkg/{validation,deployer/{bootstrap,opcm,pipeline}} (need RPC)
 TEST_PKGS := \
 	./op-alt-da/... \
 	./op-batcher/... \
@@ -202,12 +202,10 @@ TEST_PKGS := \
 	./op-e2e/system/... \
 	./op-e2e/e2eutils/... \
 	./op-e2e/opgeth/... \
-	./op-e2e/interop/... \
 	./op-e2e/actions/altda \
 	./op-e2e/actions/batcher \
 	./op-e2e/actions/derivation \
 	./op-e2e/actions/helpers \
-	./op-e2e/actions/interop \
 	./op-e2e/actions/proposer \
 	./op-e2e/actions/safedb \
 	./op-e2e/actions/sequencer \
@@ -229,14 +227,12 @@ TEST_PKGS := \
 	./op-sync-tester/... \
 	./op-supernode/...
 
-# Includes: op-validator, op-deployer/pkg/{bootstrap,manage,opcm,pipeline,upgrade} (need RPC)
+# Includes: op-validator, op-deployer/pkg/{bootstrap,opcm,pipeline} (need RPC)
 RPC_TEST_PKGS := \
 	./op-validator/pkg/validations/... \
 	./op-deployer/pkg/deployer/bootstrap/... \
-	./op-deployer/pkg/deployer/manage/... \
 	./op-deployer/pkg/deployer/opcm/... \
-	./op-deployer/pkg/deployer/pipeline/... \
-	./op-deployer/pkg/deployer/upgrade/...
+	./op-deployer/pkg/deployer/pipeline/...
 
 # All test packages used by CI (combination of all package groups)
 ALL_TEST_PACKAGES := $(TEST_PKGS) $(RPC_TEST_PKGS)
@@ -252,7 +248,7 @@ MANTLE_TEST_PKGS := \
 	./op-service/... \
 	./op-e2e/system/mantleda/... \
 	./op-e2e/system/mantlep2p/... \
-	./op-e2e/mantleopgeth/... \
+	./op-e2e/opgeth/... \
 	./op-e2e/actions/mantletests/... \
 	./op-e2e/actions/mantleupgrades/... \
 	./devnet-sdk/... \
@@ -273,8 +269,7 @@ define CI_ENV_VARS
 export OP_TESTLOG_FILE_LOGGER_OUTDIR=$$(realpath ./tmp/testlogs) && \
 export SEPOLIA_RPC_URL="https://ci-sepolia-l1-archive.optimism.io" && \
 export MAINNET_RPC_URL="https://ci-mainnet-l1-archive.optimism.io" && \
-export NAT_INTEROP_LOADTEST_TARGET=10 && \
-export NAT_INTEROP_LOADTEST_TIMEOUT=30s
+export NAT_INTEROP_LOADTEST_TARGET=10
 endef
 
 # Test timeout (can be overridden via environment)

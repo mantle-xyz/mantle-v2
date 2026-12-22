@@ -57,7 +57,7 @@ func TestL2RPCHeader_OmitsNewFields(gt *testing.T) {
 	// This is what actually catches EIP-7928 adoption — RPCMarshalHeader would hide a set
 	// BlockAccessListHash, so the raw-key check in (1) cannot observe it. The L2 stays on
 	// Arsia rules regardless of the L1 fork, so these hold under any L1.
-	info, _, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(ctx, head.Hash)
+	info, err := sys.L2EL.Escape().EthClient().InfoByHash(ctx, head.Hash)
 	require.NoError(err, "must read the typed L2 header by hash")
 	hdr := info.Header()
 	require.Nil(hdr.BlockAccessListHash,

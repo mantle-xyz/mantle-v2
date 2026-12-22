@@ -11,6 +11,7 @@ import (
 
 	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
+	"github.com/ethereum-optimism/optimism/op-service/testutils/opgethtest"
 )
 
 type spanBatchTxTest struct {
@@ -103,7 +104,7 @@ func (txData *spanBatchDummyTxData) txType() byte { return optypes.DepositTxType
 
 func TestSpanBatchTxInvalidTxType(t *testing.T) {
 	// span batch never contain deposit tx
-	depositTx := testutils.GethDeposit(&optypes.DepositTx{})
+	depositTx := opgethtest.Deposit(&optypes.DepositTx{})
 	_, err := newSpanBatchTx(depositTx)
 	require.ErrorContains(t, err, "invalid tx type")
 

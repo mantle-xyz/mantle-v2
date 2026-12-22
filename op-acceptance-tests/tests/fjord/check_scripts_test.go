@@ -123,7 +123,7 @@ func checkFastLZTransactions(t devtest.T, ctx context.Context, sys *presets.Mini
 			require.NoError(err)
 			require.NotNil(receipt)
 
-			_, txs, err := l2Client.InfoAndTxsByHash(ctx, receipt.BlockHash)
+			_, txs, err := l2Client.InfoAndUserTxsByHash(ctx, receipt.BlockHash)
 			require.NoError(err)
 
 			for _, tx := range txs {

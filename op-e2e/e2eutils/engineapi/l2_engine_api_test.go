@@ -185,7 +185,11 @@ func createGenesisWithIsthmusTimeOffset(forkTimeOffset uint64) *core.Genesis {
 	if err != nil {
 		panic(err)
 	}
-	l2Genesis, err := genesis.NewL2Genesis(deployConfig, eth.BlockRefFromHeader(l1Genesis.ToBlock().Header()))
+	spec, err := genesis.NewL2Genesis(deployConfig, eth.BlockRefFromHeader(l1Genesis.ToBlock().Header()))
+	if err != nil {
+		panic(err)
+	}
+	l2Genesis, err := spec.ToOpGeth()
 	if err != nil {
 		panic(err)
 	}

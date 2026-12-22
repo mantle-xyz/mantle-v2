@@ -1,10 +1,10 @@
 package opcm
 
 import (
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
+	"github.com/ethereum/go-ethereum/common"
+
 	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
-	"github.com/ethereum/go-ethereum/common"
 )
 
 type DeploySuperchainInput struct {
@@ -24,12 +24,7 @@ type DeploySuperchainOutput struct {
 	SuperchainProxyAdmin  common.Address `json:"proxyAdminAddress"`
 }
 
-type DeploySuperchainScript script.DeployScriptWithOutput[DeploySuperchainInput, DeploySuperchainOutput]
-
-// NewDeploySuperchainScript loads and validates the DeploySuperchain script contract
-func NewDeploySuperchainScript(host *script.Host) (DeploySuperchainScript, error) {
-	return script.NewDeployScriptWithOutputFromFile[DeploySuperchainInput, DeploySuperchainOutput](host, "DeploySuperchain.s.sol", "DeploySuperchain")
-}
+type DeploySuperchainScript forge.DeployScriptWithOutput[DeploySuperchainInput, DeploySuperchainOutput]
 
 func NewDeploySuperchainForgeCaller(client *forge.Client) forge.ScriptCaller[DeploySuperchainInput, DeploySuperchainOutput] {
 	return forge.NewScriptCaller(

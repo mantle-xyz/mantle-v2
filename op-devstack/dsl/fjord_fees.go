@@ -150,7 +150,7 @@ func (ff *FjordFees) validateFjordFeatures(receipt *types.Receipt, l1Fee *big.In
 
 	client := ff.l2Network.inner.L2ELNode(match.FirstL2EL).EthClient()
 
-	_, txs, err := client.InfoAndTxsByHash(ff.ctx, receipt.BlockHash)
+	_, txs, err := client.InfoAndUserTxsByHash(ff.ctx, receipt.BlockHash)
 	ff.require.NoError(err)
 
 	var signedTx *types.Transaction
@@ -267,7 +267,7 @@ func (ff *FjordFees) validateVaultIncreaseFees(
 
 // FindSignedTransactionFromReceipt finds the signed transaction from a receipt and block
 func FindSignedTransactionFromReceipt(ctx context.Context, client apis.EthClient, receipt *types.Receipt) (*types.Transaction, error) {
-	_, txs, err := client.InfoAndTxsByHash(ctx, receipt.BlockHash)
+	_, txs, err := client.InfoAndUserTxsByHash(ctx, receipt.BlockHash)
 	if err != nil {
 		return nil, err
 	}

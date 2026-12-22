@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 )
 
 type ioStruct struct {
@@ -175,4 +178,12 @@ func projDir(t *testing.T) string {
 	absProjDir, err := filepath.Abs(dir)
 	require.NoError(t, err)
 	return absProjDir
+}
+
+func TestProtocolVersionABI(t *testing.T) {
+	for _, v := range []any{opparams.OPStackSupport, &opparams.OPStackSupport} {
+		typ, err := GoTypeToABIType(reflect.TypeOf(v))
+		require.NoError(t, err)
+		require.Equal(t, "bytes32", typ)
+	}
 }

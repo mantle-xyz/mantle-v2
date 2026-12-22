@@ -2,6 +2,7 @@ package txinclude_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -54,4 +55,24 @@ func TestResubmitterFatalErrors(t *testing.T) {
 	for _, want := range inner.errs {
 		require.Equal(t, want, resubmitter.SendTransaction(context.Background(), types.NewTx(&types.DynamicFeeTx{})))
 	}
+}
+
+func TestResubmitterRPCRejections(t *testing.T) {
+	for _, reason := range []string{
+		"insufficient funds to cover witness access costs for transaction",
+		"transaction filtered out",
+		"cross chain tx is invalid before interop",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			inner := &mockSender{errs: []error{errors.New("rpc error: " + reason), txpool.ErrInvalidSender}}
+			r := txinclude.NewResubmitter(inner, time.Millisecond)
+			err := r.SendTransaction(t.Context(), types.NewTx(&types.DynamicFeeTx{}))
+			require.ErrorContains(t, err, reason)
+			require.Equal(t, uint64(1), inner.calls)
+		})
+	}
+	inner := &mockSender{errs: []error{errors.New("supervisor server error: unavailable"), txpool.ErrInvalidSender}}
+	r := txinclude.NewResubmitter(inner, time.Millisecond)
+	require.ErrorIs(t, r.SendTransaction(t.Context(), types.NewTx(&types.DynamicFeeTx{})), txpool.ErrInvalidSender)
+	require.Equal(t, uint64(2), inner.calls)
 }

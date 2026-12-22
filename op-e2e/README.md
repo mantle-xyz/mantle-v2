@@ -27,15 +27,10 @@ make test-ws
 - `op-e2e/actions/`: imperative test style, more DSL-like, with a focus on the state-transition parts of services.
   Parallel processing is actively avoided, and a mock clock is used.
   - `op-e2e/actions/*`: sub-packages categorize specific domains to test.
-  - `op-e2e/actions/interop`: notable sub-package, where multiple L2s are attached together,
-    for integration-testing across multiple L2 chains.
-  - `op-e2e/actions/proofs`: notable sub-package, where proof-related state-transition testing is implemented,
-    with experimental support to cover alternative proof implementations.
+  - `op-e2e/actions/mantletests/proofs` covers Mantle state transitions and Kona proofs.
 - `op-e2e/system`: integration tests with a L1 miner and a L2 with sequencer, verifier, batcher and proposer.
   These tests do run each service almost fully, including parallel background jobs and real system clock.
   These tests focus less on the onchain state-transition aspects, and more on the offchain integration aspects.
-  - `op-e2e/faultproofs`: system tests with fault-proofs stack attached
-  - `op-e2e/interop`: system tests with a distinct Interop "SuperSystem", to run multiple L2 chains.
 - `op-e2e/opgeth`: integration tests between test-mocks and op-geth execution-engine.
   - also includes upgrade-tests to ensure testing of op-stack Go components around a network upgrade.
 

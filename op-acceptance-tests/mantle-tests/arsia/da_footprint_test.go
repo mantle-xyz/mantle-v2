@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-acceptance-tests/tests/interop/loadtest"
+	"github.com/ethereum-optimism/optimism/op-acceptance-tests/tests/loadtest"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
 	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -212,21 +213,24 @@ func TestDAFootprint(gt *testing.T) {
 				return true, nil
 			})
 
-			_, txs, err := ethClient.InfoAndTxsByHash(t.Ctx(), info.Hash())
+			envelope, err := sys.L2EL.Escape().L2EthClient().PayloadByHash(t.Ctx(), info.Hash())
 			require.NoError(err)
 			_, receipts, err := sys.L2EL.Escape().L2EthClient().FetchReceipts(t.Ctx(), info.Hash())
 			require.NoError(err)
 
+			// Keep deposits in the list so receipt indices still match.
+			txs := envelope.ExecutionPayload.Transactions
+			require.Len(receipts, len(txs))
 			var totalDAFootprint uint64
 			for i, tx := range txs {
-				if tx.IsDepositTx() {
+				if optypes.IsDepositTxBytes(tx) {
 					continue
 				}
 				recScalar := receipts[i].DAFootprintGasScalar
 				require.NotNil(recScalar, "nil receipt DA footprint gas scalar")
 				require.EqualValues(tc.expected, *recScalar, "DA footprint gas scalar mismatch in receipt")
 
-				txDAFootprint := fees.TxRollupCostData(tx).EstimatedDASize().Uint64() * uint64(tc.expected)
+				txDAFootprint := fees.NewRollupCostData(tx).EstimatedDASize().Uint64() * uint64(tc.expected)
 				require.Equal(txDAFootprint, receipts[i].BlobGasUsed, "tx DA footprint mismatch with receipt")
 				totalDAFootprint += txDAFootprint
 			}

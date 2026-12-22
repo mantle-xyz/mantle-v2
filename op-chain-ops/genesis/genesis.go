@@ -1,12 +1,14 @@
 package genesis
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
 	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -30,15 +32,19 @@ var MinBaseFeeExtraData = eip1559.EncodeMinBaseFeeExtraData(250, 6, 0)
 // test engine onto the fork times needed for block-to-payload conversion.
 // Use the actual genesis schedule, including any test-specific overrides.
 func PayloadForkConfig(cfg *params.ChainConfig) *opparams.ChainConfig {
-	return &opparams.ChainConfig{
-		CanyonTime:      cfg.CanyonTime,
-		IsthmusTime:     cfg.IsthmusTime,
-		MantleSkadiTime: cfg.MantleSkadiTime,
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		panic(fmt.Errorf("encode test engine chain config: %w", err))
 	}
+	var out opparams.ChainConfig
+	if err := json.Unmarshal(raw, &out); err != nil {
+		panic(fmt.Errorf("decode test engine chain config: %w", err))
+	}
+	return &out
 }
 
 // NewL2Genesis will create a new L2 genesis
-func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Genesis, error) {
+func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*opgenesis.Genesis, error) {
 	if config.L2ChainID == 0 {
 		return nil, errors.New("must define L2 ChainID")
 	}
@@ -58,11 +64,9 @@ func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Gene
 
 	l1StartTime := l1StartHeader.Time
 
-	optimismChainConfig := params.ChainConfig{
+	optimismChainConfig := opparams.ChainConfig{
 		ChainID:                 new(big.Int).SetUint64(config.L2ChainID),
 		HomesteadBlock:          big.NewInt(0),
-		DAOForkBlock:            nil,
-		DAOForkSupport:          false,
 		EIP150Block:             big.NewInt(0),
 		EIP155Block:             big.NewInt(0),
 		EIP158Block:             big.NewInt(0),
@@ -77,6 +81,7 @@ func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Gene
 		GrayGlacierBlock:        big.NewInt(0),
 		MergeNetsplitBlock:      big.NewInt(0),
 		TerminalTotalDifficulty: big.NewInt(0),
+		DepositContractAddress:  new(common.Address),
 		BedrockBlock:            new(big.Int).SetUint64(uint64(config.L2GenesisBlockNumber)),
 		RegolithTime:            config.RegolithTime(l1StartTime),
 		CanyonTime:              config.CanyonTime(l1StartTime),
@@ -90,7 +95,7 @@ func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Gene
 		JovianTime:              config.JovianTime(l1StartTime),
 		PragueTime:              config.IsthmusTime(l1StartTime),
 		InteropTime:             config.InteropTime(l1StartTime),
-		Optimism: &params.OptimismConfig{
+		Optimism: &opparams.OptimismConfig{
 			EIP1559Denominator:       eip1559Denom,
 			EIP1559Elasticity:        eip1559Elasticity,
 			EIP1559DenominatorCanyon: &eip1559DenomCanyon,
@@ -110,7 +115,7 @@ func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Gene
 		difficulty = newHexBig(0)
 	}
 
-	genesis := &core.Genesis{
+	genesis := &opgenesis.Genesis{
 		Config:     &optimismChainConfig,
 		Nonce:      uint64(config.L2GenesisBlockNonce),
 		Timestamp:  l1StartTime,
@@ -136,7 +141,7 @@ func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*core.Gene
 	if optimismChainConfig.IsIsthmus(genesis.Timestamp) {
 		genesis.Alloc[params.HistoryStorageAddress] = types.Account{Nonce: 1, Code: params.HistoryStorageCode, Balance: common.Big0}
 	}
-	if optimismChainConfig.IsMinBaseFee(genesis.Timestamp) {
+	if optimismChainConfig.IsJovian(genesis.Timestamp) {
 		// Use config values instead of hardcoded defaults
 		genesis.ExtraData = eip1559.EncodeMinBaseFeeExtraData(uint64(eip1559Denom), uint64(eip1559Elasticity), 0)
 	}
