@@ -19,6 +19,7 @@ func TestNewDeployImplementationsScript(t *testing.T) {
 func deployImplementations(t *testing.T, scripts *Scripts) DeployImplementationsOutput {
 	t.Helper()
 	deployment, err := scripts.DeploySuperchain.Run(DeploySuperchainInput{
+		Paused:   false,
 		Guardian: common.Address{2}, ProtocolVersionsOwner: common.Address{3}, SuperchainProxyAdminOwner: common.Address{4},
 		RecommendedProtocolVersion: opparams.ProtocolVersion{1}, RequiredProtocolVersion: opparams.ProtocolVersion{2},
 	})

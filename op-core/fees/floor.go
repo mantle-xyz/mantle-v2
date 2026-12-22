@@ -14,7 +14,8 @@ var errGasUintOverflow = errors.New("gas uint64 overflow")
 
 // FloorDataGas preserves the floor used for submission by Mantle op-geth
 // v1.6.4. The batcher always uses the Amsterdam schedule, including before
-// L1 activation. The deployer uses the pre-Amsterdam schedule.
+// L1 activation. Mantle reserves the full 21,000 gas base, while geth's
+// EIP-2780 base depends on the sender, recipient and value.
 func FloorDataGas(amsterdam bool, data []byte, accessList types.AccessList) (uint64, error) {
 	var (
 		tokens    uint64

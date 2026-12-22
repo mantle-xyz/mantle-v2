@@ -25,7 +25,7 @@ op-deployer bootstrap superchain \
 ```
 
 ### --required-protocol-version, --recommended-protocol-version (optional)
-Defaults to `OPStackSupport` value read from `op-geth`, but can be overridden by these flags.
+Both flags default to `OPStackSupport` from `op-core/params`.
 
 ### --superchain-proxy-admin-owner, --protocol-versions-owner, --guardian
 In a dev environment, these can all be hot wallet EOAs. In a production environment, `--guardian` should be an HSM (hardware security module) protected hot wallet and the other two should be multisig cold-wallets (e.g. Gnosis Safes).

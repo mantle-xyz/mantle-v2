@@ -34,7 +34,8 @@ LINT_PKGS := \
 	./op-node/... \
 	./op-proposer/... \
 	./op-service/... \
-	./op-sync-tester/...
+	./op-sync-tester/... \
+	./op-wheel/...
 
 # golangci-lint defaults to a 1m budget, which is not enough for LINT_PKGS on a cold analysis
 # cache -- and CI misses that cache whenever go.sum moves, so the cold path is the common one on a

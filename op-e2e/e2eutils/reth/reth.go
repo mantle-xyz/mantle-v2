@@ -176,7 +176,10 @@ func InitL2(ctx context.Context, lgr log.Logger, name string, genesis *opgenesis
 		case <-ctx.Done():
 			return closeOnErr(fmt.Errorf("waiting for op-reth RPC: %w", ctx.Err()))
 		case <-exited:
-			return closeOnErr(fmt.Errorf("op-reth exited before RPC startup: %v", waitErr))
+			if waitErr == nil {
+				return closeOnErr(errors.New("op-reth exited before RPC startup"))
+			}
+			return closeOnErr(fmt.Errorf("op-reth exited before RPC startup: %w", waitErr))
 		case event := <-urls:
 			switch event[0] {
 			case "RPC HTTP server started":

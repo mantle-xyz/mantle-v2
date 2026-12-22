@@ -13,11 +13,8 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// eip8037NewAccountStateGas is what EIP-8037 charges for bringing a new account into existence:
-// AccountCreationSize(120) * CostPerStateByte(1530), read off the pinned L1 geth
-// (params/protocol_params.go:219,222 of ethereum/go-ethereum 49e199bb, the Glamsterdam devnet
-// build). Mantle op-geth defines neither constant, so on the L2 the charge is structurally absent
-// today — which is exactly why it is worth pinning: nothing else stops it arriving with a rebase.
+// The pinned L1 geth (49e199bb) charges AccountCreationSize * CostPerStateByte.
+// Arsia must not charge this state gas on L2.
 const eip8037NewAccountStateGas = uint64(120 * 1530)
 
 // runStateCreationGasStaysArsia verifies an L2-internal Arsia property: creating an account costs

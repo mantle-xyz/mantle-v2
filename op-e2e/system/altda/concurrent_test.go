@@ -71,7 +71,7 @@ func TestBatcherConcurrentAltDARequests(t *testing.T) {
 	for i := 0; i < checkBlocks; i++ {
 		head, err := geth.WaitForBlock(big.NewInt(int64(startingL1BlockNum)+int64(i)), l1Client)
 		require.NoError(t, err, "Waiting for l1 blocks")
-		block, err := l1Client.BlockByHash(t.Context(), head.Hash())
+		block, err := l1Client.BlockByHash(t.Context(), head.Hash()) //nolint:forbidigo // L1: batch inclusion.
 		require.NoError(t, err)
 		// there are possibly other services (proposer/challenger) in the background sending txs
 		// so we only count the batcher txs

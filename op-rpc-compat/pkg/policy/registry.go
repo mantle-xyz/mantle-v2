@@ -160,7 +160,10 @@ func Load(filesystem fs.FS, path string) (*Registry, error) {
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("registry has trailing JSON: %v", err)
+		if err == nil {
+			return nil, fmt.Errorf("registry has trailing JSON")
+		}
+		return nil, fmt.Errorf("registry has trailing JSON: %w", err)
 	}
 	if err := registry.Validate(); err != nil {
 		return nil, err

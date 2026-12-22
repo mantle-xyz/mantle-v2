@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.24.13-alpine3.22 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 
 ARG VERSION
 ARG GIT_COMMIT

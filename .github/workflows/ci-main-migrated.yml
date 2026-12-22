@@ -331,7 +331,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/golangci-lint
-          key: golangci-v1-${{ hashFiles('.golangci.yaml') }}
+          key: golangci-v2-${{ hashFiles('.golangci.yaml') }}
       - name: Run Go lint
         run: make lint-go
 

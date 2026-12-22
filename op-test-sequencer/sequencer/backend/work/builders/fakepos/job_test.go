@@ -1,8 +1,8 @@
 package fakepos
 
 import (
+	"context"
 	"math/big"
-	"reflect"
 	"testing"
 	"time"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-test-sequencer/sequencer/seqtypes"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
@@ -31,11 +32,7 @@ func TestBuildCompetingL1Blocks(t *testing.T) {
 	genesis.Config = &cfg
 	genesis.Timestamp = 1_700_000_000
 	amsterdam := genesis.Timestamp + 2*blockTime
-	// The pinned op-geth can schedule Amsterdam but cannot import EIP-7928 payloads.
-	cfg.AmsterdamTime = nil
-	if _, ok := reflect.TypeFor[engine.ExecutableData]().FieldByName("BlockAccessList"); ok {
-		cfg.AmsterdamTime = &amsterdam
-	}
+	cfg.AmsterdamTime = &amsterdam
 
 	// A stopped clock lets the test sequencer drive the EL one block at a time.
 	c := clock.NewDeterministicClock(time.Unix(int64(genesis.Timestamp), 0))
@@ -56,9 +53,6 @@ func TestBuildCompetingL1Blocks(t *testing.T) {
 	require.NoError(t, err)
 	for _, name := range []string{"Osaka", "Amsterdam"} {
 		t.Run(name, func(t *testing.T) {
-			if name == "Amsterdam" && cfg.AmsterdamTime == nil {
-				t.Skip("in-process Amsterdam requires an engine with EIP-7928 payloads")
-			}
 			// Open both candidates before sealing either. Each job must keep its own payload.
 			open := func() work.BuildJob {
 				job, err := builder.NewJob(ctx, seqtypes.BuildOpts{Parent: parent.Hash()})
@@ -75,6 +69,7 @@ func TestBuildCompetingL1Blocks(t *testing.T) {
 				require.Equal(t, parent.Hash(), payload.ParentHash)
 				require.Equal(t, parent.Time+blockTime, payload.Timestamp)
 				require.Equal(t, name == "Amsterdam", payload.SlotNumber != nil)
+				require.Equal(t, name == "Amsterdam", len(payload.BlockAccessList) > 0)
 				if name == "Amsterdam" {
 					require.Equal(t, uint64(2), *payload.SlotNumber)
 					require.Equal(t, parent.GasLimit, payload.GasLimit)
@@ -103,4 +98,44 @@ func TestBuildCompetingL1Blocks(t *testing.T) {
 		head, err := client.HeaderByNumber(ctx, next)
 		return err == nil && head.ParentHash == parent.Hash()
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// stalledEngine models an Engine RPC that never replies during node shutdown.
+type stalledEngine struct {
+	geth.EngineAPI
+	started chan struct{}
+}
+
+func (e *stalledEngine) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	return &types.Header{Number: new(big.Int)}, nil
+}
+
+func (e *stalledEngine) ForkchoiceUpdatedV4(ctx context.Context, _ engine.ForkchoiceStateV1, _ *engine.PayloadAttributes) (engine.ForkChoiceResponse, error) {
+	close(e.started)
+	<-ctx.Done()
+	return engine.ForkChoiceResponse{}, ctx.Err()
+}
+
+func TestFakePoSStopCancelsForkchoice(t *testing.T) {
+	c := clock.NewDeterministicClock(time.Unix(0, 0))
+	cfg := *params.MergedTestChainConfig
+	cfg.AmsterdamTime = new(uint64)
+	el := &stalledEngine{started: make(chan struct{})}
+	pos := geth.NewFakePoS(el, el, c, log.Root(), 6, 20, emptyBeacon{}, &cfg)
+	require.NoError(t, pos.Start())
+	require.True(t, c.WaitForNewPendingTaskWithTimeout(5*time.Second))
+	c.AdvanceTime(time.Second)
+	select {
+	case <-el.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("forkchoice did not start")
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- pos.Stop() }()
+	select {
+	case err := <-stopped:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not cancel the in-flight forkchoice request")
+	}
 }

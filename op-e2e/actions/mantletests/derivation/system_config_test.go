@@ -1966,7 +1966,7 @@ func testFeeParamsInBlockChange(gt *testing.T, forkName string) {
 
 		// ========== Verify receipt.L1Fee matches expected L1 cost calculation ==========
 		// Get the transaction to calculate rollup data gas
-		tx, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt.TxHash)
+		tx, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt.TxHash) //nolint:forbidigo // L2 user tx: fee check on a signed transaction.
 		require.NoError(t, err)
 
 		// RLP encode the transaction to count zero/non-zero bytes
@@ -2427,7 +2427,7 @@ func testTokenRatioInBlockChange_Forks(gt *testing.T, forkName string) {
 		require.NoError(t, err)
 
 		// Verify Tx1 L1Fee (uses old tokenRatio = 1e6)
-		tx1, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt1.TxHash)
+		tx1, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt1.TxHash) //nolint:forbidigo // L2 user tx: fee check on a signed transaction.
 		require.NoError(t, err)
 		tx1RLP, err := tx1.MarshalBinary()
 		require.NoError(t, err)
@@ -2453,7 +2453,7 @@ func testTokenRatioInBlockChange_Forks(gt *testing.T, forkName string) {
 			"[Limb] Tx1 receipt.L1Fee should match calculated L1 cost (old tokenRatio)")
 
 		// Verify Tx3 L1Fee (uses new tokenRatio = 2e6)
-		tx3, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt3.TxHash)
+		tx3, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt3.TxHash) //nolint:forbidigo // L2 user tx: fee check on a signed transaction.
 		require.NoError(t, err)
 		tx3RLP, err := tx3.MarshalBinary()
 		require.NoError(t, err)
@@ -2979,7 +2979,7 @@ func testFeeParamsAndRatioInBlockChange(gt *testing.T, forkName string) {
 		require.NoError(t, err)
 
 		// Verify Tx2 L1Fee (uses new fee params + old tokenRatio = 1e6)
-		tx2, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt2.TxHash)
+		tx2, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt2.TxHash) //nolint:forbidigo // L2 user tx: fee check on a signed transaction.
 		require.NoError(t, err)
 		tx2RLP, err := tx2.MarshalBinary()
 		require.NoError(t, err)
@@ -3005,7 +3005,7 @@ func testFeeParamsAndRatioInBlockChange(gt *testing.T, forkName string) {
 			"[Limb] Tx2 receipt.L1Fee should match calculated L1 cost (new fee params + old tokenRatio)")
 
 		// Verify Tx4 L1Fee (uses new fee params + new tokenRatio = 1.5e6)
-		tx4, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt4.TxHash)
+		tx4, _, err := seqEngine.EthClient().TransactionByHash(t.Ctx(), receipt4.TxHash) //nolint:forbidigo // L2 user tx: fee check on a signed transaction.
 		require.NoError(t, err)
 		tx4RLP, err := tx4.MarshalBinary()
 		require.NoError(t, err)

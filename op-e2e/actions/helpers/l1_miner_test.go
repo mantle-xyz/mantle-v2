@@ -139,3 +139,61 @@ func TestL1Miner_WithdrawalRequest(gt *testing.T) {
 	require.Equal(t, &want, block.Header().RequestsHash)
 	require.Equal(t, &types.EmptyRequestsHash, miner.ActEmptyBlock(t).Header().RequestsHash)
 }
+
+func TestL1Miner_BuildAmsterdamBlocks(gt *testing.T) {
+	for name, offset := range map[string]hexutil.Uint64{"AtGenesis": 0, "AtTransition": 2 * L1SlotTime} {
+		gt.Run(name, func(gt *testing.T) {
+			t := NewDefaultTesting(gt)
+			dp := e2eutils.MakeMantleDeployParams(t, DefaultRollupTestParams())
+			dp.DeployConfig.L1AmsterdamTimeOffset = &offset
+			_, genesis, _ := e2eutils.SetupMantleL1(t, dp, DefaultAlloc)
+			logger := testlog.Logger(t, log.LevelDebug)
+			miner := NewL1Miner(t, logger, genesis)
+			t.Cleanup(func() { _ = miner.Close() })
+			replica := NewL1Replica(t, logger, genesis)
+			t.Cleanup(func() { _ = replica.Close() })
+
+			signer := types.LatestSigner(genesis.Config)
+			var nonce uint64
+			// Two transactions exercise distinct access indices. Skip one slot
+			// after activation so the slot cannot be derived from block height.
+			for _, slot := range []uint64{1, 2, 4} {
+				timestamp := genesis.Timestamp + slot*L1SlotTime
+				miner.ActL1StartBlock(timestamp - miner.L1Chain().CurrentHeader().Time)(t)
+				for range 2 {
+					tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
+						ChainID:   genesis.Config.ChainID,
+						Nonce:     nonce,
+						GasTipCap: big.NewInt(2 * params.GWei),
+						GasFeeCap: big.NewInt(200 * params.GWei),
+						Gas:       params.TxGas,
+						To:        &dp.Addresses.Bob,
+						Value:     e2eutils.Ether(2),
+					})
+					receipt := miner.IncludeTx(t, tx)
+					require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
+					nonce++
+				}
+				block := miner.ActL1EndBlock(t)
+				require.Len(t, block.Transactions(), 2)
+				header := block.Header()
+				require.Equal(t, timestamp, header.Time)
+				require.Equal(t, &types.EmptyRequestsHash, header.RequestsHash)
+				if slot*L1SlotTime >= uint64(offset) {
+					require.Equal(t, &slot, header.SlotNumber)
+					require.NotNil(t, block.AccessList())
+					hash := block.AccessList().Hash()
+					require.Equal(t, &hash, header.BlockAccessListHash)
+				} else {
+					require.Nil(t, header.SlotNumber)
+					require.Nil(t, header.BlockAccessListHash)
+					require.Nil(t, block.AccessList())
+				}
+
+				// The replica re-executes each block and validates the state and access list.
+				replica.ActL1Sync(miner.CanonL1Chain())(t)
+				require.Equal(t, block.Hash(), replica.L1Chain().CurrentHeader().Hash())
+			}
+		})
+	}
+}

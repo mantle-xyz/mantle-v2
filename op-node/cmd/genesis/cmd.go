@@ -180,9 +180,9 @@ var Subcommands = cli.Commands{
 			}
 			var l1StartBlock *types.Block
 			if config.L1StartingBlockTag.BlockHash != nil {
-				l1StartBlock, err = client.BlockByHash(ctx.Context, *config.L1StartingBlockTag.BlockHash)
+				l1StartBlock, err = client.BlockByHash(ctx.Context, *config.L1StartingBlockTag.BlockHash) //nolint:forbidigo // L1: starting block for genesis.
 			} else if config.L1StartingBlockTag.BlockNumber != nil {
-				l1StartBlock, err = client.BlockByNumber(ctx.Context, big.NewInt(config.L1StartingBlockTag.BlockNumber.Int64()))
+				l1StartBlock, err = client.BlockByNumber(ctx.Context, big.NewInt(config.L1StartingBlockTag.BlockNumber.Int64())) //nolint:forbidigo // L1: starting block for genesis.
 			} else {
 				return fmt.Errorf("L1StartingBlockTag must specify either a block hash or block number")
 			}

@@ -226,20 +226,6 @@ func (b *Handler) newHealthMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// Both geth versions provide the same CORS, vhost and JWT checks. Upstream
-// added disableGzip. Keep compression enabled as in op-geth, and drop the
-// four-argument case when the root module switches to upstream geth.
-func newHTTPHandlerStack(handler http.Handler, cors, hosts []string, jwtSecret []byte) http.Handler {
-	switch stack := any(node.NewHTTPHandlerStack).(type) {
-	case func(http.Handler, []string, []string, []byte, bool) http.Handler:
-		return stack(handler, cors, hosts, jwtSecret, false)
-	case func(http.Handler, []string, []string, []byte) http.Handler:
-		return stack(handler, cors, hosts, jwtSecret)
-	default:
-		panic("unsupported geth HTTP handler stack signature")
-	}
-}
-
 func (b *Handler) newHttpRPCMiddleware(server *rpc.Server, next http.Handler, jwtSecret []byte) http.Handler {
 	// Only allow RPC handlers behind the appropriate CORS / vhost / JWT setup.
 	// Note that websockets have their own handler-stack, also configured with CORS and JWT, separately.
@@ -247,7 +233,7 @@ func (b *Handler) newHttpRPCMiddleware(server *rpc.Server, next http.Handler, jw
 	if b.recorder != nil {
 		rpcHandler = b.recordHTTP(server)
 	}
-	httpHandler := newHTTPHandlerStack(rpcHandler, b.corsHosts, b.vHosts, jwtSecret)
+	httpHandler := node.NewHTTPHandlerStack(rpcHandler, b.corsHosts, b.vHosts, jwtSecret, false)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// URL is already stripped with http.StripPrefix
 		if r.URL.Path == "" {

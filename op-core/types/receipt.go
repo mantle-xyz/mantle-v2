@@ -40,18 +40,18 @@ type Receipt struct {
 
 // receiptOpFields is the wire representation of the OP Stack receipt extensions.
 type receiptOpFields struct {
-	DepositNonce         *hexutil.Uint64 `json:"depositNonce"`
-	L1GasPrice           *hexutil.Big    `json:"l1GasPrice"`
-	TokenRatio           *hexutil.Big    `json:"tokenRatio"`
-	L1BlobBaseFee        *hexutil.Big    `json:"l1BlobBaseFee"`
-	L1GasUsed            *hexutil.Big    `json:"l1GasUsed"`
-	L1Fee                *hexutil.Big    `json:"l1Fee"`
-	FeeScalar            *big.Float      `json:"l1FeeScalar"`
-	L1BaseFeeScalar      *hexutil.Uint64 `json:"l1BaseFeeScalar"`
-	L1BlobBaseFeeScalar  *hexutil.Uint64 `json:"l1BlobBaseFeeScalar"`
-	OperatorFeeScalar    *hexutil.Uint64 `json:"operatorFeeScalar"`
-	OperatorFeeConstant  *hexutil.Uint64 `json:"operatorFeeConstant"`
-	DAFootprintGasScalar *hexutil.Uint64 `json:"daFootprintGasScalar"`
+	DepositNonce         *hexutil.Uint64 `json:"depositNonce,omitempty"`
+	L1GasPrice           *hexutil.Big    `json:"l1GasPrice,omitempty"`
+	TokenRatio           *hexutil.Big    `json:"tokenRatio,omitempty"`
+	L1BlobBaseFee        *hexutil.Big    `json:"l1BlobBaseFee,omitempty"`
+	L1GasUsed            *hexutil.Big    `json:"l1GasUsed,omitempty"`
+	L1Fee                *hexutil.Big    `json:"l1Fee,omitempty"`
+	FeeScalar            *big.Float      `json:"l1FeeScalar,omitempty"`
+	L1BaseFeeScalar      *hexutil.Uint64 `json:"l1BaseFeeScalar,omitempty"`
+	L1BlobBaseFeeScalar  *hexutil.Uint64 `json:"l1BlobBaseFeeScalar,omitempty"`
+	OperatorFeeScalar    *hexutil.Uint64 `json:"operatorFeeScalar,omitempty"`
+	OperatorFeeConstant  *hexutil.Uint64 `json:"operatorFeeConstant,omitempty"`
+	DAFootprintGasScalar *hexutil.Uint64 `json:"daFootprintGasScalar,omitempty"`
 }
 
 // UnmarshalJSON decodes both the embedded go-ethereum receipt and the OP Stack
@@ -113,13 +113,7 @@ func (r Receipt) MarshalJSON() ([]byte, error) {
 	if err := json.Unmarshal(extra, &extraObj); err != nil {
 		return nil, err
 	}
-	// The legacy backend can also encode these fields on the embedded
-	// receipt. A cleared extension must not reappear from that copy.
 	for k, v := range extraObj {
-		if string(v) == "null" {
-			delete(obj, k)
-			continue
-		}
 		obj[k] = v
 	}
 	return json.Marshal(obj)

@@ -224,13 +224,13 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 		return nil, fmt.Errorf("failed to suggest gas price: %w", err)
 	}
 	data := testutils.RandomData(rng, 10)
+	gasLimit, err := fees.FloorDataGas(true, data, nil)
+	if err != nil {
+		return nil, fmt.Errorf("calculate calldata gas floor: %w", err)
+	}
 	var txData types.TxData
 	switch txType {
 	case types.LegacyTxType:
-		gasLimit, err := fees.FloorDataGas(true, data, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
-		}
 		txData = &types.LegacyTx{
 			Nonce:    nonce,
 			GasPrice: gasPrice,
@@ -244,10 +244,6 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 			Address:     randomAddress,
 			StorageKeys: []common.Hash{common.HexToHash("0x1234")},
 		}}
-		gasLimit, err := fees.FloorDataGas(true, data, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
-		}
 		txData = &types.AccessListTx{
 			ChainID:    chainId,
 			Nonce:      nonce,
@@ -259,10 +255,6 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 			Data:       data,
 		}
 	case types.DynamicFeeTxType:
-		gasLimit, err := fees.FloorDataGas(true, data, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
-		}
 		gasTipCap, err := ethClient.SuggestGasTipCap(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get gas tip cap: %w", err)
@@ -279,10 +271,6 @@ func getRandomSignedTransaction(ctx context.Context, ethClient *ethclient.Client
 		}
 
 	case types.SetCodeTxType:
-		gasLimit, err := fees.FloorDataGas(true, data, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get intrinsicGas: %w", err)
-		}
 		gasTipCap, err := ethClient.SuggestGasTipCap(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get gas tip cap: %w", err)
@@ -423,8 +411,8 @@ func checkConsolidation(cliCtx *cli.Context) error {
 			if lastSafeHeadNum < blockId.Number && safeHeadBlockId.Number >= blockId.Number {
 				safeBlockHash := safeHeadBlockId.Hash
 				if safeHeadBlockId.Number != blockId.Number {
-					safeBlock, err := retry.Do(ctx, 10, &retry.FixedStrategy{Dur: 100 * time.Millisecond}, func() (*types.Block, error) {
-						return cl.BlockByNumber(ctx, new(big.Int).SetUint64(blockId.Number))
+					safeBlock, err := retry.Do(ctx, 10, &retry.FixedStrategy{Dur: 100 * time.Millisecond}, func() (*types.Header, error) {
+						return cl.HeaderByNumber(ctx, new(big.Int).SetUint64(blockId.Number))
 					})
 					if err != nil {
 						return fmt.Errorf("failed to fetch block by number: %w", err)

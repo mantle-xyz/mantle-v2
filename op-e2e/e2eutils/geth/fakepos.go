@@ -7,15 +7,14 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
+	"sync"
 	"time"
 
-	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -43,7 +42,8 @@ type FakePoS struct {
 	safeDistance      uint64
 
 	engineAPI EngineAPI
-	sub       ethereum.Subscription
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
 
 	beacon Beacon
 
@@ -56,15 +56,15 @@ type Backend interface {
 }
 
 type EngineAPI interface {
-	ForkchoiceUpdatedV4(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes, uint64) (engine.ForkChoiceResponse, error)
+	ForkchoiceUpdatedV4(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes) (engine.ForkChoiceResponse, error)
 	ForkchoiceUpdatedV3(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes) (engine.ForkChoiceResponse, error)
 	ForkchoiceUpdatedV2(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes) (engine.ForkChoiceResponse, error)
 
-	GetPayloadV6(engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
-	GetPayloadV5(engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
-	GetPayloadV4(engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
-	GetPayloadV3(engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
-	GetPayloadV2(engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
+	GetPayloadV6(context.Context, engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
+	GetPayloadV5(context.Context, engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
+	GetPayloadV4(context.Context, engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
+	GetPayloadV3(context.Context, engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
+	GetPayloadV2(context.Context, engine.PayloadID) (*engine.ExecutionPayloadEnvelope, error)
 
 	NewPayloadV5(context.Context, engine.ExecutableData, []common.Hash, *common.Hash, []hexutil.Bytes) (engine.PayloadStatusV1, error)
 	NewPayloadV4(context.Context, engine.ExecutableData, []common.Hash, *common.Hash, []hexutil.Bytes) (engine.PayloadStatusV1, error)
@@ -113,34 +113,39 @@ func (f *FakePoS) Start() error {
 	if err != nil {
 		return fmt.Errorf("get genesis header: %w", err)
 	}
-	f.sub = event.NewSubscription(func(quit <-chan struct{}) error {
+	// Geth stops its RPC server before stopping node lifecycles. Cancel any
+	// outstanding Engine calls before waiting for the proposer to finish.
+	ctx, cancel := context.WithCancel(context.Background())
+	f.cancel = cancel
+	f.wg.Go(func() {
 		// poll every half a second: enough to catch up with any block time when ticks are missed
 		t := f.clock.NewTicker(time.Second / 2)
-		for {
+		defer t.Stop()
+		for ctx.Err() == nil {
 			select {
 			case now := <-t.Ch():
-				head, err := f.eth.HeaderByNumber(context.Background(), nil)
+				head, err := f.eth.HeaderByNumber(ctx, nil)
 				if err != nil {
 					f.log.Warn("Failed to obtain latest header", "err", err)
 					continue
 				}
-				finalized, err := f.eth.HeaderByNumber(context.Background(), big.NewInt(int64(rpc.FinalizedBlockNumber)))
+				finalized, err := f.eth.HeaderByNumber(ctx, big.NewInt(int64(rpc.FinalizedBlockNumber)))
 				if err != nil {
 					finalized = genesisHeader // fallback to genesis if nothing is finalized
 				}
-				safe, err := f.eth.HeaderByNumber(context.Background(), big.NewInt(int64(rpc.SafeBlockNumber)))
+				safe, err := f.eth.HeaderByNumber(ctx, big.NewInt(int64(rpc.SafeBlockNumber)))
 				if err != nil { // fallback to finalized if nothing is safe
 					safe = finalized
 				}
 				if head.Number.Uint64() > f.finalizedDistance { // progress finalized block, if we can
-					finalized, err = f.eth.HeaderByNumber(context.Background(), new(big.Int).SetUint64(head.Number.Uint64()-f.finalizedDistance))
+					finalized, err = f.eth.HeaderByNumber(ctx, new(big.Int).SetUint64(head.Number.Uint64()-f.finalizedDistance))
 					if err != nil {
 						f.log.Warn("Failed to finalized header", "err", err)
 						continue
 					}
 				}
 				if head.Number.Uint64() > f.safeDistance { // progress safe block, if we can
-					safe, err = f.eth.HeaderByNumber(context.Background(), new(big.Int).SetUint64(head.Number.Uint64()-f.safeDistance))
+					safe, err = f.eth.HeaderByNumber(ctx, new(big.Int).SetUint64(head.Number.Uint64()-f.safeDistance))
 					if err != nil {
 						f.log.Warn("Failed to safe header", "err", err)
 						continue
@@ -184,6 +189,7 @@ func (f *FakePoS) Start() error {
 				if isAmsterdam {
 					slotNumber := (newBlockTime - genesisHeader.Time) / f.blockTime
 					attrs.SlotNumber = &slotNumber
+					attrs.TargetGasLimit = &head.GasLimit
 				}
 				fcState := engine.ForkchoiceStateV1{
 					HeadBlockHash:      head.Hash(),
@@ -192,11 +198,11 @@ func (f *FakePoS) Start() error {
 				}
 				var res engine.ForkChoiceResponse
 				if isAmsterdam {
-					res, err = f.engineAPI.ForkchoiceUpdatedV4(context.Background(), fcState, attrs, head.GasLimit)
+					res, err = f.engineAPI.ForkchoiceUpdatedV4(ctx, fcState, attrs)
 				} else if isCancun {
-					res, err = f.engineAPI.ForkchoiceUpdatedV3(context.Background(), fcState, attrs)
+					res, err = f.engineAPI.ForkchoiceUpdatedV3(ctx, fcState, attrs)
 				} else {
-					res, err = f.engineAPI.ForkchoiceUpdatedV2(context.Background(), fcState, attrs)
+					res, err = f.engineAPI.ForkchoiceUpdatedV2(ctx, fcState, attrs)
 				}
 				if err != nil {
 					f.log.Error("failed to start building L1 block", "err", err)
@@ -212,25 +218,20 @@ func (f *FakePoS) Start() error {
 				}
 				// wait with sealing, if we are not behind already
 				delay := time.Unix(int64(newBlockTime), 0).Sub(f.clock.Now())
-				tim := f.clock.NewTimer(delay)
-				select {
-				case <-tim.Ch():
-					// no-op
-				case <-quit:
-					tim.Stop()
-					return nil
+				if err := f.clock.SleepCtx(ctx, delay); err != nil {
+					return
 				}
 				var envelope *engine.ExecutionPayloadEnvelope
 				if isAmsterdam {
-					envelope, err = f.engineAPI.GetPayloadV6(*res.PayloadID)
+					envelope, err = f.engineAPI.GetPayloadV6(ctx, *res.PayloadID)
 				} else if isOsaka {
-					envelope, err = f.engineAPI.GetPayloadV5(*res.PayloadID)
+					envelope, err = f.engineAPI.GetPayloadV5(ctx, *res.PayloadID)
 				} else if isPrague {
-					envelope, err = f.engineAPI.GetPayloadV4(*res.PayloadID)
+					envelope, err = f.engineAPI.GetPayloadV4(ctx, *res.PayloadID)
 				} else if isCancun {
-					envelope, err = f.engineAPI.GetPayloadV3(*res.PayloadID)
+					envelope, err = f.engineAPI.GetPayloadV3(ctx, *res.PayloadID)
 				} else {
-					envelope, err = f.engineAPI.GetPayloadV2(*res.PayloadID)
+					envelope, err = f.engineAPI.GetPayloadV2(ctx, *res.PayloadID)
 				}
 				if err != nil {
 					f.log.Error("failed to finish building L1 block", "err", err)
@@ -262,13 +263,13 @@ func (f *FakePoS) Start() error {
 
 				var payloadStatus engine.PayloadStatusV1
 				if isAmsterdam {
-					payloadStatus, err = f.engineAPI.NewPayloadV5(context.Background(), *envelope.ExecutionPayload, blobHashes, &parentBeaconBlockRoot, executionRequests)
+					payloadStatus, err = f.engineAPI.NewPayloadV5(ctx, *envelope.ExecutionPayload, blobHashes, &parentBeaconBlockRoot, executionRequests)
 				} else if isPrague {
-					payloadStatus, err = f.engineAPI.NewPayloadV4(context.Background(), *envelope.ExecutionPayload, blobHashes, &parentBeaconBlockRoot, executionRequests)
+					payloadStatus, err = f.engineAPI.NewPayloadV4(ctx, *envelope.ExecutionPayload, blobHashes, &parentBeaconBlockRoot, executionRequests)
 				} else if isCancun {
-					payloadStatus, err = f.engineAPI.NewPayloadV3(context.Background(), *envelope.ExecutionPayload, blobHashes, &parentBeaconBlockRoot)
+					payloadStatus, err = f.engineAPI.NewPayloadV3(ctx, *envelope.ExecutionPayload, blobHashes, &parentBeaconBlockRoot)
 				} else {
-					payloadStatus, err = f.engineAPI.NewPayloadV2(context.Background(), *envelope.ExecutionPayload)
+					payloadStatus, err = f.engineAPI.NewPayloadV2(ctx, *envelope.ExecutionPayload)
 				}
 				if err != nil {
 					f.log.Error("failed to insert built L1 block", "err", err)
@@ -297,9 +298,9 @@ func (f *FakePoS) Start() error {
 					FinalizedBlockHash: finalized.Hash(),
 				}
 				if isAmsterdam {
-					res, err = f.engineAPI.ForkchoiceUpdatedV4(context.Background(), finalFcState, nil, 0)
+					res, err = f.engineAPI.ForkchoiceUpdatedV4(ctx, finalFcState, nil)
 				} else {
-					res, err = f.engineAPI.ForkchoiceUpdatedV3(context.Background(), finalFcState, nil)
+					res, err = f.engineAPI.ForkchoiceUpdatedV3(ctx, finalFcState, nil)
 				}
 				if err != nil {
 					f.log.Error("failed to make built L1 block canonical", "err", err)
@@ -313,8 +314,8 @@ func (f *FakePoS) Start() error {
 				// The EL doesn't really care about the value,
 				// but it's nice to mock something consistent with the CL specs.
 				f.withdrawalsIndex += uint64(len(withdrawals))
-			case <-quit:
-				return nil
+			case <-ctx.Done():
+				return
 			}
 		}
 	})
@@ -322,10 +323,11 @@ func (f *FakePoS) Start() error {
 }
 
 func (f *FakePoS) Stop() error {
-	if f.sub == nil || f.clock == nil {
+	if f.cancel == nil {
 		return errors.New("fakePoS not started, but stop was called")
 	}
-	f.sub.Unsubscribe()
+	f.cancel()
+	f.wg.Wait()
 	if advancing, ok := f.clock.(*clock.AdvancingClock); ok {
 		advancing.Stop()
 	}

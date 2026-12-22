@@ -2,13 +2,9 @@
 Package deposit documents Mantle L1->L2 deposit behaviors used by the tests.
 
 Portal deposits
-  - OptimismPortal.depositTransaction encodes msg.value and _ethTxValue into the
-    deposit payload. msg.value controls the L2 mint, _ethTxValue controls the L2
-    transfer executed after minting.
-  - op-geth core/state_transition.go:
-  - mintBVMETH: mints BVM_ETH on L2 from msg.value.
-  - transferBVMETH: executes ethTxValue by transferring from msg.From to msg.To.
-    If msg.value is zero and msg.From has no BVM_ETH, the L2 deposit fails.
+  - OptimismPortal.depositTransaction encodes msg.value and _ethTxValue.
+    The L2 engine mints msg.value in BVM_ETH, then transfers _ethTxValue
+    from msg.From to msg.To. Insufficient BVM_ETH causes the deposit to fail.
 
 MNT deposits
   - _mntValue mints on L2 (via ERC20 transfer on L1).

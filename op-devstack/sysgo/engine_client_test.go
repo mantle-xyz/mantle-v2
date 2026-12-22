@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/geth"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -21,20 +22,12 @@ type retryPayloadEngine struct {
 	payloads    chan map[string]json.RawMessage
 }
 
-func (s *retryPayloadEngine) GetPayloadV6(id engine.PayloadID) (map[string]any, error) {
-	data := engine.ExecutableData{BlockHash: common.HexToHash("0x1234"), BaseFeePerGas: big.NewInt(1), Transactions: [][]byte{}}
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return nil, err
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
-	}
+func (s *retryPayloadEngine) GetPayloadV6(id engine.PayloadID) engine.ExecutionPayloadEnvelope {
+	data := &engine.ExecutableData{BlockHash: common.HexToHash("0x1234"), BaseFeePerGas: big.NewInt(1), Transactions: [][]byte{}}
 	if id[0] != 0 {
-		payload["blockAccessList"] = "0xc0"
+		data.BlockAccessList = []byte{0xc0} // RLP of an empty access list
 	}
-	return map[string]any{"executionPayload": payload, "blockValue": "0x0", "executionRequests": []hexutil.Bytes{}}, nil
+	return engine.ExecutionPayloadEnvelope{ExecutionPayload: data, BlockValue: new(big.Int)}
 }
 
 func (s *retryPayloadEngine) NewPayloadV5(_ context.Context, payload map[string]json.RawMessage, _ []common.Hash, _ *common.Hash, _ []hexutil.Bytes) (engine.PayloadStatusV1, error) {
@@ -68,14 +61,15 @@ func TestEngineClientNewPayloadV5Retry(t *testing.T) {
 			require.NoError(t, server.RegisterName("engine", backend))
 			client := rpc.DialInProc(server)
 			t.Cleanup(client.Close)
-			e := &engineClient{inner: client, blockAccessLists: make(map[common.Hash]hexutil.Bytes)}
+			e := geth.NewEngineClient(client)
 
-			_, err := e.GetPayloadV6(engine.PayloadID{})
+			_, err := e.GetPayloadV6(t.Context(), engine.PayloadID{})
 			require.ErrorContains(t, err, "missing blockAccessList")
-			envelope, err := e.GetPayloadV6(engine.PayloadID{1})
+			envelope, err := e.GetPayloadV6(t.Context(), engine.PayloadID{1})
 			require.NoError(t, err)
 			data := *envelope.ExecutionPayload
 			bal := hexutil.Bytes{0xc0}
+			require.Equal(t, bal, hexutil.Bytes(data.BlockAccessList))
 			root := common.Hash{}
 			status, err := e.NewPayloadV5(context.Background(), data, []common.Hash{}, &root, []hexutil.Bytes{})
 			if tc.err != nil {
@@ -98,37 +92,43 @@ func TestEngineClientNewPayloadV5Retry(t *testing.T) {
 	}
 }
 
-func TestEngineClientBlockAccessListCacheBounded(t *testing.T) {
-	e := &engineClient{blockAccessLists: make(map[common.Hash]hexutil.Bytes)}
-	bal := hexutil.Bytes{0xc0}
-	hashAt := func(i int) common.Hash { return common.BigToHash(big.NewInt(int64(i))) }
+func TestEngineClientNewPayloadV5RequiresBlockAccessList(t *testing.T) {
+	server := rpc.NewServer()
+	t.Cleanup(server.Stop)
+	e := geth.NewEngineClient(rpc.DialInProc(server))
+	t.Cleanup(e.Close)
+	_, err := e.NewPayloadV5(t.Context(), engine.ExecutableData{}, nil, nil, nil)
+	require.ErrorContains(t, err, "missing blockAccessList")
+}
 
-	for i := 0; i < maxBlockAccessLists; i++ {
-		e.putBlockAccessList(hashAt(i), bal)
-	}
-	// Repeatedly retrieving and submitting the same payload must not grow
-	// the cache or evict other blocks still awaiting submission.
-	for i := 0; i < 2*maxBlockAccessLists; i++ {
-		e.putBlockAccessList(hashAt(0), bal)
-		_, err := e.newExecutableDataV5(engine.ExecutableData{BlockHash: hashAt(0)})
-		require.NoError(t, err)
-	}
-	require.Len(t, e.blockAccessLists, maxBlockAccessLists)
-	require.Len(t, e.balOrder, maxBlockAccessLists)
-	for i := 0; i < maxBlockAccessLists; i++ {
-		_, err := e.newExecutableDataV5(engine.ExecutableData{BlockHash: hashAt(i)})
-		require.NoError(t, err, "all retained payloads must remain available for submission")
-	}
+type forkchoiceEngine struct {
+	attrs chan *map[string]json.RawMessage
+}
 
-	// New blocks must still evict the oldest entries, whether or not they
-	// were submitted, so discarded builds cannot accumulate indefinitely.
-	for i := maxBlockAccessLists; i < 2*maxBlockAccessLists; i++ {
-		e.putBlockAccessList(hashAt(i), bal)
-		require.Len(t, e.blockAccessLists, maxBlockAccessLists)
-		require.Len(t, e.balOrder, maxBlockAccessLists)
-		_, err := e.newExecutableDataV5(engine.ExecutableData{BlockHash: hashAt(i - maxBlockAccessLists)})
-		require.ErrorContains(t, err, "missing blockAccessList")
-		_, err = e.newExecutableDataV5(engine.ExecutableData{BlockHash: hashAt(i)})
-		require.NoError(t, err)
-	}
+func (s *forkchoiceEngine) ForkchoiceUpdatedV4(_ engine.ForkchoiceStateV1, attrs *map[string]json.RawMessage) engine.ForkChoiceResponse {
+	s.attrs <- attrs
+	return engine.ForkChoiceResponse{}
+}
+
+func TestEngineClientForkchoiceUpdatedV4(t *testing.T) {
+	server := rpc.NewServer()
+	t.Cleanup(server.Stop)
+	backend := &forkchoiceEngine{attrs: make(chan *map[string]json.RawMessage, 1)}
+	require.NoError(t, server.RegisterName("engine", backend))
+	e := geth.NewEngineClient(rpc.DialInProc(server))
+	t.Cleanup(e.Close)
+
+	slot, gasLimit := uint64(2), uint64(30_000_000)
+	attrs := &engine.PayloadAttributes{SlotNumber: &slot, TargetGasLimit: &gasLimit}
+	_, err := e.ForkchoiceUpdatedV4(t.Context(), engine.ForkchoiceStateV1{}, attrs)
+	require.NoError(t, err)
+	got := <-backend.attrs
+	require.NotNil(t, got)
+	require.JSONEq(t, `"0x2"`, string((*got)["slotNumber"]))
+	require.JSONEq(t, `"0x1c9c380"`, string((*got)["targetGasLimit"]))
+	require.NotContains(t, *got, "gasLimit")
+
+	_, err = e.ForkchoiceUpdatedV4(t.Context(), engine.ForkchoiceStateV1{}, nil)
+	require.NoError(t, err)
+	require.Nil(t, <-backend.attrs, "a forkchoice-only update must not start a build")
 }

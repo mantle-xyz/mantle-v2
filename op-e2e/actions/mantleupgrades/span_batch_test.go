@@ -135,7 +135,7 @@ func TestDropSpanBatchBeforeHardfork(gt *testing.T) {
 		require.Len(t, block.Transactions, 1)
 	}
 	// check that the tx from alice is not included in verifier's chain
-	_, _, err = verifCl.TransactionByHash(t.Ctx(), tx.Hash())
+	_, _, err = verifCl.TransactionByHash(t.Ctx(), tx.Hash()) //nolint:forbidigo // L2 user tx: signed transfer submitted by this test.
 	require.ErrorIs(t, err, ethereum.NotFound)
 }
 
@@ -237,7 +237,7 @@ func TestHardforkMiddleOfArsiaSpanBatch(gt *testing.T) {
 	// unsafeHeader, err = minerCl.HeaderByNumber(t.Ctx(), unsafeOriginNum)
 	// require.NoError(t, err)
 	// require.True(t, sd.RollupCfg.IsMantleArsiaActivationBlock(unsafeHeader.Time))
-	// 验证 Arsia 激活状态
+	// Check Arsia activation against the unsafe L2 block and its L1 origin.
 	unsafeL2Block := sequencer.L2Unsafe()
 	unsafeOriginNumtest := new(big.Int).SetUint64(unsafeL2Block.L1Origin.Number)
 	unsafeOriginHeader, err := minerCl.HeaderByNumber(t.Ctx(), unsafeOriginNumtest)
@@ -341,7 +341,7 @@ func TestHardforkMiddleOfArsiaSpanBatch(gt *testing.T) {
 	// Assertion: Should have exactly one Arsia activation block.
 	require.Equal(t, 1, arsiaActivationBlockCount, "Should have exactly one Arsia activation block")
 	// Check that the tx from alice is not included in verifier's chain
-	_, _, err = verifCl.TransactionByHash(t.Ctx(), tx.Hash())
+	_, _, err = verifCl.TransactionByHash(t.Ctx(), tx.Hash()) //nolint:forbidigo // L2 user tx: signed transfer submitted by this test.
 	require.ErrorIs(t, err, ethereum.NotFound)
 }
 
@@ -426,7 +426,7 @@ func TestAcceptSingularBatchAfterHardfork(gt *testing.T) {
 
 	// check that the tx from alice made it into the L2 chain
 	verifCl := verifEngine.EthClient()
-	vTx, isPending, err := verifCl.TransactionByHash(t.Ctx(), tx.Hash())
+	vTx, isPending, err := verifCl.TransactionByHash(t.Ctx(), tx.Hash()) //nolint:forbidigo // L2 user tx: signed transfer submitted by this test.
 	require.NoError(t, err)
 	require.False(t, isPending)
 	require.NotNil(t, vTx)
@@ -518,7 +518,7 @@ func TestMixOfBatchesAfterHardfork(gt *testing.T) {
 	// Check that the tx from alice made it into the L2 chain
 	verifCl := verifEngine.EthClient()
 	for _, txHash := range txHashes {
-		vTx, isPending, err := verifCl.TransactionByHash(t.Ctx(), txHash)
+		vTx, isPending, err := verifCl.TransactionByHash(t.Ctx(), txHash) //nolint:forbidigo // L2 user tx: signed transfer submitted by this test.
 		require.NoError(t, err)
 		require.False(t, isPending)
 		require.NotNil(t, vTx)
@@ -962,7 +962,7 @@ func TestDropSpanBatchBeforeArsia(gt *testing.T) {
 
 	// Verify that Alice's transaction is now included after switching to SingularBatch
 	verifCl := verifEngine.EthClient()
-	vTx, isPending, err := verifCl.TransactionByHash(t.Ctx(), tx.Hash())
+	vTx, isPending, err := verifCl.TransactionByHash(t.Ctx(), tx.Hash()) //nolint:forbidigo // L2 user tx: signed transfer submitted by this test.
 	require.NoError(t, err)
 	require.False(t, isPending)
 	require.NotNil(t, vTx, "Alice's transaction should be included after switching to SingularBatch")

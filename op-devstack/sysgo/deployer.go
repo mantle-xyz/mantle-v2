@@ -1,7 +1,6 @@
 package sysgo
 
 import (
-	"encoding/json"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -57,8 +56,7 @@ func WithForkAtL1Offset(fork forks.Fork, offset uint64) DeployerOption {
 	}
 }
 
-func WithDefaultBPOBlobSchedule(p devtest.P, _ devkeys.Keys, builder intentbuilder.Builder) {
-	// Copy the linked client's schedule. Legacy geth requires Osaka explicitly.
+func WithDefaultBPOBlobSchedule(_ devtest.P, _ devkeys.Keys, builder intentbuilder.Builder) {
 	schedule := *params.DefaultBlobSchedule
 	schedule.BPO1 = params.DefaultBPO1BlobConfig
 	schedule.BPO2 = params.DefaultBPO2BlobConfig
@@ -66,11 +64,6 @@ func WithDefaultBPOBlobSchedule(p devtest.P, _ devkeys.Keys, builder intentbuild
 	schedule.BPO4 = params.DefaultBPO4BlobConfig
 	// Mantle's devnet uses the BPO2 values for BPO5 and Amsterdam.
 	schedule.BPO5 = params.DefaultBPO2BlobConfig
-	// Legacy geth requires an Amsterdam entry. Upstream geth ignores this
-	// JSON key and uses the last active BPO. Drop this bridge at cutover.
-	extra, err := json.Marshal(map[string]*params.BlobConfig{"amsterdam": schedule.BPO5})
-	p.Require().NoError(err)
-	p.Require().NoError(json.Unmarshal(extra, &schedule))
 	builder.L1().WithL1BlobSchedule(&schedule)
 }
 

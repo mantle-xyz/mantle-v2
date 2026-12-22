@@ -84,14 +84,14 @@ func TestL1RequestQueues(t *testing.T) {
 	require.Len(t, alloc, 1)
 
 	cfg.PragueTime = new(uint64)
-	cfg.AmsterdamTime = new(uint64)
 	genesis.InstallL1RequestQueues(cfg, alloc)
 	require.Equal(t, types.Account{Code: params.WithdrawalQueueCode, Nonce: 3, Balance: big.NewInt(10), Storage: storage}, alloc[addr])
 	require.Equal(t, types.Account{Code: params.ConsolidationQueueCode, Nonce: 1, Balance: big.NewInt(0)}, alloc[params.ConsolidationQueueAddress])
-	for name, addr := range cfg.ActiveSystemContracts(0) {
-		if name == "BUILDER_DEPOSIT_CONTRACT_ADDRESS" || name == "BUILDER_EXIT_CONTRACT_ADDRESS" {
-			require.NotEmpty(t, alloc[addr].Code, name)
-			require.Equal(t, uint64(1), alloc[addr].Nonce)
-		}
-	}
+	require.NotContains(t, alloc, params.BuilderDepositAddress)
+	require.NotContains(t, alloc, params.BuilderExitAddress)
+
+	cfg.AmsterdamTime = new(uint64)
+	genesis.InstallL1RequestQueues(cfg, alloc)
+	require.Equal(t, types.Account{Code: params.BuilderDepositCode, Nonce: 1, Balance: big.NewInt(0)}, alloc[params.BuilderDepositAddress])
+	require.Equal(t, types.Account{Code: params.BuilderExitCode, Nonce: 1, Balance: big.NewInt(0)}, alloc[params.BuilderExitAddress])
 }

@@ -284,7 +284,7 @@ func TestBatcherAutoDA(t *testing.T) {
 	requireEventualBatcherTxType := func(txType uint8, timeout time.Duration, strict bool) {
 		var foundOtherTxType bool
 		require.Eventually(t, func() bool {
-			b, err := l1Client.BlockByNumber(ctx, nil)
+			b, err := l1Client.BlockByNumber(ctx, nil) //nolint:forbidigo // L1: blob batch transaction.
 			require.NoError(t, err)
 			for _, tx := range b.Transactions() {
 				if tx.To() == nil || tx.To().Cmp(cfg.DeployConfig.BatchInboxAddress) != 0 {
@@ -342,7 +342,7 @@ func TestBatcherAutoDA(t *testing.T) {
 		t.Logf("Tx confirmed[%d]: L1 block num: %v, gas used: %d", i, rec.BlockNumber, rec.GasUsed)
 		if rec.BlockNumber.Int64() > int64(blockNum) {
 			blockNum = int(rec.BlockNumber.Int64())
-			block, err := l1Client.BlockByNumber(ctx, rec.BlockNumber)
+			block, err := l1Client.BlockByNumber(ctx, rec.BlockNumber) //nolint:forbidigo // L1: blob batch transaction.
 			require.NoError(t, err)
 			t.Logf("gas used %d/%d", block.GasUsed(), block.GasLimit())
 			_, _, _, feeRatio = mustGetFees()

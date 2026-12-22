@@ -161,7 +161,7 @@ func TestL1InfoContract(t *testing.T) {
 	l1blocks := make(map[common.Hash]*derive.L1BlockInfo)
 	maxL1Hash := l1InfosFromSequencerTransactions[0].BlockHash
 	for h := maxL1Hash; ; {
-		b, err := l1Client.BlockByHash(ctx, h)
+		b, err := l1Client.BlockByHash(ctx, h) //nolint:forbidigo // L1: origin of the L2 block.
 		require.Nil(t, err)
 
 		l1blocks[h] = &derive.L1BlockInfo{

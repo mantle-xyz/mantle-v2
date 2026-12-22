@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -21,7 +20,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/trie"
 )
 
 func CalcBaseFee(parent eth.BlockInfo, elasticity uint64, canyonActive bool) *big.Int {
@@ -66,41 +64,8 @@ func CalcBaseFee(parent eth.BlockInfo, elasticity uint64, canyonActive bool) *bi
 	}
 }
 
-func ManuallyEncodeReceipts(receipts types.Receipts, canyonActive bool) [][]byte {
-	// Mantle tx recept does not have DepositReceiptVersion, so we don't need to set it
-	// v := uint64(1)
-	// for _, receipt := range receipts {
-	// 	if receipt.Type == types.DepositTxType {
-	// 		if canyonActive {
-	// 			receipt.DepositReceiptVersion = &v
-	// 		} else {
-	// 			receipt.DepositReceiptVersion = nil
-	// 		}
-
-	// 	}
-	// }
-	var out [][]byte
-	for i := range receipts {
-		var buf bytes.Buffer
-		receipts.EncodeIndex(i, &buf)
-		out = append(out, buf.Bytes())
-	}
-	return out
-}
-
-type rawReceipts [][]byte
-
-func (s rawReceipts) Len() int { return len(s) }
-func (s rawReceipts) EncodeIndex(i int, w *bytes.Buffer) {
-	w.Write(s[i])
-}
-func HashList(list [][]byte) common.Hash {
-	hasher := trie.NewStackTrie(nil)
-	return types.DeriveSha(rawReceipts(list), hasher)
-}
-
 type L2Client interface {
-	BlockByNumber(context.Context, *big.Int) (*types.Block, error)
+	PayloadByNumber(context.Context, uint64) (*eth.ExecutionPayloadEnvelope, error)
 	CodeAt(context.Context, common.Address, *big.Int) ([]byte, error)
 	InfoByNumber(context.Context, uint64) (eth.BlockInfo, error)
 	FetchReceipts(context.Context, common.Hash) (eth.BlockInfo, types.Receipts, error)
@@ -117,25 +82,15 @@ type Args struct {
 	Client     L2Client
 }
 
-func ValidateReceipts(ctx Args, canyonActive bool) error {
+// Mantle has no Canyon deposit receipt version. FetchReceipts validates the
+// complete receipt trie with Mantle encoding on both sides of activation.
+func ValidateReceipts(ctx Args) error {
 	block, err := ctx.Client.InfoByNumber(context.Background(), ctx.Number)
 	if err != nil {
 		return err
 	}
-
-	_, receipts, err := ctx.Client.FetchReceipts(context.Background(), block.Hash())
-	if err != nil {
-		return err
-	}
-
-	have := block.ReceiptHash()
-	want := HashList(ManuallyEncodeReceipts(receipts, canyonActive))
-
-	if have != want {
-		return fmt.Errorf("Receipts do not look correct. canyonActive: %v. have: %v, want: %v", canyonActive, have, want)
-	}
-
-	return nil
+	_, _, err = ctx.Client.FetchReceipts(context.Background(), block.Hash())
+	return err
 }
 
 func Validate1559Params(ctx Args, canyonActive bool) error {
@@ -160,16 +115,17 @@ func Validate1559Params(ctx Args, canyonActive bool) error {
 }
 
 func ValidateWithdrawals(ctx Args, canyonActive bool) error {
-	block, err := ctx.Client.BlockByNumber(context.Background(), new(big.Int).SetUint64(ctx.Number))
+	block, err := ctx.Client.PayloadByNumber(context.Background(), ctx.Number)
 	if err != nil {
 		return err
 	}
 
-	if canyonActive && block.Withdrawals() == nil {
-		return errors.New("No nonwithdrawals in a canyon block")
-	} else if canyonActive && len(block.Withdrawals()) > 0 {
+	withdrawals := block.ExecutionPayload.Withdrawals
+	if canyonActive && withdrawals == nil {
+		return errors.New("missing withdrawals in a canyon block")
+	} else if canyonActive && len(*withdrawals) > 0 {
 		return errors.New("Withdrawals length is not zero in a canyon block")
-	} else if !canyonActive && block.Withdrawals() != nil {
+	} else if !canyonActive && withdrawals != nil {
 		return errors.New("Withdrawals in a pre-canyon block")
 	}
 	return nil
@@ -258,8 +214,10 @@ func main() {
 		Client:     client,
 	}
 
-	CheckActivation(ValidateReceipts, ctx, canyonActive, &valid)
-	CheckInactivation(ValidateReceipts, ctx, canyonActive, &valid)
+	if err := ValidateReceipts(ctx); err != nil {
+		log.Error("Invalid receipts", "err", err)
+		valid = false
+	}
 
 	CheckActivation(Validate1559Params, ctx, canyonActive, &valid)
 	// Don't check in-activation for 1559 b/c at low basefees the two cannot be differentiated

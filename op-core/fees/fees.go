@@ -4,7 +4,6 @@ package fees
 import (
 	"math/big"
 
-	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
 )
@@ -36,11 +35,8 @@ func NewRollupCostData(data []byte) (out RollupCostData) {
 	return out
 }
 
-// TxRollupCostData excludes deposits from L1 cost accounting.
+// TxRollupCostData measures the full encoding of a standard Ethereum transaction.
 func TxRollupCostData(tx *types.Transaction) RollupCostData {
-	if tx.Type() == optypes.DepositTxType {
-		return RollupCostData{}
-	}
 	raw, err := tx.MarshalBinary()
 	if err != nil {
 		// Invalid transactions cannot be submitted in a batch.

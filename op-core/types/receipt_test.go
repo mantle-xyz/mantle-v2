@@ -77,6 +77,9 @@ func TestReceiptJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &r))
 	require.Nil(t, r.DepositNonce)
 	require.Nil(t, r.OperatorFeeConstant)
+	got, err = json.Marshal(&r)
+	require.NoError(t, err)
+	require.JSONEq(t, string(raw), string(got))
 	fields["tokenRatio"] = "0xgg"
 	bad, err := json.Marshal(fields)
 	require.NoError(t, err)

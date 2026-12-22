@@ -3,6 +3,7 @@ package fusaka
 import (
 	"testing"
 
+	"github.com/ethereum-optimism/optimism/op-acceptance-tests/tests/fusaka"
 	"github.com/ethereum-optimism/optimism/op-batcher/batcher"
 	"github.com/ethereum-optimism/optimism/op-batcher/flags"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -12,7 +13,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	resetEnvVars := ConfigureDevstackEnvVars()
+	resetEnvVars := fusaka.ConfigureDevstackEnvVars()
 	defer resetEnvVars()
 
 	presets.DoMain(m, stack.MakeCommon(stack.Combine[*sysgo.Orchestrator](

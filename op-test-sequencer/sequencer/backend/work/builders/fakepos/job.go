@@ -151,6 +151,7 @@ func (j *Job) Open(ctx context.Context) error {
 	if j.isAmsterdam {
 		slotNumber := (newBlockTime - j.b.genesis.Time) / j.b.blockTime
 		attrs.SlotNumber = &slotNumber
+		attrs.TargetGasLimit = &j.head.GasLimit
 	}
 	fcState := engine.ForkchoiceStateV1{
 		HeadBlockHash:      j.head.Hash(),
@@ -162,7 +163,7 @@ func (j *Job) Open(ctx context.Context) error {
 	var res engine.ForkChoiceResponse
 	var err error
 	if j.isAmsterdam {
-		res, err = j.b.engine.ForkchoiceUpdatedV4(ctx, fcState, attrs, j.head.GasLimit)
+		res, err = j.b.engine.ForkchoiceUpdatedV4(ctx, fcState, attrs)
 	} else if j.isCancun {
 		res, err = j.b.engine.ForkchoiceUpdatedV3(ctx, fcState, attrs)
 	} else {
@@ -191,15 +192,15 @@ func (j *Job) Open(ctx context.Context) error {
 	}
 
 	if j.isAmsterdam {
-		envelope, err = j.b.engine.GetPayloadV6(*res.PayloadID)
+		envelope, err = j.b.engine.GetPayloadV6(ctx, *res.PayloadID)
 	} else if isOsaka {
-		envelope, err = j.b.engine.GetPayloadV5(*res.PayloadID)
+		envelope, err = j.b.engine.GetPayloadV5(ctx, *res.PayloadID)
 	} else if j.isPrague {
-		envelope, err = j.b.engine.GetPayloadV4(*res.PayloadID)
+		envelope, err = j.b.engine.GetPayloadV4(ctx, *res.PayloadID)
 	} else if j.isCancun {
-		envelope, err = j.b.engine.GetPayloadV3(*res.PayloadID)
+		envelope, err = j.b.engine.GetPayloadV3(ctx, *res.PayloadID)
 	} else {
-		envelope, err = j.b.engine.GetPayloadV2(*res.PayloadID)
+		envelope, err = j.b.engine.GetPayloadV2(ctx, *res.PayloadID)
 	}
 	if err != nil {
 		j.logger.Error("failed to finish building L1 block", "err", err)
@@ -291,7 +292,7 @@ func (j *Job) Seal(ctx context.Context) (work.Block, error) {
 	}
 	var fcRes engine.ForkChoiceResponse
 	if j.isAmsterdam {
-		fcRes, err = j.b.engine.ForkchoiceUpdatedV4(ctx, finalFcState, nil, 0)
+		fcRes, err = j.b.engine.ForkchoiceUpdatedV4(ctx, finalFcState, nil)
 	} else {
 		fcRes, err = j.b.engine.ForkchoiceUpdatedV3(ctx, finalFcState, nil)
 	}

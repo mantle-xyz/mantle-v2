@@ -1312,13 +1312,13 @@ jobs:
       - utils/checkout-with-mise:
           checkout-method: blobless
       - restore_cache:
-          key: golangci-v1-{{ checksum ".golangci.yaml" }}
+          key: golangci-v2-{{ checksum ".golangci.yaml" }}
       - run:
           name: run Go linter
           command: |
             make lint-go
       - save_cache:
-          key: golangci-v1-{{ checksum ".golangci.yaml" }}
+          key: golangci-v2-{{ checksum ".golangci.yaml" }}
           paths:
             - "/home/circleci/.cache/golangci-lint"
 

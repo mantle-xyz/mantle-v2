@@ -1,8 +1,8 @@
 [tools]
 
 # Core dependencies
-go = "1.24.13"
-golangci-lint = "1.64.8"
+go = "1.26.12"
+golangci-lint = "2.11.4"
 gotestsum = "1.12.3"
 mockery = "2.53.3"
 # Must match rust/rust-toolchain.toml and the workspace `rust-version`. mise exports
@@ -62,7 +62,7 @@ bin = "geth"
 # path. Pinning either layout breaks on the other, and because this tool lives in the ROOT config
 # every mise-action job installs it -- so a wrong guess here fails jobs that have nothing to do
 # with the L1 EL, and reports it as `cd: can't cd to ...` rather than anything about geth.
-postinstall = "cd $MISE_TOOL_INSTALL_PATH && src=$(ls -d go-ethereum-*/ 2>/dev/null | head -1) && cd \"${src:-.}\" && mise exec go@1.24 -- go build -o $MISE_TOOL_INSTALL_PATH/geth ./cmd/geth"
+postinstall = "cd $MISE_TOOL_INSTALL_PATH && src=$(ls -d go-ethereum-*/ 2>/dev/null | head -1) && cd \"${src:-.}\" && mise exec go@1.26.12 -- go build -o $MISE_TOOL_INSTALL_PATH/geth ./cmd/geth"
 
 [tool_alias]
 forge = "github:foundry-rs/foundry[exe=forge]"

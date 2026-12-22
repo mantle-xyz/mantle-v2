@@ -54,10 +54,7 @@ func (b batchWithMetadata) LogContext(l log.Logger) log.Logger {
 	return lgr.With("compression_algo", b.comprAlgo)
 }
 
-// BatchData is used to represent the typed encoding & decoding.
-// and wraps around a single interface InnerBatchData.
-// Further fields such as cache can be added in the future, without embedding each type of InnerBatchData.
-// Similar design with op-geth's types.Transaction struct.
+// BatchData wraps singular and span batches for typed encoding and decoding.
 type BatchData struct {
 	inner     InnerBatchData
 	ComprAlgo CompressionAlgo

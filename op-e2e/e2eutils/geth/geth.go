@@ -84,7 +84,6 @@ type localEngine struct {
 
 func (e *localEngine) Start() error {
 	e.inner = e.node.Attach()
-	e.inProcess = true
 	return nil
 }
 

@@ -104,24 +104,17 @@ func InstallL1RequestQueues(cfg *params.ChainConfig, alloc types.GenesisAlloc) {
 	if cfg.PragueTime == nil {
 		return
 	}
-	queues := types.GenesisAlloc{
-		params.WithdrawalQueueAddress:    {Code: params.WithdrawalQueueCode},
-		params.ConsolidationQueueAddress: {Code: params.ConsolidationQueueCode},
+	queues := map[common.Address][]byte{
+		params.WithdrawalQueueAddress:    params.WithdrawalQueueCode,
+		params.ConsolidationQueueAddress: params.ConsolidationQueueCode,
 	}
-	if cfg.AmsterdamTime != nil {
-		// Only upstream geth has EIP-8282. Use the linked client's addresses
-		// and bytecode until we can refer to its builder constants directly.
-		contracts := cfg.ActiveSystemContracts(*cfg.AmsterdamTime)
-		dev := core.DeveloperGenesisBlock(0, nil)
-		for _, name := range []string{"BUILDER_DEPOSIT_CONTRACT_ADDRESS", "BUILDER_EXIT_CONTRACT_ADDRESS"} {
-			if addr, ok := contracts[name]; ok {
-				queues[addr] = dev.Alloc[addr]
-			}
-		}
+	if cfg.AmsterdamTime != nil && cfg.LondonBlock != nil {
+		queues[params.BuilderDepositAddress] = params.BuilderDepositCode
+		queues[params.BuilderExitAddress] = params.BuilderExitCode
 	}
-	for addr, queue := range queues {
+	for addr, code := range queues {
 		account := alloc[addr]
-		account.Code = queue.Code
+		account.Code = code
 		if account.Balance == nil {
 			account.Balance = new(big.Int)
 		}

@@ -11,14 +11,8 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
-// TestL2RPCHeader_OmitsNewFields verifies that the L2 RPC header stays on Arsia schema while the
-// L1 runs Glamsterdam. The L1 control proves this run really exposes Amsterdam fields; the L2
-// checks then require slotNumber to be absent from raw JSON and both Amsterdam fields to be nil on
-// the typed header.
-//
-// blockAccessListHash is not raw-JSON-falsifiable because op-geth's RPCMarshalHeader has no branch
-// for that key. If it leaked into the block preimage, the untrusted eth client path should fail
-// hash verification while fetching the typed header.
+// TestL2RPCHeader_OmitsNewFields checks the raw and decoded Arsia header
+// after Amsterdam activates on L1.
 func TestL2RPCHeader_OmitsNewFields(gt *testing.T) {
 	t := devtest.SerialT(gt)
 	sys := presets.NewMantleMinimal(t)
@@ -40,23 +34,13 @@ func TestL2RPCHeader_OmitsNewFields(gt *testing.T) {
 
 	head := sys.L2EL.BlockRefByLabel(eth.Unsafe)
 
-	// (1) External RPC surface: the raw eth_getBlockByNumber JSON must omit the
-	// slotNumber key (op-geth emits it iff head.SlotNumber != nil). No raw check for
-	// blockAccessListHash: RPCMarshalHeader never emits that key, so its absence is
-	// structural and can never fail — the typed guard in (2) is the real check for it.
-	var raw json.RawMessage
-	err := sys.L2EL.Escape().EthClient().RPC().CallContext(ctx, &raw, "eth_getBlockByNumber", hexutil.EncodeUint64(head.Number), false)
-	require.NoError(err, "raw eth_getBlockByNumber on the L2 EL must succeed")
-	require.NotEmpty(raw, "raw L2 block header response must not be empty")
+	var fields map[string]json.RawMessage
+	err := sys.L2EL.Escape().EthClient().RPC().CallContext(ctx, &fields, "eth_getBlockByNumber", hexutil.EncodeUint64(head.Number), false)
+	require.NoError(err)
+	require.NotEmpty(fields)
+	require.NotContains(fields, "slotNumber")
+	require.NotContains(fields, "blockAccessListHash")
 
-	body := string(raw)
-	require.NotContains(body, "slotNumber",
-		"L2 (Arsia) RPC block header must not carry the EIP-7843 slotNumber key (op-geth emits it iff set)")
-
-	// (2) The real guard: the typed L2 header must have both Amsterdam fields nil.
-	// This is what actually catches EIP-7928 adoption — RPCMarshalHeader would hide a set
-	// BlockAccessListHash, so the raw-key check in (1) cannot observe it. The L2 stays on
-	// Arsia rules regardless of the L1 fork, so these hold under any L1.
 	info, err := sys.L2EL.Escape().EthClient().InfoByHash(ctx, head.Hash)
 	require.NoError(err, "must read the typed L2 header by hash")
 	hdr := info.Header()

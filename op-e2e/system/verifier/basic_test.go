@@ -28,7 +28,7 @@ func TestSystemE2EDencunAtGenesis(t *testing.T) {
 	require.Nil(t, err, "Error starting up system")
 
 	runE2ESystemTest(t, sys)
-	head, err := sys.NodeClient("l1").BlockByNumber(context.Background(), big.NewInt(0))
+	head, err := sys.NodeClient("l1").BlockByNumber(context.Background(), big.NewInt(0)) //nolint:forbidigo // L1: genesis.
 	require.NoError(t, err)
 	require.NotNil(t, head.ExcessBlobGas(), "L1 is building dencun blocks since genesis")
 }

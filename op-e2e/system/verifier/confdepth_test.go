@@ -44,7 +44,7 @@ func TestConfirmationDepth(t *testing.T) {
 	// within a second, get both L1 and L2 verifier and sequencer block heads
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	l1Head, err := l1Client.BlockByNumber(ctx, nil)
+	l1Head, err := l1Client.BlockByNumber(ctx, nil) //nolint:forbidigo // L1: head for confirmation depth.
 	require.NoError(t, err)
 	l2SeqHead, err := l2Seq.HeaderByNumber(ctx, nil)
 	require.NoError(t, err)

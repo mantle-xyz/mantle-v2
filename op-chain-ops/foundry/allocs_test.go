@@ -2,6 +2,7 @@ package foundry
 
 import (
 	"encoding/json"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestForgeAllocs_FromState(t *testing.T) {
 	require.NoError(t, err)
 
 	var allocs ForgeAllocs
-	allocs.FromState(st)
+	require.NoError(t, allocs.FromState(st))
 
 	require.Len(t, allocs.Accounts, 3)
 
@@ -92,4 +93,18 @@ func TestForgeAllocs_Marshaling(t *testing.T) {
 
 	var in ForgeAllocs
 	require.NoError(t, json.Unmarshal(out, &in))
+}
+
+type failedStateDump struct{ err error }
+
+func (d failedStateDump) DumpToCollector(state.DumpCollector, *state.DumpConfig) ([]byte, error) {
+	return nil, d.err
+}
+
+func TestForgeAllocs_StateDumpFailure(t *testing.T) {
+	prev := common.Address{1}
+	allocs := ForgeAllocs{Accounts: types.GenesisAlloc{prev: {Nonce: 42}}}
+	err := errors.New("cannot open account iterator")
+	require.ErrorIs(t, allocs.FromState(failedStateDump{err: err}), err)
+	require.Equal(t, uint64(42), allocs.Accounts[prev].Nonce)
 }

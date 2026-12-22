@@ -21,14 +21,17 @@ type ForgeAllocs struct {
 }
 
 // FromState takes a geth StateDB, and dumps the accounts into the ForgeAllocs.
-// Any previous allocs contents are removed.
+// Replace the existing allocation only after the dump succeeds.
 // Warning: the state must be committed first, trie-key preimages must be present for iteration,
 // and a fresh state around the committed state-root must be presented, for the latest state-contents to be dumped.
-func (f *ForgeAllocs) FromState(stateDB StateDB) {
-	f.Accounts = make(types.GenesisAlloc)
-	stateDB.DumpToCollector((*forgeAllocsDump)(f), &state.DumpConfig{
-		OnlyWithAddresses: true,
-	})
+func (f *ForgeAllocs) FromState(stateDB StateDB) error {
+	var dump forgeAllocsDump
+	dump.Accounts = make(types.GenesisAlloc)
+	if _, err := stateDB.DumpToCollector(&dump, &state.DumpConfig{OnlyWithAddresses: true}); err != nil {
+		return fmt.Errorf("dump state to genesis allocs: %w", err)
+	}
+	f.Accounts = dump.Accounts
+	return nil
 }
 
 // StateDB is a minimal interface to support dumping of Geth EVM state to ForgeAllocs.

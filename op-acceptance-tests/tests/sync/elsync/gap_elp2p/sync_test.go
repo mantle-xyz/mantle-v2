@@ -440,10 +440,8 @@ func TestInvalidPayloadThroughCLP2P(gt *testing.T) {
 	require.True(ok)
 	// L2CLB will relay the payload to the L2ELB using the engine_newPayload
 	// L2ELB will return INVALID because payload is invalid, due to wrong stateRoot
-	// ex) op-geth will call InsertBlockWithoutSetHead() to execute the payload while engine_newPayload
 	// Post invalid payload with the fault that can be only checked at the EL side
 	sys.L2CLB.PostUnsafePayload(payload)
-	// ex) op-geth error msg: "ignoring bad block: invalid merkle root"
 	sys.L2CLB.NotAdvanced(types.LocalUnsafe, attempts)
 	sys.L2ELB.NotAdvanced(eth.Unsafe, attempts)
 	// EL did not advance
@@ -464,7 +462,6 @@ func TestInvalidPayloadThroughCLP2P(gt *testing.T) {
 	require.True(ok)
 	// Post invalid payload with the fault that can be only checked at the EL side
 	sys.L2CLB.PostUnsafePayload(payload)
-	// ex) op-geth error msg: "ignoring bad block: links to previously rejected block"
 	sys.L2CLB.NotAdvanced(types.LocalUnsafe, attempts)
 	sys.L2ELB.NotAdvanced(eth.Unsafe, attempts)
 	// EL did not advance

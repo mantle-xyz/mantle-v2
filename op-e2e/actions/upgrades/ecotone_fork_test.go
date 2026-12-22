@@ -213,7 +213,7 @@ func TestEcotoneNetworkUpgradeTransactions(gt *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, l1BlockInfo, uint64(0))
 
-	l1OriginBlock, err := miner.EthClient().BlockByHash(context.Background(), sequencer.L2Unsafe().L1Origin.Hash)
+	l1OriginBlock, err := miner.EthClient().BlockByHash(context.Background(), sequencer.L2Unsafe().L1Origin.Hash) //nolint:forbidigo // L1: origin block from the miner.
 	require.NoError(t, err)
 	l1Basefee, err := l1Block.Basefee(nil)
 	require.NoError(t, err)
