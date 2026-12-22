@@ -463,4 +463,90 @@ mod tests {
         assert!(err_msg.contains("expected 40 or 48 bytes"));
         assert!(err_msg.contains("got 35"));
     }
+
+    /// The storage-proof hint serves the account *and* storage trie nodes on the path to a slot.
+    /// `kona-proof`'s `eip_2935_history_lookup` relies on both: it sends this hint alone, then
+    /// opens the state trie and the storage trie. (`TrieDB::get_storage` does not need the account
+    /// nodes from it: it hints and opens the account first.) Every node of both proofs must land in
+    /// the store under its keccak preimage key.
+    #[tokio::test]
+    async fn storage_proof_hint_writes_account_and_storage_nodes() {
+        use crate::{
+            HintHandler,
+            kv::{MemoryKeyValueStore, SharedKeyValueStore},
+            single::{SingleChainHost, SingleChainProviders},
+        };
+        use alloy_provider::RootProvider;
+        use alloy_rpc_client::RpcClient;
+        use alloy_transport::mock::Asserter;
+        use kona_providers_alloy::{OnlineBeaconClient, OnlineBlobProvider};
+        use std::sync::Arc;
+        use tokio::sync::RwLock;
+
+        let account_proof: Vec<Bytes> = vec![
+            Bytes::from_static(&[0xf8, 0x51, 0x01, 0x02, 0x03]),
+            Bytes::from_static(&[0xf8, 0x51, 0x04, 0x05, 0x06]),
+            Bytes::from_static(&[0xe2, 0x07, 0x08]),
+        ];
+        let storage_proof: Vec<Bytes> = vec![
+            Bytes::from_static(&[0xf8, 0x71, 0x0a, 0x0b]),
+            Bytes::from_static(&[0xe3, 0x0c, 0x0d, 0x0e]),
+        ];
+        let address = Address::repeat_byte(0xaa);
+        let slot = B256::repeat_byte(0xbb);
+        let block_hash = B256::repeat_byte(0xcc);
+
+        let l2_asserter = Asserter::new();
+        l2_asserter.push_success(&serde_json::json!({
+            "address": address,
+            "balance": "0x1",
+            "codeHash": B256::repeat_byte(0x01),
+            "nonce": "0x2",
+            "storageHash": B256::repeat_byte(0x02),
+            "accountProof": account_proof,
+            "storageProof": [{ "key": slot, "value": "0x3", "proof": storage_proof }],
+        }));
+        let providers = SingleChainProviders {
+            // Neither the L1 nor the beacon provider may be reached by this hint: their mocks
+            // have no responses queued.
+            l1: RootProvider::new(RpcClient::mocked(Asserter::new())),
+            blobs: OnlineBlobProvider {
+                beacon_client: OnlineBeaconClient::new_http("http://127.0.0.1:1".into()),
+                genesis_time: 0,
+                slot_interval: 12,
+            },
+            l2: RootProvider::new(RpcClient::mocked(l2_asserter)),
+        };
+
+        // Block-hash form: hash (32) ++ address (20) ++ slot (32).
+        let mut data = Vec::with_capacity(84);
+        data.extend_from_slice(block_hash.as_slice());
+        data.extend_from_slice(address.as_slice());
+        data.extend_from_slice(slot.as_slice());
+        let hint = Hint { ty: HintType::L2AccountStorageProof, data: data.into() };
+
+        let kv: SharedKeyValueStore = Arc::new(RwLock::new(MemoryKeyValueStore::new()));
+        SingleChainHintHandler::fetch_hint(
+            hint,
+            &SingleChainHost::default(),
+            &providers,
+            kv.clone(),
+        )
+        .await
+        .expect("storage proof hint succeeds");
+
+        let kv = kv.read().await;
+        for (kind, node) in account_proof
+            .iter()
+            .map(|n| ("account", n))
+            .chain(storage_proof.iter().map(|n| ("storage", n)))
+        {
+            let key = PreimageKey::new_keccak256(*keccak256(node));
+            assert_eq!(
+                kv.get(key.into()).as_deref(),
+                Some(node.as_ref()),
+                "{kind} proof node {node} missing from the key-value store"
+            );
+        }
+    }
 }

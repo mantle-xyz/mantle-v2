@@ -1092,6 +1092,92 @@ mod tests {
         assert!(op_config.is_ecotone_active_at_timestamp(12));
     }
 
+    /// `[MANTLE]` op-evm2 and alloy-op-evm read Mantle's forks through the `OpHardforks` trait,
+    /// whose defaults all say "not Mantle, no Mantle fork". The test above only compares the OP
+    /// fork predicates; this one calls every Mantle trait method by its fully qualified path —
+    /// `config.is_mantle()` would resolve to the inherent method and prove nothing — and checks
+    /// each against the inherent predicate on both sides of its activation.
+    #[test]
+    fn mantle_predicates_reach_op_hardforks() {
+        const SKADI: u64 = 40;
+        const LIMB: u64 = 70;
+        const ARSIA: u64 = 100;
+        const ELYSIUM: u64 = 130;
+        const HOODI_BVM: u64 = 160;
+        let config = RollupConfig {
+            mantle_hardforks: MantleHardForkConfig {
+                mantle_skadi_time: Some(SKADI),
+                mantle_limb_time: Some(LIMB),
+                mantle_arsia_time: Some(ARSIA),
+                mantle_elysium_time: Some(ELYSIUM),
+                mantle_hoodi_bvm_upgrade_time: Some(HOODI_BVM),
+                ..MantleHardForkConfig::NONE
+            },
+            ..Default::default()
+        };
+
+        assert!(RollupConfig::is_mantle(&config));
+        assert!(<RollupConfig as OpHardforks>::is_mantle(&config), "trait is_mantle");
+
+        type Pred = fn(&RollupConfig, u64) -> bool;
+        let forks: [(&str, u64, Pred, Pred); 5] = [
+            (
+                "skadi",
+                SKADI,
+                RollupConfig::is_mantle_skadi_active,
+                <RollupConfig as OpHardforks>::is_mantle_skadi_active_at_timestamp,
+            ),
+            (
+                "limb",
+                LIMB,
+                RollupConfig::is_mantle_limb_active,
+                <RollupConfig as OpHardforks>::is_mantle_limb_active_at_timestamp,
+            ),
+            (
+                "arsia",
+                ARSIA,
+                RollupConfig::is_mantle_arsia_active,
+                <RollupConfig as OpHardforks>::is_mantle_arsia_active_at_timestamp,
+            ),
+            (
+                "elysium",
+                ELYSIUM,
+                RollupConfig::is_mantle_elysium_active,
+                <RollupConfig as OpHardforks>::is_mantle_elysium_active_at_timestamp,
+            ),
+            (
+                "hoodi bvm upgrade",
+                HOODI_BVM,
+                RollupConfig::is_mantle_hoodi_bvm_upgrade_active,
+                <RollupConfig as OpHardforks>::is_mantle_hoodi_bvm_upgrade_active_at_timestamp,
+            ),
+        ];
+
+        for (name, activation, inherent, trait_method) in forks {
+            assert!(
+                !trait_method(&config, activation - 1),
+                "{name}: trait active before activation"
+            );
+            assert!(trait_method(&config, activation), "{name}: trait inactive at activation");
+            for ts in [0, activation - 1, activation, activation + 1, u64::MAX] {
+                assert_eq!(
+                    inherent(&config, ts),
+                    trait_method(&config, ts),
+                    "{name}: inherent and trait disagree at {ts}"
+                );
+            }
+        }
+
+        // A plain OP config is not Mantle through either path.
+        let op_config = RollupConfig::default();
+        assert!(!RollupConfig::is_mantle(&op_config));
+        assert!(!<RollupConfig as OpHardforks>::is_mantle(&op_config));
+        assert!(!<RollupConfig as OpHardforks>::is_mantle_arsia_active_at_timestamp(
+            &op_config,
+            u64::MAX
+        ));
+    }
+
     #[test]
     fn test_mantle_is_active_methods() {
         // [MANTLE] On a Mantle chain every OP fork from Canyon through Jovian activates exactly

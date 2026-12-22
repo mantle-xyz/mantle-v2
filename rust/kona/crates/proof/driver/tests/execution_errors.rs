@@ -81,10 +81,26 @@ impl DriverPipeline<Self> for TestPipeline {
     }
 }
 
+/// One call the driver made into the executor, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ExecutorCall {
+    /// `update_safe_head`, with the hash of the header it was given.
+    UpdateSafeHead(B256),
+    /// `execute_payload`.
+    ExecutePayload,
+}
+
+use ExecutorCall::{ExecutePayload as Exec, UpdateSafeHead as Update};
+
+/// Hash the test tip cursor's safe-head header is sealed with.
+const SAFE_HEAD_HASH: B256 = B256::repeat_byte(0x5a);
+
 #[derive(Debug)]
 struct TestExecutor {
     errors: Vec<ExecutorError>,
     calls: Vec<Vec<Bytes>>,
+    /// Every `update_safe_head` / `execute_payload` call, in order.
+    log: Vec<ExecutorCall>,
 }
 
 #[async_trait]
@@ -94,12 +110,15 @@ impl Executor for TestExecutor {
 
     async fn wait_until_ready(&mut self) {}
 
-    fn update_safe_head(&mut self, _: Sealed<Header>) {}
+    fn update_safe_head(&mut self, header: Sealed<Header>) {
+        self.log.push(ExecutorCall::UpdateSafeHead(header.hash()));
+    }
 
     async fn execute_payload(
         &mut self,
         attributes: OpPayloadAttributes,
     ) -> Result<BlockBuildingOutcome<Self::Receipt>, Self::Error> {
+        self.log.push(ExecutorCall::ExecutePayload);
         self.calls.push(attributes.transactions.unwrap_or_default());
         Err(self.errors.remove(0))
     }
@@ -136,17 +155,34 @@ fn driver_with_error(
     let executor = TestExecutor {
         errors: vec![first_error, ExecutorError::MissingExecutor],
         calls: Vec::new(),
+        log: Vec::new(),
     };
     let mut cursor = PipelineCursor::new(1, BlockInfo::default());
     cursor.advance(
         BlockInfo::default(),
         TipCursor::new(
             L2BlockInfo::default(),
-            Sealed::new_unchecked(Header::default(), B256::ZERO),
+            Sealed::new_unchecked(Header::default(), SAFE_HEAD_HASH),
             B256::ZERO,
         ),
     );
     (Driver::new(Arc::new(RwLock::new(cursor)), executor, pipeline), config)
+}
+
+/// The deposit-only retry must run on a fresh builder at the same safe head: the failed attempt
+/// may have left the stateless builder mid-block, so `Driver::advance_to_target` resets the safe
+/// head before re-executing (`core.rs`).
+fn assert_safe_head_reset_before_retry(executor: &TestExecutor) {
+    assert_eq!(
+        executor.log,
+        [Update(SAFE_HEAD_HASH), Exec, Update(SAFE_HEAD_HASH), Exec],
+        "the safe head must be reset to the same parent before the deposit-only retry"
+    );
+}
+
+/// Without a deposit-only retry, the executor is reset and run exactly once.
+fn assert_single_attempt(executor: &TestExecutor) {
+    assert_eq!(executor.log, [Update(SAFE_HEAD_HASH), Exec]);
 }
 
 #[tokio::test]
@@ -159,6 +195,7 @@ async fn invalid_payload_triggers_deposit_only_fallback() {
     assert_eq!(driver.executor.calls.len(), 2);
     assert_eq!(driver.executor.calls[0].len(), 2);
     assert_eq!(driver.executor.calls[1], vec![Bytes::from_static(&[0x7e])]);
+    assert_safe_head_reset_before_retry(&driver.executor);
 }
 
 #[tokio::test]
@@ -170,6 +207,7 @@ async fn unsupported_transaction_triggers_deposit_only_fallback() {
     assert_eq!(driver.pipeline.flushes, 1);
     assert_eq!(driver.executor.calls.len(), 2);
     assert_eq!(driver.executor.calls[1], vec![Bytes::from_static(&[0x7e])]);
+    assert_safe_head_reset_before_retry(&driver.executor);
 }
 
 #[tokio::test]
@@ -186,6 +224,7 @@ async fn invalid_evm_validation_triggers_deposit_only_fallback() {
     assert!(matches!(result, Err(DriverError::Executor(ExecutorError::MissingExecutor))));
     assert_eq!(driver.pipeline.flushes, 1);
     assert_eq!(driver.executor.calls[1], vec![Bytes::from_static(&[0x7e])]);
+    assert_safe_head_reset_before_retry(&driver.executor);
 }
 
 #[tokio::test]
@@ -197,6 +236,7 @@ async fn provider_error_must_not_invalidate_channel() {
     assert!(matches!(result, Err(DriverError::Executor(ExecutorError::TrieDBError(_)))));
     assert_eq!(driver.pipeline.flushes, 0);
     assert_eq!(driver.executor.calls.len(), 1);
+    assert_single_attempt(&driver.executor);
 }
 
 #[tokio::test]
@@ -210,6 +250,7 @@ async fn pre_holocene_provider_error_must_not_be_discarded() {
     assert!(matches!(result, Err(DriverError::Executor(ExecutorError::TrieDBError(_)))));
     assert_eq!(driver.pipeline.flushes, 0);
     assert_eq!(driver.executor.calls.len(), 1);
+    assert_single_attempt(&driver.executor);
 }
 
 #[tokio::test]
@@ -223,6 +264,7 @@ async fn validation_error_from_database_must_not_invalidate_channel() {
     assert!(matches!(result, Err(DriverError::Executor(ExecutorError::ExecutionError(_)))));
     assert_eq!(driver.pipeline.flushes, 0);
     assert_eq!(driver.executor.calls.len(), 1);
+    assert_single_attempt(&driver.executor);
 }
 
 // [MANTLE] The tests above only use OP's `holocene_time`. On a Mantle chain `is_holocene_active`
@@ -264,6 +306,7 @@ async fn mantle_pre_arsia_invalid_payload_is_discarded_not_deposit_only() {
     // is not flushed.
     assert_eq!(driver.pipeline.flushes, 0);
     assert_eq!(driver.executor.calls.len(), 1);
+    assert_single_attempt(&driver.executor);
 }
 
 #[tokio::test]
@@ -277,6 +320,7 @@ async fn mantle_post_arsia_invalid_payload_triggers_deposit_only_fallback() {
     assert_eq!(driver.pipeline.flushes, 1);
     assert_eq!(driver.executor.calls.len(), 2);
     assert_eq!(driver.executor.calls[1], vec![Bytes::from_static(&[0x7e])]);
+    assert_safe_head_reset_before_retry(&driver.executor);
 }
 
 #[tokio::test]
@@ -288,4 +332,5 @@ async fn mantle_post_arsia_provider_error_must_not_invalidate_channel() {
     assert!(matches!(result, Err(DriverError::Executor(ExecutorError::TrieDBError(_)))));
     assert_eq!(driver.pipeline.flushes, 0);
     assert_eq!(driver.executor.calls.len(), 1);
+    assert_single_attempt(&driver.executor);
 }

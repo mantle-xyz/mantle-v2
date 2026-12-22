@@ -389,4 +389,40 @@ mod test {
             assert_eq!(parsed.is_ok(), valid);
         }
     }
+
+    /// `[MANTLE]` The FPVM client program was removed, so `--native` must fail with a pointer to
+    /// `--server` rather than silently succeeding without proving anything.
+    #[tokio::test]
+    async fn native_mode_is_rejected() {
+        use crate::single::SingleChainHostError;
+
+        let zero_hash_str = &B256::ZERO.to_string();
+        let host = SingleChainHost::try_parse_from([
+            "single",
+            "--l1-head",
+            zero_hash_str,
+            "--l2-head",
+            zero_hash_str,
+            "--l2-output-root",
+            zero_hash_str,
+            "--l2-claim",
+            zero_hash_str,
+            "--l2-block-number",
+            "0",
+            "--native",
+            "--l2-chain-id",
+            "0",
+            "--data-dir",
+            "dummy",
+        ])
+        .expect("--native still parses");
+        assert!(host.native && !host.server);
+
+        match host.start().await {
+            Err(SingleChainHostError::Other(message)) => {
+                assert!(message.contains("--server"), "unexpected message: {message}")
+            }
+            other => panic!("native mode must be rejected, got {other:?}"),
+        }
+    }
 }
