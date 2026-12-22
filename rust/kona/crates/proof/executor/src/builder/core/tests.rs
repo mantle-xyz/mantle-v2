@@ -1,17 +1,29 @@
 use crate::{
-    BlockBuildingOutcome, ExecutorError, MAX_RLP_BLOCK_SIZE, StatelessL2Builder,
+    BlockBuildingOutcome, ExecutorError, MAX_RLP_BLOCK_SIZE, StatelessL2Builder, TrieDB,
+    TrieDBProvider,
+    db::tests::record_preimages,
     test_utils::{
         ExecutorTestFixture, LoadedExecutorTestFixture, execute_loaded_fixture, load_test_fixture,
         run_test_fixture,
     },
 };
-use alloy_consensus::{Block, BlockBody, Header, Sealed, Transaction};
+use alloy_consensus::{
+    Block, BlockBody, Header, Sealed, SignableTransaction, Transaction, TxEip1559, TxReceipt,
+};
 use alloy_eips::{Decodable2718, Encodable2718};
-use alloy_primitives::{Address, Bytes, Sealable, U256};
-use alloy_rlp::Encodable;
-use kona_mpt::NoopTrieHinter;
+use alloy_primitives::{Address, B256, Bytes, Sealable, Signature, U256, keccak256, map::HashMap};
+use alloy_rlp::{Decodable, Encodable};
+use evm2::{
+    block::bundle_state::{AccountStatus, BundleAccount, BundleState, StorageSlot},
+    evm::{AccountInfo, Database},
+};
+use kona_mpt::{NoopTrieHinter, TrieNode, TrieProvider};
+use kona_protocol::Predeploys;
 use op_alloy_consensus::{OpReceipt, OpTxEnvelope, SDMGasEntry, build_post_exec_tx};
-use op_evm2::constants::{BASE_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT};
+use op_evm2::constants::{
+    BASE_FEE_RECIPIENT, BASE_FEE_SCALAR_OFFSET, ECOTONE_L1_FEE_SCALARS_SLOT, GAS_ORACLE_CONTRACT,
+    L1_BASE_FEE_SLOT, L1_BLOCK_CONTRACT, OPERATOR_FEE_RECIPIENT, TOKEN_RATIO_SLOT,
+};
 use rstest::rstest;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -655,4 +667,155 @@ async fn block_above_the_eip7934_limit_is_invalid() {
         "{err}"
     );
     assert!(err.is_invalid_payload(), "{err}");
+}
+
+/// The address, balance, code and storage of an account of an [`InMemoryState`].
+type StateAccount = (Address, U256, Bytes, Vec<(U256, U256)>);
+
+/// A state held in memory: every node of its tries, and its code.
+#[derive(Debug, Default)]
+struct InMemoryState {
+    nodes: HashMap<B256, Bytes>,
+    codes: HashMap<B256, Bytes>,
+}
+
+impl TrieProvider for InMemoryState {
+    type Error = String;
+
+    fn trie_node_by_hash(&self, key: B256) -> Result<TrieNode, Self::Error> {
+        let node = self.nodes.get(&key).ok_or_else(|| format!("no trie node {key}"))?;
+        TrieNode::decode(&mut node.as_ref()).map_err(|err| err.to_string())
+    }
+}
+
+impl TrieDBProvider for InMemoryState {
+    fn bytecode_by_hash(&self, hash: B256) -> Result<Bytes, Self::Error> {
+        self.codes.get(&hash).cloned().ok_or_else(|| format!("no code {hash}"))
+    }
+
+    fn header_by_hash(&self, hash: B256) -> Result<Header, Self::Error> {
+        Err(format!("no header {hash}"))
+    }
+}
+
+impl InMemoryState {
+    /// The state of `accounts` and its root.
+    fn new(accounts: Vec<StateAccount>) -> (Self, B256) {
+        let mut this = Self::default();
+        let mut bundle = BundleState::default();
+        for (address, balance, code, slots) in accounts {
+            let mut info = AccountInfo { balance, nonce: 1, ..Default::default() };
+            if !code.is_empty() {
+                info.code_hash = keccak256(&code);
+                this.codes.insert(info.code_hash, code);
+            }
+            let storage = slots
+                .into_iter()
+                .map(|(slot, value)| (slot, StorageSlot::new_changed(U256::ZERO, value)))
+                .collect();
+            let account =
+                BundleAccount::new(None, Some(info), storage, AccountStatus::InMemoryChange);
+            bundle.state.insert(address, account);
+        }
+        let mut db =
+            TrieDB::new(Header::default().seal_slow(), crate::NoopTrieDBProvider, NoopTrieHinter);
+        let root = db.state_root(&bundle).unwrap();
+        record_preimages(db.root(), &mut this.nodes);
+        for storage_root in db.storage_roots().values() {
+            record_preimages(storage_root, &mut this.nodes);
+        }
+        (this, root)
+    }
+}
+
+/// `[MANTLE]` A token ratio set in a block scales the L1 data fee of the next transaction, whether
+/// a transaction calls `GasOracle` directly or through a contract, as a multisig does: op-geth
+/// reads the ratio for every transaction. No fixture that op-evm2 executes has more than one
+/// transaction of a user, so none has one after a change of the ratio.
+#[rstest]
+#[case::directly(GAS_ORACLE_CONTRACT)]
+#[case::through_a_contract(Address::repeat_byte(0xc2))]
+#[tokio::test]
+async fn token_ratio_set_in_a_block_applies_from_the_next_transaction(#[case] callee: Address) {
+    const RATIO: u64 = 5;
+    let fixture = load_test_fixture(fixture_path("block-2300046.tar.gz")).await.fixture;
+    let config = &fixture.rollup_config;
+
+    // The senders are whoever the signature recovers to, so the state funds them.
+    let tx = |to: Address, input: Bytes| {
+        let tx = TxEip1559 {
+            chain_id: config.l2_chain_id.id(),
+            nonce: 1,
+            gas_limit: 200_000,
+            max_fee_per_gas: 1_000_000_000_000,
+            to: to.into(),
+            input,
+            ..Default::default()
+        };
+        let signed = tx.into_signed(Signature::test_signature());
+        (signed.recover_signer().unwrap(), Bytes::from(OpTxEnvelope::from(signed).encoded_2718()))
+    };
+    let ratio = Bytes::from(U256::from(RATIO).to_be_bytes::<32>());
+    // The first and last transactions differ only in one byte of the recipient, so they pay the
+    // same L1 data fee but for the ratio.
+    let (first, first_tx) = tx(Address::repeat_byte(0xa1), Bytes::new());
+    let (setter, set_ratio) = tx(callee, ratio);
+    let (last, last_tx) = tx(Address::repeat_byte(0xa2), Bytes::new());
+    assert_eq!(BTreeSet::from([first, setter, last]).len(), 3, "three senders of one nonce each");
+
+    // `GasOracle` stores the first word of its calldata in slot 0, the token ratio. The contract
+    // passes its own calldata on to it.
+    let store_word = Bytes::from_static(&[0x60, 0x00, 0x35, 0x60, 0x00, 0x55, 0x00]);
+    let call_gas_oracle = [
+        &[0x60, 0x20, 0x60, 0x00, 0x60, 0x00, 0x37][..],
+        &[0x60, 0x00, 0x60, 0x00, 0x60, 0x20, 0x60, 0x00, 0x60, 0x00, 0x73],
+        GAS_ORACLE_CONTRACT.as_slice(),
+        &[0x5a, 0xf1, 0x00],
+    ]
+    .concat();
+    let funds = U256::from(10u64).pow(U256::from(24));
+    // Base fee scalar 1_000_000 and blob base fee scalar 0, in the slot of the Ecotone scalars.
+    let scalars = U256::from(1_000_000u64) << (256 - (BASE_FEE_SCALAR_OFFSET + 4) * 8);
+    let (state, state_root) = InMemoryState::new(vec![
+        (first, funds, Bytes::new(), vec![]),
+        (setter, funds, Bytes::new(), vec![]),
+        (last, funds, Bytes::new(), vec![]),
+        (GAS_ORACLE_CONTRACT, U256::ZERO, store_word, vec![(TOKEN_RATIO_SLOT, U256::from(1))]),
+        (Address::repeat_byte(0xc2), U256::ZERO, call_gas_oracle.into(), vec![]),
+        (
+            L1_BLOCK_CONTRACT,
+            U256::ZERO,
+            Bytes::new(),
+            vec![
+                (L1_BASE_FEE_SLOT, U256::from(1_000_000_000u64)),
+                (ECOTONE_L1_FEE_SCALARS_SLOT, scalars),
+            ],
+        ),
+        (Predeploys::L2_TO_L1_MESSAGE_PASSER, U256::ZERO, Bytes::new(), vec![]),
+    ]);
+    let parent = Header { state_root, ..fixture.parent_header.clone() }.seal_slow();
+    let mut attributes = fixture.executing_payload.clone();
+    attributes.transactions = Some(vec![first_tx, set_ratio, last_tx]);
+
+    let mut builder = StatelessL2Builder::new(config, state, NoopTrieHinter, parent);
+    let outcome = builder.build_block(attributes).unwrap();
+
+    let receipts = &outcome.execution_result.receipts;
+    assert!(receipts.iter().all(|receipt| receipt.status()), "{receipts:?}");
+    let slot = builder.trie_db.get_storage(&GAS_ORACLE_CONTRACT, &TOKEN_RATIO_SLOT).unwrap();
+    assert_eq!(slot, U256::from(RATIO), "the block sets the ratio");
+    let base_fee = outcome.header.base_fee_per_gas.unwrap();
+    let mut gas_before = 0;
+    let l1_fees = [first, setter, last].into_iter().zip(receipts).map(|(sender, receipt)| {
+        let gas_used = receipt.cumulative_gas_used() - gas_before;
+        gas_before = receipt.cumulative_gas_used();
+        let balance = builder.trie_db.get_trie_account(&sender).unwrap().unwrap().balance;
+        funds - balance - U256::from(gas_used * base_fee)
+    });
+    let l1_fees = l1_fees.collect::<Vec<_>>();
+    // Every transaction is below the size that Fjord charges at least, so all three pay the same
+    // but for the ratio. The one that sets it still pays the old one.
+    assert!(!l1_fees[0].is_zero());
+    assert_eq!(l1_fees[1], l1_fees[0], "the transaction that sets the ratio");
+    assert_eq!(l1_fees[2], l1_fees[0] * U256::from(RATIO), "the next transaction");
 }
