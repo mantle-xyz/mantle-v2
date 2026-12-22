@@ -464,10 +464,11 @@ mod tests {
         assert!(err_msg.contains("got 35"));
     }
 
-    /// The storage-proof hint is the executor's only source for the account *and* storage trie
-    /// nodes on the path to a slot (op-evm2 reads accounts before storage, and kona's hint order
-    /// relies on both being served by this one hint). Every node of both proofs must land in the
-    /// store under its keccak preimage key.
+    /// The storage-proof hint serves the account *and* storage trie nodes on the path to a slot.
+    /// `kona-proof`'s `eip_2935_history_lookup` relies on both: it sends this hint alone, then
+    /// opens the state trie and the storage trie. (`TrieDB::get_storage` does not need the account
+    /// nodes from it: it hints and opens the account first.) Every node of both proofs must land in
+    /// the store under its keccak preimage key.
     #[tokio::test]
     async fn storage_proof_hint_writes_account_and_storage_nodes() {
         use crate::{

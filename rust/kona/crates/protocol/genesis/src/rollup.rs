@@ -1092,7 +1092,7 @@ mod tests {
         assert!(op_config.is_ecotone_active_at_timestamp(12));
     }
 
-    /// [MANTLE] op-evm2 and alloy-op-evm read Mantle's forks through the `OpHardforks` trait,
+    /// `[MANTLE]` op-evm2 and alloy-op-evm read Mantle's forks through the `OpHardforks` trait,
     /// whose defaults all say "not Mantle, no Mantle fork". The test above only compares the OP
     /// fork predicates; this one calls every Mantle trait method by its fully qualified path —
     /// `config.is_mantle()` would resolve to the inherent method and prove nothing — and checks

@@ -329,6 +329,13 @@ mod classification_tests {
             ("missing EIP-1559 params", ExecutorError::MissingEIP1559Params, false),
             ("missing parent beacon root", ExecutorError::MissingParentBeaconBlockRoot, false),
             ("missing executor", ExecutorError::MissingExecutor, false),
+            (
+                "invalid extra data",
+                ExecutorError::InvalidExtraData(Eip1559ValidationError::Decode(
+                    EIP1559ParamError::NoEIP1559Params,
+                )),
+                false,
+            ),
             // [MANTLE] A user transaction in a fork activation block invalidates the block.
             (
                 "user transaction in fork activation block",

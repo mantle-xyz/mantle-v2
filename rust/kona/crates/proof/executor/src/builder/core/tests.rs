@@ -512,16 +512,22 @@ async fn fork_activation_block_rejects_user_tx() {
 }
 
 /// From Jovian, the next base fee is computed from the larger of the parent's gas used and its
-/// DA footprint (`blob_gas_used`), so a block filled by DA alone raises the base fee.
+/// DA footprint (`blob_gas_used`): a block filled by either one alone raises the base fee.
+#[rstest]
+#[case::filled_by_da(false, true)]
+#[case::filled_by_gas(true, false)]
 #[tokio::test]
-async fn jovian_base_fee_uses_da_footprint() {
+async fn jovian_base_fee_uses_the_larger_of_gas_and_da_footprint(
+    #[case] gas_full: bool,
+    #[case] da_full: bool,
+) {
     let LoadedExecutorTestFixture { fixture_dir: _fixture_dir, fixture, provider } =
         load_test_fixture(fixture_path("block-2300046.tar.gz")).await;
     let config = &fixture.rollup_config;
     let mut parent = fixture.parent_header.clone();
     assert!(config.is_jovian_active(parent.timestamp), "the parent must be post-Jovian");
-    parent.gas_used = 0;
-    parent.blob_gas_used = Some(parent.gas_limit);
+    parent.gas_used = if gas_full { parent.gas_limit } else { 0 };
+    parent.blob_gas_used = Some(if da_full { parent.gas_limit } else { 0 });
     let parent_base_fee = parent.base_fee_per_gas.unwrap();
 
     let builder =
@@ -545,7 +551,7 @@ async fn jovian_base_fee_uses_da_footprint() {
     .max(min_base_fee);
     let empty = alloy_eips::calc_next_block_base_fee(0, parent.gas_limit, parent_base_fee, params)
         .max(min_base_fee);
-    assert!(full > empty, "the case must tell the two rules apart");
+    assert!(full > empty, "the case must tell the two inputs apart");
     assert_eq!(env.block.basefee, U256::from(full));
 }
 
