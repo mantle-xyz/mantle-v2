@@ -65,9 +65,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Without a name, rustup installs the toolchain of rust/rust-toolchain.toml, so CI builds
-      # with the Rust the workspace requires and not the runner's.
+      # with the Rust the workspace requires and not the runner's. It then ignores `--component`
+      # and `--target`: the other jobs add theirs to it.
       - name: Install Rust
         run: rustup toolchain install --profile minimal
+      # bindgen needs it for the RocksDB of kona-executor's fixtures.
+      - name: Install libclang
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -94,7 +98,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust
-        run: rustup toolchain install --profile minimal --target riscv32imac-unknown-none-elf
+        run: |
+          rustup toolchain install --profile minimal
+          rustup target add riscv32imac-unknown-none-elf
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -112,7 +118,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust
         run: |
-          rustup toolchain install --profile minimal --component clippy
+          rustup toolchain install --profile minimal
+          rustup component add clippy
           rustup toolchain install "$RUSTFMT_NIGHTLY" --profile minimal --component rustfmt
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
