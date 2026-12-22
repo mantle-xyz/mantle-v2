@@ -6,14 +6,11 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	e2ecfg "github.com/ethereum-optimism/optimism/op-e2e/config"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
-	"github.com/ethereum-optimism/optimism/op-program/client/boot"
-	"github.com/ethereum/go-ethereum/params"
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
 	batcherFlags "github.com/ethereum-optimism/optimism/op-batcher/flags"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
-	"github.com/ethereum-optimism/optimism/op-program/host/config"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
@@ -203,28 +200,6 @@ func NewBatcherCfg(params ...BatcherCfgParam) *helpers.BatcherCfg {
 	for _, apply := range params {
 		apply(dfault)
 	}
-	return dfault
-}
-
-func NewOpProgramCfg(
-	fi *FixtureInputs,
-) *config.Config {
-	var rollupConfigs []*rollup.Config
-	var l2chainConfigs []*params.ChainConfig
-	var l1chainConfig *params.ChainConfig
-	for _, source := range fi.L2Sources {
-		rollupConfigs = append(rollupConfigs, source.Node.RollupCfg)
-		l2chainConfigs = append(l2chainConfigs, source.ChainConfig)
-		l1chainConfig = source.Node.L1ChainConfig
-	}
-
-	dfault := config.NewConfig(rollupConfigs, l2chainConfigs, l1chainConfig, fi.L1Head, fi.L2Head, fi.L2OutputRoot, fi.L2Claim, fi.L2BlockNumber)
-	dfault.L2ChainID = boot.CustomChainIDIndicator
-	if fi.InteropEnabled {
-		dfault.AgreedPrestate = fi.AgreedPrestate
-	}
-	dfault.InteropEnabled = fi.InteropEnabled
-	dfault.DependencySet = fi.DependencySet
 	return dfault
 }
 
