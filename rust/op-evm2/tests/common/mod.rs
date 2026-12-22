@@ -60,6 +60,16 @@ pub fn compared(spec: OpSpecId) -> bool {
     COMPARED_SPECS.contains(&spec)
 }
 
+/// `[MANTLE]` The code of a contract that calls `GasOracle` with the first word of its calldata,
+/// as a multisig that holds the operator role does to set the token ratio.
+pub fn ratio_setter_code() -> Bytes {
+    let call = [
+        0x60, 0x20, 0x60, 0x00, 0x60, 0x00, 0x37, // CALLDATACOPY of one word to memory 0.
+        0x60, 0x00, 0x60, 0x00, 0x60, 0x20, 0x60, 0x00, 0x60, 0x00, 0x73,
+    ];
+    [&call[..], GAS_ORACLE_CONTRACT.as_slice(), &[0x5a, 0xf1, 0x00]].concat().into()
+}
+
 /// An account of the state before or after a transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Account {

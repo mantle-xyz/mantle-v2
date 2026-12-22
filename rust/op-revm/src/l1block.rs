@@ -370,11 +370,6 @@ impl L1BlockInfo {
 
         calldata_cost_per_byte.saturating_add(blob_cost_per_byte)
     }
-
-    /// Reset the l2_block to None.
-    pub fn reset_l2_block(&mut self) {
-        self.l2_block = None
-    }
 }
 
 #[cfg(test)]
@@ -538,13 +533,6 @@ mod tests {
             gas_cost_ratio_1.saturating_mul(U256::from(2)),
             "Gas cost should scale linearly with token_ratio"
         );
-    }
-
-    #[test]
-    fn test_reset_l2_block() {
-        let mut l1_block_info = L1BlockInfo { l2_block: Some(U256::from(1)), ..Default::default() };
-        l1_block_info.reset_l2_block();
-        assert_eq!(l1_block_info.l2_block, None);
     }
 
     #[test]
