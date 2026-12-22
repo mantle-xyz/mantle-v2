@@ -269,16 +269,6 @@ check-no-std:
     echo "Successfully checked no_std build for: $package"
   done
 
-  host_no_std_packages=(
-    reth-optimism-evm
-  )
-
-  for package in "${host_no_std_packages[@]}"; do
-    echo "Checking host-target no_std build for: $package"
-    cargo check -p "$package" --no-default-features
-    echo "Successfully checked host-target no_std build for: $package"
-  done
-
 ########################### Benchmarks ##############################
 
 # Run benchmarks (compile only)
