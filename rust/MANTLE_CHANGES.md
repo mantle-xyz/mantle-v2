@@ -1489,9 +1489,9 @@ git diff --name-only --diff-filter=U | xargs grep -l "\[MANTLE\]"
 > `just lock-sp1-guest` and commit `rust/kona/sp1/programs/Cargo.lock`. This is not a regression —
 > it is what was already behind the door.
 >
-> There is still **no CI coverage for `rust/`** (`.github/` and `.circleci/` contain zero `cargo`
-> invocations) and `core.hooksPath` points at a non-existent `.husky`, so every gate below is
-> manual.
+> CI covers only `op-evm2` and `kona-executor`, on pull requests to `dev/eip-8141`
+> (`.github/workflows/rust-op-evm2.yml`), and `core.hooksPath` points at a non-existent `.husky`,
+> so every other gate below is manual.
 
 > **v1.8.0 round — environment and baseline notes.**
 >
