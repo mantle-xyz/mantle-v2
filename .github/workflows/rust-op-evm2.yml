@@ -1,49 +1,25 @@
 name: rust-op-evm2
 
-# op-evm2 is the executor of op-reth and of kona's proof program on dev/eip-8141. Its tests compare
-# it with Mantle's op-revm and alloy-op-evm, so a change to either side runs them.
+# op-evm2 is the executor of op-reth and of kona's proof program. Its tests compare it with Mantle's
+# op-revm and alloy-op-evm, and kona's proof crates run on it.
+#
+# No `paths` filter: a required check of a workflow that a path filter skips stays pending and blocks
+# the merge. The `changes` job skips the others instead, and `rust-op-evm2`, the one check to
+# require, reports either way.
 on:
   pull_request:
-    branches:
-      - dev/eip-8141
-    paths:
-      - .github/workflows/rust-op-evm2.yml
-      - rust/op-evm2/**
-      - rust/op-revm/**
-      - rust/alloy-op-evm/**
-      - rust/alloy-op-hardforks/**
-      - rust/op-alloy/**
-      - rust/kona/crates/proof/executor/**
-      - rust/Cargo.toml
-      - rust/Cargo.lock
-      - rust/rust-toolchain.toml
-      - rust/rustfmt.toml
-      - rust/clippy.toml
-      - rust/.config/nextest.toml
+    branches: [main, "dev/**", "release/**"]
   push:
-    branches:
-      - dev/eip-8141
-    paths:
-      - .github/workflows/rust-op-evm2.yml
-      - rust/op-evm2/**
-      - rust/op-revm/**
-      - rust/alloy-op-evm/**
-      - rust/alloy-op-hardforks/**
-      - rust/op-alloy/**
-      - rust/kona/crates/proof/executor/**
-      - rust/Cargo.toml
-      - rust/Cargo.lock
-      - rust/rust-toolchain.toml
-      - rust/rustfmt.toml
-      - rust/clippy.toml
-      - rust/.config/nextest.toml
+    branches: [main, "dev/**", "release/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new commit cancels the PR's previous run. Pushes never cancel each other: only a finished push
+# run saves the caches that PRs start from.
 concurrency:
-  group: rust-op-evm2-${{ github.event.pull_request.number || github.ref }}
+  group: rust-op-evm2-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -51,14 +27,47 @@ env:
   # rustfmt.toml uses unstable options, so formatting needs a nightly. The repo pins none
   # (rust/justfile falls back to plain `nightly`); this is the one op-evm2 is formatted with.
   RUSTFMT_NIGHTLY: nightly-2026-10-31
+  # Smaller caches to restore. A panic still prints its location.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 defaults:
   run:
     working-directory: rust
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      - name: Look for changes under rust/ other than Markdown
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=HEAD^1 ;; # the base branch side of the merge commit
+            push) git fetch --no-tags --depth=1 origin "$BEFORE" && base=$BEFORE || base= ;;
+            *) base= ;;
+          esac
+          rust=true # nothing to compare with: a manual run or a new branch
+          if [ -n "$base" ]; then
+            changed=$(git diff --name-only "$base" HEAD -- \
+              :/rust ':(top,exclude)*.md' :/.github/workflows/rust-op-evm2.yml)
+            [ -n "$changed" ] || rust=false
+          fi
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -69,13 +78,13 @@ jobs:
       # and `--target`: the other jobs add theirs to it.
       - name: Install Rust
         run: rustup toolchain install --profile minimal
-      # bindgen needs it for the RocksDB of kona-executor's fixtures.
-      - name: Install libclang
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
+      # Only pushes save it: the repository's caches share 10 GB, and those saved by PRs would evict
+      # the ones PRs start from.
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust -> target
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install nextest
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
@@ -87,30 +96,61 @@ jobs:
         run: cargo nextest run --locked -p op-evm2 --features blst,c-kzg,portable,secp256k1
       - name: op-evm2 doc tests
         run: cargo test --locked --doc -p op-evm2
-      - name: kona-executor, which executes blocks on op-evm2
-        run: cargo nextest run --locked -p kona-executor
+
+  # Apart from `test`, which then does not wait for RocksDB.
+  kona:
+    name: kona
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Rust
+        run: rustup toolchain install --profile minimal
+      # bindgen needs it for the RocksDB of kona-executor's fixtures.
+      - name: Install libclang
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> target
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Install nextest
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: nextest@0.9.116
+      - name: The proof crates, which execute blocks on op-evm2
+        run: cargo nextest run --locked -p kona-executor -p kona-proof -p kona-driver
 
   no-std:
     name: no-std
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust
-        run: |
-          rustup toolchain install --profile minimal
-          rustup target add riscv32imac-unknown-none-elf
+        run: rustup toolchain install --profile minimal
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust -> target
-      # As `just check-no-std` builds it: kona's proof program runs op-evm2 without std.
-      - name: op-evm2 without std
-        run: cargo build --locked -p op-evm2 --target riscv32imac-unknown-none-elf --no-default-features
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Install just
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just@1.37.0
+      - name: Every crate of the proof program without std
+        run: just check-no-std
 
   lint:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -125,6 +165,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust -> target
+          save-if: ${{ github.event_name == 'push' }}
       - name: Format
         run: cargo +"$RUSTFMT_NIGHTLY" fmt -p op-evm2 -- --check
       # `--no-deps`: workspace members that op-evm2 builds, such as op-revm, carry their own
@@ -132,3 +173,18 @@ jobs:
       # upstream's; drop the `-A` once the vendored op-evm2 no longer has it.
       - name: Clippy
         run: cargo clippy --locked -p op-evm2 --no-deps --all-targets -- -D warnings -A clippy::redundant-clone
+
+  rust-op-evm2:
+    name: rust-op-evm2
+    needs: [changes, test, kona, no-std, lint]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        working-directory: .
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<< "$RESULTS"

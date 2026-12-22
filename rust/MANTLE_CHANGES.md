@@ -1245,7 +1245,7 @@ unused:
 
 `rust/justfile` went from 797 lines to 329. What is left is load-bearing and should not be
 trimmed further without care: it is the **only** record of the canonical verification commands,
-because `rust/` has no CI. `check-no-std` in particular encodes *which* 20 packages must stay
+most of which CI does not run (§4.3). `check-no-std` in particular encodes *which* 20 packages must stay
 `no_std` (they run inside the zkVM), and `lint-clippy` encodes the exact flag set — dropping
 `--all-targets` silently stops linting test code.
 
@@ -1421,7 +1421,7 @@ the touched kona crates. Every package of `just check-no-std` (20) builds for
 | `kona/crates/proof/executor/src/builder/core.rs` `OpPrecompilesFactory` | Its doc states the contract an injected provider must keep: the same precompiles, gas costs and input limits as `op_precompiles(spec)` for every spec, and `PrecompileError::Fatal` for a failure to obtain a result. A `Halt` or `Revert` is an ordinary failed call, so a host withholding a preimage would steer the proven state. |
 | `kona/crates/proof/executor/src/builder/{assemble.rs,core.rs}`, `errors.rs` (**consensus**) | EIP-7934's block size limit from Limb: `build_block` rejects a block whose RLP is larger than `MAX_RLP_BLOCK_SIZE` (8,388,608 bytes) with `ExecutorError::BlockTooLarge`, an invalid payload, so the driver replaces it with its deposits. OP Stack chains are exempt from the limit, but Mantle's op-geth (`core/block_validator.go` `ValidateBody`) and op-reth (`op-reth/crates/consensus/src/lib.rs` `validate_block_pre_execution`) enforce it. op-geth builds such a block from derived attributes and reports it `INVALID` in `engine_newPayload`, on which op-node retries with the deposits; kona kept the block. Not reachable at a gas limit of 60M: at EIP-7623's floor of 10 gas per zero byte a block holds at most about 6.0 MB, and the limit takes about 84M gas and a batcher that submits such a batch. **Not fixed here:** op-reth refuses the block while building it, so `engine_getPayload` fails, which op-node and kona-node treat as temporary: safe head stalls. Fix that in mantle-xyz/reth before the gas limit goes above about 80M. `main`'s revm executor lacks the limit too. The proof program changes, so op-succinct's vkey does. Tests: `block_above_the_eip7934_limit_is_invalid` (a block of exactly the limit is valid, one byte more is not; fails without the check), `block_rlp_length_matches_the_encoded_block`, `block_size_limit_starts_at_limb_on_mantle_only`; in `kona-proof`, `oversized_block_is_replaced_with_its_deposits` runs the rejection, the reset and the deposits-only block on `KonaExecutor`. |
 | Unit tests (coverage of the migration) | A mutation audit found behaviours no test caught; each new test fails under the mutation named and passes without. **kona-executor**: `errors.rs` `only_invalid_payload_errors_allow_deposit_only_replacement` extended (`Recovery`, `InvalidPostExecPayload`, op-evm2's activation-block error invalid; `Missing*`, `InvalidExtraData`, `MantlePreArsiaBlock` node-local; mutation: flip an arm); `db` `test_destroyed_changed_drops_parent_storage` (drop the `storage_roots.remove`; the older `..._storage_wiped_and_reinserted` passes under it), `test_block_hash_walks_header_chain` (window bound and walk step), `test_empty_code_needs_no_preimage` (drop the shortcut); `core/tests.rs` `fork_activation_block_rejects_user_tx` (activation-block rule; the error message is what pins it, as the appended tx is also invalid by chain id), `jovian_base_fee_uses_the_larger_of_gas_and_da_footprint` (ignore `blob_gas_used`; use it alone), `with_precompiles_uses_injected_factory` (build with `op_precompiles`), `mantle_spec_resolves_arsia_from_the_rollup_config` (OP schedule without Mantle's predicates). **kona-proof** `executor.rs` `kona_executor_classifies_like_executor_error` (classification passthrough), `update_safe_head_replaces_the_builder` (keep a stale builder); dev-deps `evm2`, `op-evm2`, `kona-executor/test-utils`. **kona-host** `handler.rs` `storage_proof_hint_writes_account_and_storage_nodes` (mocked `eth_getProof`; stop writing account-proof nodes, which `eip_2935_history_lookup` relies on: it sends this hint alone), `cfg.rs` `native_mode_is_rejected`. **kona-genesis** `mantle_predicates_reach_op_hardforks` (the `OpHardforks` trait's Mantle predicates against the inherent ones; `test_mantle_inherent_and_trait_fork_predicates_agree` covers only OP forks). **kona-driver** `tests/execution_errors.rs`: `TestExecutor` records calls; the deposit-only fallback tests assert the safe head is reset before the retry. |
-| `justfile` `check-no-std` | `kona-client` and `kona-proof-interop` dropped (the recipe aborted on the first, under `set -e`); `op-evm2` added. |
+| `justfile` `check-no-std` | `kona-client` and `kona-proof-interop` dropped (the recipe aborted on the first, under `set -e`); `op-evm2` added. The host check of `reth-optimism-evm` dropped: it is not a member of this workspace, so the recipe always failed there. |
 
 #### Not done — open items
 
@@ -1490,9 +1490,9 @@ git diff --name-only --diff-filter=U | xargs grep -l "\[MANTLE\]"
 > `just lock-sp1-guest` and commit `rust/kona/sp1/programs/Cargo.lock`. This is not a regression —
 > it is what was already behind the door.
 >
-> CI covers only `op-evm2` and `kona-executor`, on pull requests to `dev/eip-8141`
-> (`.github/workflows/rust-op-evm2.yml`), and `core.hooksPath` points at a non-existent `.husky`,
-> so every other gate below is manual.
+> CI covers only `op-evm2`, the tests of `kona-executor`, `kona-proof` and `kona-driver`, and
+> `just check-no-std` (`.github/workflows/rust-op-evm2.yml`), and `core.hooksPath` points at a
+> non-existent `.husky`, so every other gate below is manual.
 
 > **v1.8.0 round — environment and baseline notes.**
 >
