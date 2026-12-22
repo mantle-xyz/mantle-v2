@@ -24,7 +24,7 @@ use block::{
     mantle_arsia_at, mantle_hoodi_bvm_upgrade_at, payload, post_exec_tx, reference, run_new,
     run_new_hooked, run_oracle, state_after, state_after_updates,
 };
-use common::{Account, Invalid, State};
+use common::{Account, Invalid, State, ratio_setter_code};
 use evm2::{
     block::{BlockExecutor, BlockTransactionResult},
     evm::{AccountChangeRef, StateChangeSink, StateChangeSource},
@@ -32,7 +32,8 @@ use evm2::{
 use op_alloy_consensus::{OpTxEnvelope, SDMGasEntry, TxDeposit};
 use op_evm2::{
     constants::{
-        BASE_FEE_RECIPIENT, BVM_ETH, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT,
+        BASE_FEE_RECIPIENT, BVM_ETH, GAS_ORACLE_CONTRACT, L1_BLOCK_CONTRACT, L1_FEE_RECIPIENT,
+        OPERATOR_FEE_RECIPIENT,
     },
     precompiles::{bls12_381, bn254_pair},
 };
@@ -188,10 +189,12 @@ fn user_tx(
     input: Bytes,
     gas_limit: u64,
 ) -> Recovered<OpTxEnvelope> {
-    user_tx_tipping(ty, from, nonce, to, input, gas_limit, TIP)
+    user_tx_tipping(ty, from, nonce, to, input, gas_limit, TIP, CHAIN_ID)
 }
 
-/// [`user_tx`] with `tip` in place of [`TIP`]. Without a tip the beneficiary is credited nothing.
+/// [`user_tx`] with `tip` in place of [`TIP`], for `chain_id`. Without a tip the beneficiary is
+/// credited nothing.
+#[allow(clippy::too_many_arguments)]
 fn user_tx_tipping(
     ty: Ty,
     from: Address,
@@ -200,6 +203,7 @@ fn user_tx_tipping(
     input: Bytes,
     gas_limit: u64,
     tip: u64,
+    chain_id: u64,
 ) -> Recovered<OpTxEnvelope> {
     let gas_price = u128::from(BASE_FEE + tip);
     let access_list = AccessList(vec![AccessListItem {
@@ -210,7 +214,7 @@ fn user_tx_tipping(
     let envelope = match ty {
         Ty::Legacy => OpTxEnvelope::Legacy(
             TxLegacy {
-                chain_id: Some(CHAIN_ID),
+                chain_id: Some(chain_id),
                 nonce,
                 gas_price,
                 gas_limit,
@@ -222,7 +226,7 @@ fn user_tx_tipping(
         ),
         Ty::Eip2930 => OpTxEnvelope::Eip2930(
             TxEip2930 {
-                chain_id: CHAIN_ID,
+                chain_id,
                 nonce,
                 gas_price,
                 gas_limit,
@@ -235,7 +239,7 @@ fn user_tx_tipping(
         ),
         Ty::Eip1559 => OpTxEnvelope::Eip1559(
             TxEip1559 {
-                chain_id: CHAIN_ID,
+                chain_id,
                 nonce,
                 gas_limit,
                 max_fee_per_gas: u128::from(2 * BASE_FEE + tip),
@@ -248,7 +252,7 @@ fn user_tx_tipping(
         ),
         Ty::Eip7702 => OpTxEnvelope::Eip7702(
             TxEip7702 {
-                chain_id: CHAIN_ID,
+                chain_id,
                 nonce,
                 gas_limit,
                 max_fee_per_gas: u128::from(2 * BASE_FEE + tip),
@@ -256,7 +260,7 @@ fn user_tx_tipping(
                 to: to.to().copied().expect("a type 4 transaction calls"),
                 input,
                 access_list,
-                authorization_list: vec![authorization(0, LOGGER, CHAIN_ID)],
+                authorization_list: vec![authorization(0, LOGGER, chain_id)],
                 ..Default::default()
             }
             .into_signed(signature),
@@ -666,6 +670,10 @@ enum DepositKind {
 }
 
 fn deposit_of(kind: DepositKind) -> Recovered<OpTxEnvelope> {
+    deposit_tx(deposit_parts(kind))
+}
+
+fn deposit_parts(kind: DepositKind) -> TxDeposit {
     let mint = U256::from(10u128.pow(18));
     let mut tx = TxDeposit {
         source_hash: B256::repeat_byte(kind as u8 + 1),
@@ -702,7 +710,7 @@ fn deposit_of(kind: DepositKind) -> Recovered<OpTxEnvelope> {
             tx.gas_limit = 200_000;
         }
     }
-    deposit_tx(tx)
+    tx
 }
 
 /// Deposits that succeed, revert, halt, mint, lack intrinsic gas, transfer more than they hold,
@@ -1931,7 +1939,16 @@ fn zero_credit_block(
     case.state.insert(address, account);
     case.beneficiary = beneficiary;
     let untipped = |nonce, to| {
-        user_tx_tipping(Ty::Eip1559, SENDER, nonce, TxKind::Call(to), Bytes::new(), 100_000, 0)
+        user_tx_tipping(
+            Ty::Eip1559,
+            SENDER,
+            nonce,
+            TxKind::Call(to),
+            Bytes::new(),
+            100_000,
+            0,
+            CHAIN_ID,
+        )
     };
     case.txs = vec![untipped(0, first), untipped(1, LOGGER)];
     (format!("{fork:?}"), case)
@@ -2090,6 +2107,53 @@ enum Spec {
         from: Address,
         nonce_offset: i64,
     },
+    /// `[MANTLE]` A deposit of `kind`, with `to` in place of its recipient if given, that mints
+    /// `eth_value` of `BVM_ETH` to [`DEPOSITOR`] and moves `eth_tx_value` to the recipient.
+    BvmDeposit {
+        kind: DepositKind,
+        eth_value: u64,
+        eth_tx_value: Option<u64>,
+        to: Option<Address>,
+    },
+    /// `[MANTLE]` A deposit that writes [`token_ratio`] of its value to `GasOracle`.
+    RatioDeposit(u64),
+}
+
+fn deposit_kind() -> impl Strategy<Value = DepositKind> {
+    select(vec![
+        DepositKind::Reverting,
+        DepositKind::Halting,
+        DepositKind::Minting,
+        DepositKind::BelowIntrinsicGas,
+        DepositKind::ValueAboveBalance,
+        DepositKind::Creating,
+        DepositKind::System,
+        DepositKind::Touching,
+        DepositKind::TouchingAndHalting,
+    ])
+}
+
+/// A transaction of a user to one of `targets`.
+fn user_spec(targets: Vec<Address>) -> impl Strategy<Value = Spec> {
+    (
+        select(vec![Ty::Legacy, Ty::Eip2930, Ty::Eip1559, Ty::Eip7702]),
+        select(vec![SENDER, SENDER_2, POOR]),
+        select(targets),
+        0u64..3,
+        select(vec![25_000u64, 60_000, 100_000, 200_000]),
+        // A nonce mostly in order, sometimes ahead of or behind the sender's.
+        select(vec![0i64, 0, 0, 0, 0, 1, -1]),
+        select(vec![TIP, TIP, 0]),
+    )
+        .prop_map(|(ty, from, to, input, gas_limit, nonce_offset, tip)| Spec::User {
+            ty,
+            from,
+            to,
+            input,
+            gas_limit,
+            nonce_offset,
+            tip,
+        })
 }
 
 fn spec() -> impl Strategy<Value = Spec> {
@@ -2097,53 +2161,78 @@ fn spec() -> impl Strategy<Value = Spec> {
     // A nonce mostly in order, sometimes ahead of or behind the sender's.
     let nonce_offset = select(vec![0i64, 0, 0, 0, 0, 1, -1]);
     prop_oneof![
-        1 => select(vec![
-            DepositKind::Reverting,
-            DepositKind::Halting,
-            DepositKind::Minting,
-            DepositKind::BelowIntrinsicGas,
-            DepositKind::ValueAboveBalance,
-            DepositKind::Creating,
-            DepositKind::System,
-            DepositKind::Touching,
-            DepositKind::TouchingAndHalting,
-        ])
-        .prop_map(Spec::Deposit),
+        1 => deposit_kind().prop_map(Spec::Deposit),
         1 => (0u64..4).prop_map(Spec::StoreDeposit),
         1 => (0u64..3).prop_map(Spec::FeeDeposit),
-        3 => (
-            select(vec![Ty::Legacy, Ty::Eip2930, Ty::Eip1559, Ty::Eip7702]),
-            select(senders.clone()),
-            select(vec![
-                STORAGE,
-                LOGGER,
-                REVERTER,
-                BURNER,
-                DESTRUCTOR,
-                HEIR,
-                authority(),
-                TOUCHER,
-                HALTING_TOUCHER,
-                RIPEMD160,
-                EMPTY,
-                L1_BLOCK_CONTRACT,
-            ]),
-            0u64..3,
-            select(vec![25_000u64, 60_000, 100_000, 200_000]),
-            nonce_offset.clone(),
-            select(vec![TIP, TIP, 0]),
-        )
-            .prop_map(|(ty, from, to, input, gas_limit, nonce_offset, tip)| Spec::User {
-                ty,
-                from,
-                to,
-                input,
-                gas_limit,
-                nonce_offset,
-                tip,
-            }),
+        3 => user_spec(vec![
+            STORAGE,
+            LOGGER,
+            REVERTER,
+            BURNER,
+            DESTRUCTOR,
+            HEIR,
+            authority(),
+            TOUCHER,
+            HALTING_TOUCHER,
+            RIPEMD160,
+            EMPTY,
+            L1_BLOCK_CONTRACT,
+        ]),
         1 => (select(senders), nonce_offset)
             .prop_map(|(from, nonce_offset)| Spec::Create { from, nonce_offset }),
+    ]
+}
+
+/// `[MANTLE]` More than [`DEPOSITOR`] holds of `BVM_ETH` in any random block: at most 5 before
+/// it, and 7 that each of at most 9 deposits mints.
+const ABOVE_BALANCE: u64 = 1_000;
+
+/// `[MANTLE]` Reads the balance of `BVM_ETH` and stores the gas left, which tells whether the
+/// read found the token warm.
+const BVM_READER: Address = address!("0x00000000000000000000000000000000000000c9");
+
+fn bvm_reader_code() -> Bytes {
+    [&[0x73][..], BVM_ETH.as_slice(), &[0x31, 0x50, 0x5a, 0x60, 0x00, 0x55, 0x00]].concat().into()
+}
+
+/// `[MANTLE]` Sets the token ratio by calling `GasOracle`, see [`ratio_setter_code`].
+const RATIO_SETTER: Address = address!("0x00000000000000000000000000000000000000ca");
+
+/// `[MANTLE]` Stores the first word of the calldata in slot 0, as `GasOracle`'s `setTokenRatio`
+/// does with the token ratio.
+const SET_SLOT_0_CODE: &[u8] = &[0x60, 0x00, 0x35, 0x60, 0x00, 0x55, 0x00];
+
+/// `[MANTLE]` The token ratio of `GasOracle` for `value`: none, one, a realistic one, and one
+/// that saturates the L1 data fee.
+fn token_ratio(value: u64) -> U256 {
+    match value {
+        0 => U256::ZERO,
+        1 => U256::from(1),
+        2 => U256::from(3_000),
+        _ => U256::MAX,
+    }
+}
+
+/// `[MANTLE]` The transactions of a random Mantle block: those of [`spec`], deposits that carry
+/// `BVM_ETH`, sometimes to the sender itself or to [`BVM_READER`], deposits that write the token
+/// ratio, and transactions of users to `GasOracle`, [`RATIO_SETTER`] and [`BVM_READER`].
+fn mantle_spec() -> impl Strategy<Value = Spec> {
+    let bvm = (
+        deposit_kind(),
+        select(vec![0u64, 1, 7]),
+        select(vec![None, Some(0u64), Some(1), Some(ABOVE_BALANCE)]),
+        select(vec![None, None, None, Some(DEPOSITOR), Some(BVM_READER)]),
+    );
+    prop_oneof![
+        4 => spec(),
+        3 => bvm.prop_map(|(kind, eth_value, eth_tx_value, to)| Spec::BvmDeposit {
+            kind,
+            eth_value,
+            eth_tx_value,
+            to,
+        }),
+        1 => (0u64..4).prop_map(Spec::RatioDeposit),
+        1 => user_spec(vec![GAS_ORACLE_CONTRACT, RATIO_SETTER, BVM_READER]),
     ]
 }
 
@@ -2206,7 +2295,21 @@ fn random_block(
     } else {
         (boundary_chain(fork), POSITIONS[position - 1].1)
     };
+    random_block_on(chain, timestamp, accounts, specs, refunds, refund_mode, declined)
+}
+
+/// [`random_block`] on `chain` at `timestamp`.
+fn random_block_on(
+    chain: TestChain,
+    timestamp: u64,
+    accounts: &Accounts,
+    specs: &[Spec],
+    refunds: &[(usize, u64)],
+    refund_mode: RefundMode,
+    declined: &[usize],
+) -> BlockCase {
     let prague = chain.is_isthmus_active_at_timestamp(timestamp);
+    let chain_id = chain.chain_id;
     let mut case = BlockCase::new(chain, NUMBER, timestamp);
     case.state = base_state();
     case.state.get_mut(&L1_BLOCK_CONTRACT).unwrap().code = Bytes::from_static(SET_SLOT_8_CODE);
@@ -2234,15 +2337,39 @@ fn random_block(
                 let nonce = nonce(from, nonce_offset);
                 let input = if to == L1_BLOCK_CONTRACT {
                     B256::from(random_fee_slot(input)).into()
+                } else if to == GAS_ORACLE_CONTRACT || to == RATIO_SETTER {
+                    B256::from(token_ratio(input)).into()
                 } else {
                     word(input)
                 };
-                user_tx_tipping(ty, from, nonce, TxKind::Call(to), input, gas_limit, tip)
+                user_tx_tipping(ty, from, nonce, TxKind::Call(to), input, gas_limit, tip, chain_id)
             }
             Spec::Create { from, nonce_offset } => {
                 let nonce = nonce(from, nonce_offset);
                 let init_code = Bytes::from_static(INIT_CODE);
-                user_tx(Ty::Eip1559, from, nonce, TxKind::Create, init_code, 200_000)
+                user_tx_tipping(
+                    Ty::Eip1559,
+                    from,
+                    nonce,
+                    TxKind::Create,
+                    init_code,
+                    200_000,
+                    TIP,
+                    chain_id,
+                )
+            }
+            Spec::BvmDeposit { kind, eth_value, eth_tx_value, to } => {
+                let mut tx = deposit_parts(kind);
+                tx.eth_value = U256::from(eth_value);
+                tx.eth_tx_value = eth_tx_value.map(U256::from);
+                if let Some(to) = to {
+                    tx.to = TxKind::Call(to);
+                }
+                deposit_tx(tx)
+            }
+            Spec::RatioDeposit(value) => {
+                let input = B256::from(token_ratio(value)).into();
+                deposit(TxKind::Call(GAS_ORACLE_CONTRACT), input, 100_000)
             }
         };
         case.txs.push(tx);
@@ -2269,6 +2396,71 @@ fn random_block(
             case.mode = Mode::Produce(Some(Refunds { by_index, growing: 50 }));
         }
     }
+    case
+}
+
+/// `[MANTLE]` The state of a random Mantle block that the base state does not fix: the token
+/// ratio of `GasOracle`, as [`token_ratio`] of `ratio`, and the `BVM_ETH` that [`DEPOSITOR`] holds.
+#[derive(Clone, Debug)]
+struct MantleState {
+    ratio: u64,
+    held: u64,
+}
+
+fn mantle_state() -> impl Strategy<Value = MantleState> {
+    (0u64..4, select(vec![0u64, 5])).prop_map(|(ratio, held)| MantleState { ratio, held })
+}
+
+/// `[MANTLE]` The number of Mantle blocks that [`mantle_chain`] tells apart.
+const MANTLE_CHAINS: usize = 6;
+
+/// `[MANTLE]` The chain and the timestamp of a random Mantle block, all at Arsia, as op-evm2
+/// implements Mantle from Arsia only: Arsia from genesis, Arsia's activation block and the block
+/// after it, or the blocks around `HoodiBvmUpgrade` on Mantle Hoodi.
+fn mantle_chain(index: usize) -> (TestChain, u64) {
+    match index {
+        0 => (mantle_arsia(), TIMESTAMP),
+        1 | 2 => (mantle_arsia_at(ACTIVATION), POSITIONS[index].1),
+        _ => (mantle_hoodi_bvm_upgrade_at(ACTIVATION), POSITIONS[index - 3].1),
+    }
+}
+
+fn bvm_eth_balance_slot(owner: Address) -> U256 {
+    op_revm::BvmEth::get_balance_slot(owner)
+}
+
+/// `[MANTLE]` [`random_block_on`] the Mantle block `chain` of [`mantle_chain`], whose state also
+/// holds `GasOracle`, which stores its calldata as the token ratio, [`RATIO_SETTER`], `BVM_ETH` and
+/// [`BVM_READER`].
+fn random_mantle_block(
+    chain: usize,
+    mantle: &MantleState,
+    accounts: &Accounts,
+    specs: &[Spec],
+    refunds: &[(usize, u64)],
+    refund_mode: RefundMode,
+    declined: &[usize],
+) -> BlockCase {
+    let (chain, timestamp) = mantle_chain(chain);
+    let mut case =
+        random_block_on(chain, timestamp, accounts, specs, refunds, refund_mode, declined);
+    // A state holds no slot of value zero.
+    let mut oracle = Account::with_code(SET_SLOT_0_CODE);
+    let ratio = token_ratio(mantle.ratio);
+    if !ratio.is_zero() {
+        oracle.storage.insert(U256::ZERO, ratio);
+    }
+    case.state.insert(GAS_ORACLE_CONTRACT, oracle);
+    // The code of the token does not run: a deposit writes its storage directly.
+    let mut bvm_eth = Account::with_code(Bytes::from_static(&[0x00]));
+    if mantle.held > 0 {
+        let held = U256::from(mantle.held);
+        bvm_eth.storage.insert(bvm_eth_balance_slot(DEPOSITOR), held);
+        bvm_eth.storage.insert(op_revm::BvmEth::get_total_supply_slot(), held);
+    }
+    case.state.insert(BVM_ETH, bvm_eth);
+    case.state.insert(BVM_READER, Account::with_code(bvm_reader_code()));
+    case.state.insert(RATIO_SETTER, Account::with_code(ratio_setter_code()));
     case
 }
 
@@ -2404,19 +2596,128 @@ proptest! {
     ) {
         let case =
             random_block(fork, position, &accounts, &specs, &refunds, refund_mode, &declined);
-        if let Err(message) = compare(&case) {
-            let oracle = reference(&case);
-            let Some(fee_write) = fee_write_after_a_sender_rejection(&specs, &oracle) else {
-                return Err(TestCaseError::fail(message));
+        check_random_block(&case, &specs)?;
+    }
+
+    /// `[MANTLE]` Random blocks of Mantle at Arsia, like those above, that also carry deposits of
+    /// `BVM_ETH` that mint it, move it to their recipient, to their sender or above the sender's
+    /// balance, and token ratios that deposits, transactions of users and a contract write to `GasOracle`, on
+    /// a state with a random token ratio and `BVM_ETH` balance, run like the reference. Every one
+    /// of them is compared with the reference.
+    #[test]
+    fn random_mantle_blocks_run_like_the_reference(
+        chain in 0..MANTLE_CHAINS,
+        mantle in mantle_state(),
+        accounts in accounts(),
+        specs in proptest::collection::vec(mantle_spec(), 1..10),
+        refunds in proptest::collection::vec((0usize..10, 1u64..=60_000), 0..4),
+        refund_mode in select(vec![RefundMode::Disabled, RefundMode::Verify, RefundMode::Produce]),
+        declined in proptest::collection::vec(0usize..10, 0..2),
+    ) {
+        let case = random_mantle_block(
+            chain, &mantle, &accounts, &specs, &refunds, refund_mode, &declined,
+        );
+        prop_assert!(case.compared(), "not compared: {}", case.describe());
+        check_random_block(&case, &specs)?;
+    }
+}
+
+/// Checks that the random block `case` of `specs` runs like the reference, or, where
+/// [`fee_write_after_a_sender_rejection`] finds a deposit, that it runs like the reference before
+/// that deposit and that the block of the transactions that the reference committed does.
+fn check_random_block(case: &BlockCase, specs: &[Spec]) -> Result<(), TestCaseError> {
+    if let Err(message) = compare(case) {
+        let oracle = reference(case);
+        let Some(fee_write) = fee_write_after_a_sender_rejection(specs, &oracle) else {
+            return Err(TestCaseError::fail(message));
+        };
+        if let Err(message) = compare(&prefix(case, fee_write)) {
+            prop_assert!(false, "before the fee write at {fee_write}: {message}");
+        }
+        if let Err(message) = compare(&committed_block(case, &oracle)) {
+            prop_assert!(false, "the committed transactions: {message}");
+        }
+    }
+    Ok(())
+}
+
+/// `[MANTLE]` The generator of random Mantle blocks reaches Mantle's rules, so that
+/// `random_mantle_blocks_run_like_the_reference` compares more than OP's: `BVM_ETH` that a
+/// deposit mints and moves, a transfer above the sender's balance that fails its deposit, an L1
+/// data fee that a token ratio above 1 scales, a transaction of a user after a deposit, another
+/// transaction or a contract set the token ratio in its block, and one on Mantle Hoodi.
+#[test]
+fn generated_mantle_blocks_reach_mantle_rules() {
+    use proptest::{strategy::ValueTree, test_runner::TestRunner};
+
+    const SAMPLES: usize = 1_000;
+    let mint = keccak256("Mint(address,uint256)");
+    let transfer = keccak256("Transfer(address,address,uint256)");
+    let blocks = (
+        0..MANTLE_CHAINS,
+        mantle_state(),
+        accounts(),
+        proptest::collection::vec(mantle_spec(), 1..10),
+    );
+    let mut runner = TestRunner::deterministic();
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..SAMPLES {
+        let (chain, mantle, accounts, specs) = blocks.new_tree(&mut runner).unwrap().current();
+        let case =
+            random_mantle_block(chain, &mantle, &accounts, &specs, &[], RefundMode::Disabled, &[]);
+        let run = run_new(&case);
+        let Some(Ok(output)) = &run.output else { continue };
+        if token_ratio(mantle.ratio) > U256::from(1) && run.balance(L1_FEE_RECIPIENT) > U256::ZERO {
+            reached.insert("an L1 data fee scaled by a token ratio above 1");
+        }
+        let mut receipts = output.receipts.iter();
+        let mut after_write = None;
+        for (spec, tx) in specs.iter().zip(&run.txs) {
+            let TxRun::Executed(_) = tx else { continue };
+            let receipt = receipts.next().expect("an executed transaction has a receipt");
+            let logged = |topic| {
+                receipt
+                    .logs()
+                    .iter()
+                    .any(|log| log.address == BVM_ETH && log.data.topics().first() == Some(&topic))
             };
-            if let Err(message) = compare(&prefix(&case, fee_write)) {
-                prop_assert!(false, "before the fee write at {fee_write}: {message}");
+            if logged(mint) {
+                reached.insert("a mint of BVM_ETH");
             }
-            if let Err(message) = compare(&committed_block(&case, &oracle)) {
-                prop_assert!(false, "the committed transactions: {message}");
+            if logged(transfer) {
+                reached.insert("a transfer of BVM_ETH");
+            }
+            match spec {
+                // Deposits that succeed without `BVM_ETH`, and do not move it to their sender.
+                Spec::BvmDeposit {
+                    kind: DepositKind::Minting | DepositKind::Creating | DepositKind::Touching,
+                    eth_tx_value: Some(ABOVE_BALANCE),
+                    to,
+                    ..
+                } if *to != Some(DEPOSITOR) && !receipt.status() && !logged(transfer) => {
+                    reached.insert("a transfer of BVM_ETH above the balance");
+                }
+                Spec::RatioDeposit(_) => {
+                    after_write = Some("a transaction of a user after a deposit set the ratio");
+                }
+                // With less gas the write runs out of it.
+                Spec::User { to, gas_limit: 60_000.., .. } if *to == GAS_ORACLE_CONTRACT => {
+                    after_write = Some("a transaction of a user after another one set the ratio");
+                }
+                Spec::User { to, gas_limit: 60_000.., .. } if *to == RATIO_SETTER => {
+                    after_write = Some("a transaction of a user after a contract set the ratio");
+                }
+                Spec::User { .. } | Spec::Create { .. } => {
+                    reached.extend(after_write);
+                    if case.chain.chain_id != CHAIN_ID {
+                        reached.insert("a transaction of a user on Mantle Hoodi");
+                    }
+                }
+                _ => {}
             }
         }
     }
+    assert_eq!(reached.len(), 8, "reached only {reached:?}");
 }
 
 // ---------------------------------------------------------------------------------------------
