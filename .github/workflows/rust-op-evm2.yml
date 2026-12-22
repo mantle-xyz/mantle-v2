@@ -1,0 +1,127 @@
+name: rust-op-evm2
+
+# op-evm2 is the executor of op-reth and of kona's proof program on dev/eip-8141. Its tests compare
+# it with Mantle's op-revm and alloy-op-evm, so a change to either side runs them.
+on:
+  pull_request:
+    branches:
+      - dev/eip-8141
+    paths:
+      - .github/workflows/rust-op-evm2.yml
+      - rust/op-evm2/**
+      - rust/op-revm/**
+      - rust/alloy-op-evm/**
+      - rust/alloy-op-hardforks/**
+      - rust/op-alloy/**
+      - rust/kona/crates/proof/executor/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
+      - rust/rustfmt.toml
+      - rust/clippy.toml
+      - rust/.config/nextest.toml
+  push:
+    branches:
+      - dev/eip-8141
+    paths:
+      - .github/workflows/rust-op-evm2.yml
+      - rust/op-evm2/**
+      - rust/op-revm/**
+      - rust/alloy-op-evm/**
+      - rust/alloy-op-hardforks/**
+      - rust/op-alloy/**
+      - rust/kona/crates/proof/executor/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
+      - rust/rustfmt.toml
+      - rust/clippy.toml
+      - rust/.config/nextest.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-op-evm2-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # rustfmt.toml uses unstable options, so formatting needs a nightly. The repo pins none
+  # (rust/justfile falls back to plain `nightly`); this is the one op-evm2 is formatted with.
+  RUSTFMT_NIGHTLY: nightly-2026-10-31
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Without a name, rustup installs the toolchain of rust/rust-toolchain.toml, so CI builds
+      # with the Rust the workspace requires and not the runner's.
+      - name: Install Rust
+        run: rustup toolchain install --profile minimal
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> target
+      - name: Install nextest
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: nextest@0.9.116
+      # The default features are the pure-Rust crypto backends, which kona's proof program uses.
+      - name: op-evm2
+        run: cargo nextest run --locked -p op-evm2
+      - name: op-evm2 with op-reth's features
+        run: cargo nextest run --locked -p op-evm2 --features blst,c-kzg,portable,secp256k1
+      - name: op-evm2 doc tests
+        run: cargo test --locked --doc -p op-evm2
+      - name: kona-executor, which executes blocks on op-evm2
+        run: cargo nextest run --locked -p kona-executor
+
+  no-std:
+    name: no-std
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Rust
+        run: rustup toolchain install --profile minimal --target riscv32imac-unknown-none-elf
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> target
+      # As `just check-no-std` builds it: kona's proof program runs op-evm2 without std.
+      - name: op-evm2 without std
+        run: cargo build --locked -p op-evm2 --target riscv32imac-unknown-none-elf --no-default-features
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Rust
+        run: |
+          rustup toolchain install --profile minimal --component clippy
+          rustup toolchain install "$RUSTFMT_NIGHTLY" --profile minimal --component rustfmt
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> target
+      - name: Format
+        run: cargo +"$RUSTFMT_NIGHTLY" fmt -p op-evm2 -- --check
+      # `--no-deps`: workspace members that op-evm2 builds, such as op-revm, carry their own
+      # findings. shortcut: allows `redundant_clone` for the one in tests/regression.rs, which is
+      # upstream's; drop the `-A` once the vendored op-evm2 no longer has it.
+      - name: Clippy
+        run: cargo clippy --locked -p op-evm2 --no-deps --all-targets -- -D warnings -A clippy::redundant-clone
