@@ -36,8 +36,7 @@ func (c *ControlPlane) L2ELNodeState(id stack.L2ELNodeID, mode stack.ControlActi
 }
 
 // L2ELNodeWipe wipes the data directory of the given L2 EL node, resetting it to genesis.
-// Only op-reth nodes persist chain data to disk and can be wiped; for other node types
-// (e.g. op-geth which uses an in-memory DB) this is a no-op with a warning.
+// Only locally managed op-reth nodes have a data directory we can wipe.
 func (c *ControlPlane) L2ELNodeWipe(id stack.L2ELNodeID) {
 	s, ok := c.o.l2ELs.Get(id)
 	c.o.P().Require().True(ok, "need l2el node to wipe")

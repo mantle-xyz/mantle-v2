@@ -85,7 +85,7 @@ func TestDerivation_ChannelTimeout_PostUpgrade(gt *testing.T) {
 		for n := from; n <= to; n++ {
 			envelope, err := sys.L2EL.Escape().L2EthClient().PayloadByNumber(ctx, n)
 			require.NoErrorf(err, "read L2 block %d", n)
-			_, err = ch.AddPayload(rollupCfg, envelope.ExecutionPayload)
+			_, err = ch.AddBlock(rollupCfg, envelope.ExecutionPayload)
 			require.NoErrorf(err, "buffer L2 block %d into the channel", n)
 		}
 		require.NoError(ch.Close(), "close channel")

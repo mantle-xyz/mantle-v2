@@ -11,7 +11,6 @@ import (
 
 	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
-	"github.com/ethereum-optimism/optimism/op-service/testutils/opgethtest"
 )
 
 type spanBatchTxTest struct {
@@ -103,12 +102,14 @@ type spanBatchDummyTxData struct{}
 func (txData *spanBatchDummyTxData) txType() byte { return optypes.DepositTxType }
 
 func TestSpanBatchTxInvalidTxType(t *testing.T) {
-	// span batch never contain deposit tx
-	depositTx := opgethtest.Deposit(&optypes.DepositTx{})
-	_, err := newSpanBatchTx(depositTx)
+	// A span batch cannot include blob transactions or deposits.
+	_, err := newSpanBatchTx(types.NewTx(&types.BlobTx{}))
 	require.ErrorContains(t, err, "invalid tx type")
 
 	var sbtx spanBatchTx
+	_, err = sbtx.decodeTyped([]byte{optypes.DepositTxType, 0xc0})
+	require.ErrorIs(t, err, types.ErrTxTypeNotSupported)
+
 	sbtx.inner = &spanBatchDummyTxData{}
 	_, err = sbtx.convertToFullTx(0, 0, nil, nil, nil, nil, nil)
 	require.ErrorContains(t, err, "invalid tx type")

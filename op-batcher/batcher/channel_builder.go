@@ -172,7 +172,7 @@ func (c *ChannelBuilder) AddBlock(block SizedBlock) (*derive.L1BlockInfo, error)
 		return nil, c.FullErr()
 	}
 
-	l1info, err := c.co.AddPayload(c.rollupCfg, block.payload)
+	l1info, err := c.co.AddBlock(c.rollupCfg, block.payload)
 	if errors.Is(err, derive.ErrTooManyRLPBytes) || errors.Is(err, derive.ErrCompressorFull) {
 		c.setFullErr(err)
 		return l1info, c.FullErr()

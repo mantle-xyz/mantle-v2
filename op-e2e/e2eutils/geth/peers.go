@@ -37,8 +37,7 @@ func ConnectP2P(t *testing.T, node1 *ethclient.Client, node2 *ethclient.Client) 
 }
 
 func WithP2P() func(ethCfg *ethconfig.Config, nodeCfg *node.Config) error {
-	return func(ethCfg *ethconfig.Config, nodeCfg *node.Config) error {
-		ethCfg.RollupDisableTxPoolGossip = false
+	return func(_ *ethconfig.Config, nodeCfg *node.Config) error {
 		nodeCfg.P2P = p2p.Config{
 			NoDiscovery: true,
 			ListenAddr:  "127.0.0.1:0",

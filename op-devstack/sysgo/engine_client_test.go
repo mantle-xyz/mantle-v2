@@ -21,6 +21,22 @@ type retryPayloadEngine struct {
 	payloads    chan map[string]json.RawMessage
 }
 
+func (s *retryPayloadEngine) GetPayloadV6(id engine.PayloadID) (map[string]any, error) {
+	data := engine.ExecutableData{BlockHash: common.HexToHash("0x1234"), BaseFeePerGas: big.NewInt(1), Transactions: [][]byte{}}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, err
+	}
+	if id[0] != 0 {
+		payload["blockAccessList"] = "0xc0"
+	}
+	return map[string]any{"executionPayload": payload, "blockValue": "0x0", "executionRequests": []hexutil.Bytes{}}, nil
+}
+
 func (s *retryPayloadEngine) NewPayloadV5(_ context.Context, payload map[string]json.RawMessage, _ []common.Hash, _ *common.Hash, _ []hexutil.Bytes) (engine.PayloadStatusV1, error) {
 	s.payloads <- payload
 	if !s.called {
@@ -54,9 +70,12 @@ func TestEngineClientNewPayloadV5Retry(t *testing.T) {
 			t.Cleanup(client.Close)
 			e := &engineClient{inner: client, blockAccessLists: make(map[common.Hash]hexutil.Bytes)}
 
-			data := engine.ExecutableData{BlockHash: common.HexToHash("0x1234"), BaseFeePerGas: big.NewInt(1)}
+			_, err := e.GetPayloadV6(engine.PayloadID{})
+			require.ErrorContains(t, err, "missing blockAccessList")
+			envelope, err := e.GetPayloadV6(engine.PayloadID{1})
+			require.NoError(t, err)
+			data := *envelope.ExecutionPayload
 			bal := hexutil.Bytes{0xc0}
-			e.putBlockAccessList(data.BlockHash, bal)
 			root := common.Hash{}
 			status, err := e.NewPayloadV5(context.Background(), data, []common.Hash{}, &root, []hexutil.Bytes{})
 			if tc.err != nil {

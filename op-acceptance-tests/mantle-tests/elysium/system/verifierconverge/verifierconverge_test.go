@@ -44,7 +44,7 @@ func TestL1Glamsterdam_VerifierConverge(gt *testing.T) {
 	}, 120*time.Second, time.Second, "sequencer safe head must derive from a post-Amsterdam L1 origin")
 
 	// The independent verifier's cross-safe head must converge to the sequencer's — same number
-	// AND hash (Matched auto-checks every follower, covering a reth verifier under DEVSTACK_L2EL_KIND).
+	// AND hash.
 	sys.L2CLB.Matched(sys.L2CL, suptypes.CrossSafe, 60)
 
 	// ...and that converged head must be post-Amsterdam, so the convergence genuinely spans the fork.

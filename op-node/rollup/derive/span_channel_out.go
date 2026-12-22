@@ -7,7 +7,6 @@ import (
 	"io"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
@@ -153,23 +152,8 @@ func (co *SpanChannelOut) swapRLP() {
 	co.rlpIndex = (co.rlpIndex + 1) % 2
 }
 
-// AddBlock adds a block to the channel. It returns the block's L1BlockInfo
-// and an error if there is a problem adding the block. The only sentinel error
-// that it returns is ErrTooManyRLPBytes. If this error is returned, the channel
-// should be closed and a new one should be made.
-func (co *SpanChannelOut) AddBlock(rollupCfg *rollup.Config, block *types.Block) (*L1BlockInfo, error) {
-	if co.closed {
-		return nil, ErrChannelOutAlreadyClosed
-	}
-
-	batch, l1Info, err := BlockToSingularBatch(rollupCfg, block)
-	if err != nil {
-		return nil, fmt.Errorf("converting block to batch: %w", err)
-	}
-	return l1Info, co.addSingularBatch(batch, l1Info.SequenceNumber)
-}
-
-func (co *SpanChannelOut) AddPayload(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*L1BlockInfo, error) {
+// AddBlock encodes the user transactions in the L2 payload and returns its L1 origin.
+func (co *SpanChannelOut) AddBlock(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*L1BlockInfo, error) {
 	if co.closed {
 		return nil, ErrChannelOutAlreadyClosed
 	}

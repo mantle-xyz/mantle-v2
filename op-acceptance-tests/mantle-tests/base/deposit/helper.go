@@ -270,20 +270,20 @@ func writeDepositTxAllowError(t devtest.T, user *dsl.EOA, call bindings.TypedCal
 	}
 	// double the gas estimation result to minimize the chance of the deposit failing due to out of gas.
 	opts = append(opts, txplan.WithGasRatio(2.0))
-	opts = append(opts, txplan.WithRetryInclusion(call.Client(), 10, retry.Exponential()))
+	opts = append(opts, txplan.WithRetryInclusion(txplan.FromRPC(call.Client()), 10, retry.Exponential()))
 	tx := txplan.NewPlannedTx(plan, txplan.Combine(opts...))
 
 	signed, err := tx.Signed.Eval(t.Ctx())
 	if err != nil {
 		return nil, err
 	}
-	t.Logger().Info("deposit tx signed", "hash_full", signed.Hash().Hex(), "from", signed.From)
+	t.Logger().Info("deposit tx signed", "hash_full", signed.Hash().Hex(), "from", user.Address())
 
 	receipt, err := tx.Included.Eval(t.Ctx())
 	if err != nil {
 		return nil, err
 	}
-	return receipt, nil
+	return &receipt.Receipt, nil
 }
 
 func waitForL2Deposit(t devtest.T, sys *presets.MantleMinimal, receipt *types.Receipt) {

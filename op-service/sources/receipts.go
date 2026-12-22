@@ -32,6 +32,33 @@ func FetchL2Receipt(ctx context.Context, client rpcClient, txHash common.Hash) (
 	return receipt, nil
 }
 
+// FetchL2BlockReceipts reads the JSON-only fee fields for every transaction,
+// including deposits. Validate the complete block before filtering user receipts.
+func FetchL2BlockReceipts(ctx context.Context, client rpcClient, payload *eth.ExecutionPayload) ([]*optypes.Receipt, error) {
+	var receipts []*optypes.Receipt
+	if err := client.CallContext(ctx, &receipts, "eth_getBlockReceipts", payload.BlockHash); err != nil {
+		return nil, err
+	}
+	if receipts == nil {
+		return nil, ethereum.NotFound
+	}
+	hashes := make([]common.Hash, len(payload.Transactions))
+	for i, tx := range payload.Transactions {
+		hashes[i] = RawTransaction(tx).Hash()
+	}
+	base := make(types.Receipts, len(receipts))
+	for i, receipt := range receipts {
+		if receipt == nil {
+			return nil, fmt.Errorf("nil receipt at index %d", i)
+		}
+		base[i] = &receipt.Receipt
+	}
+	if err := validateReceipts(payload.ID(), common.Hash(payload.ReceiptsRoot), hashes, base); err != nil {
+		return nil, err
+	}
+	return receipts, nil
+}
+
 // validateReceipts validates that the receipt contents are valid.
 // Warning: contractAddress is not verified, since it is a more expensive operation for data we do not use.
 // See go-ethereum/crypto.CreateAddress to verify contract deployment address data based on sender and tx nonce.

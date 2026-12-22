@@ -39,15 +39,12 @@ func Test_ProgramAction_BlobParameterForks(gt *testing.T) {
 				dp.L1BPO2TimeOffset = ptr(hexutil.Uint64(48))
 				dp.L1BPO3TimeOffset = ptr(hexutil.Uint64(60))
 				dp.L1BPO4TimeOffset = ptr(hexutil.Uint64(72))
-				dp.L1BlobScheduleConfig = &params.BlobScheduleConfig{
-					Cancun: params.DefaultCancunBlobConfig,
-					Osaka:  params.DefaultOsakaBlobConfig,
-					Prague: params.DefaultPragueBlobConfig,
-					BPO1:   params.DefaultBPO1BlobConfig,
-					BPO2:   params.DefaultBPO2BlobConfig,
-					BPO3:   params.DefaultBPO3BlobConfig,
-					BPO4:   params.DefaultBPO4BlobConfig,
-				}
+				schedule := *params.DefaultBlobSchedule
+				schedule.BPO1 = params.DefaultBPO1BlobConfig
+				schedule.BPO2 = params.DefaultBPO2BlobConfig
+				schedule.BPO3 = params.DefaultBPO3BlobConfig
+				schedule.BPO4 = params.DefaultBPO4BlobConfig
+				dp.L1BlobScheduleConfig = &schedule
 				dp.L1GenesisBlockExcessBlobGas = ptr(hexutil.Uint64(1e8)) // Jack up the blob market so we can test the blob fee calculation
 			},
 		)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-service/apis"
@@ -33,7 +34,7 @@ func NewArsiaFees(t devtest.T, l2Network *L2Network, tokenRatio *big.Int) *Arsia
 
 // ValidateReceipt validates a transaction receipt and returns the validation result.
 // It assumes the receipt is for a simple L2 ETH transfer of the given amount.
-func (af *ArsiaFees) ValidateReceipt(receipt *types.Receipt, amount *big.Int) ArsiaFeesValidationResult {
+func (af *ArsiaFees) ValidateReceipt(receipt *optypes.Receipt, amount *big.Int) ArsiaFeesValidationResult {
 	client := af.l2Network.inner.L2ELNode(match.FirstL2EL).EthClient()
 	af.require.NotNil(receipt, "receipt must not be nil")
 	af.require.Equal(types.ReceiptStatusSuccessful, receipt.Status)
@@ -177,7 +178,7 @@ func (af *ArsiaFees) ValidateTransaction(from *EOA, to *EOA, amount *big.Int) Ar
 	}
 }
 
-func (af *ArsiaFees) findSignedTx(client apis.EthClient, receipt *types.Receipt) *types.Transaction {
+func (af *ArsiaFees) findSignedTx(client apis.EthClient, receipt *optypes.Receipt) *types.Transaction {
 	_, txs, err := client.InfoAndUserTxsByHash(af.ctx, receipt.BlockHash)
 	af.require.NoError(err)
 
@@ -222,7 +223,7 @@ func (af *ArsiaFees) getCoinbaseBalanceAt(client apis.EthClient, blockHash commo
 }
 
 // validateFeatures validates that the features of the Arsia transaction are correct
-func (af *ArsiaFees) validateFeatures(receipt *types.Receipt, l1Fee *big.Int) (uint64, *big.Int) {
+func (af *ArsiaFees) validateFeatures(receipt *optypes.Receipt, l1Fee *big.Int) (uint64, *big.Int) {
 	af.require.NotNil(receipt.L1Fee, "L1 fee should be present in Fjord")
 	af.require.True(l1Fee.Cmp(big.NewInt(0)) > 0, "L1 fee should be greater than 0 in Fjord")
 

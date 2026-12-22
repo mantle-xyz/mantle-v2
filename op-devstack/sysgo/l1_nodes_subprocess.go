@@ -201,7 +201,7 @@ func WithL1NodesSubprocess(id stack.L1ELNodeID, clID stack.L1CLNodeID) stack.Opt
 		jwtPath, jwtSecret := orch.writeDefaultJWT()
 
 		tempDir := p.TempDir()
-		data, err := json.Marshal(l1Net.genesis)
+		data, err := l1Net.subprocessGenesis()
 		p.Require().NoError(err, "must json-encode genesis")
 		chainConfigPath := filepath.Join(tempDir, "genesis.json")
 		p.Require().NoError(os.WriteFile(chainConfigPath, data, 0o644), "must write genesis file")
@@ -265,6 +265,7 @@ func WithL1NodesSubprocess(id stack.L1ELNodeID, clID stack.L1CLNodeID) stack.Opt
 
 		engineCl, err := dialEngine(p.Ctx(), l1EL.AuthRPC(), jwtSecret)
 		require.NoError(err)
+		p.Cleanup(engineCl.Close)
 		fp := &FakePoS{
 			p:       p,
 			fakepos: geth.NewFakePoS(backend, engineCl, l1Clock, p.Logger(), l1Net.blockTime, 20, bcn, l1Net.genesis.Config),
@@ -284,4 +285,49 @@ func WithL1NodesSubprocess(id stack.L1ELNodeID, clID stack.L1CLNodeID) stack.Opt
 			fakepos:        fp,
 		})
 	})
+}
+
+// subprocessGenesis preserves the blob schedule expected by the Elysium
+// geth binary pinned in mise.toml. Newer geth omits Osaka and Amsterdam
+// from the Go type, inheriting Prague and the last active BPO instead.
+func (n *L1Network) subprocessGenesis() ([]byte, error) {
+	data, err := json.Marshal(n.genesis)
+	if err != nil || n.genesis.Config.OsakaTime == nil {
+		return data, err
+	}
+	// Preserve large integers and the allocation verbatim.
+	var doc, cfg, schedule map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(doc["config"], &cfg); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(cfg["blobSchedule"], &schedule); err != nil {
+		return nil, err
+	}
+	if schedule == nil {
+		return nil, fmt.Errorf("missing L1 blob schedule")
+	}
+	if schedule["osaka"] == nil {
+		schedule["osaka"] = schedule["prague"]
+	}
+	if n.genesis.Config.AmsterdamTime != nil && schedule["amsterdam"] == nil {
+		// Elysium activates BPO5 first. A custom devnet can stop at any earlier BPO.
+		schedule["amsterdam"] = schedule["osaka"]
+		for _, bpo := range []string{"bpo1", "bpo2", "bpo3", "bpo4", "bpo5"} {
+			if cfg[bpo+"Time"] != nil && schedule[bpo] != nil {
+				schedule["amsterdam"] = schedule[bpo]
+			}
+		}
+	}
+	cfg["blobSchedule"], err = json.Marshal(schedule)
+	if err != nil {
+		return nil, err
+	}
+	doc["config"], err = json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(doc)
 }

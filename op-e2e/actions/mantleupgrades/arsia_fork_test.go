@@ -8,12 +8,14 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	mantleHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/mantleupgrades/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/config"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -164,10 +166,10 @@ func TestArsiaActivationAtGenesis(gt *testing.T) {
 	// Arsia includes Jovian fork which uses MinBaseFee ExtraData (17 bytes)
 	logger.Info("========== Verify the ExtraData format of the block. ==========")
 
-	l2Block := seqEngine.L2Chain().GetBlockByNumber(l2Status.UnsafeL2.Number)
+	l2Block := seqEngine.HeaderByNumber(t, l2Status.UnsafeL2.Number)
 	require.NotNil(t, l2Block, "L2 blocks should not be empty.")
 
-	extraData := l2Block.Extra()
+	extraData := l2Block.Extra
 	logger.Info("L2 block ExtraData",
 		"length", len(extraData))
 
@@ -285,8 +287,8 @@ func TestArsiaLateActivation(gt *testing.T) {
 	sequencer.ActL2EndBlock(t)
 
 	preActivationStatus := sequencer.SyncStatus()
-	preActivationBlock := seqEngine.L2Chain().GetBlockByNumber(preActivationStatus.UnsafeL2.Number)
-	preActivationExtraData := preActivationBlock.Extra()
+	preActivationBlock := seqEngine.HeaderByNumber(t, preActivationStatus.UnsafeL2.Number)
+	preActivationExtraData := preActivationBlock.Extra
 
 	logger.Info("Pre-activation block",
 		"number", preActivationStatus.UnsafeL2.Number,
@@ -314,8 +316,8 @@ func TestArsiaLateActivation(gt *testing.T) {
 				"blockTime", currentTime)
 
 			// Verify ExtraData changed after activation
-			currentBlock := seqEngine.L2Chain().GetBlockByNumber(sequencer.SyncStatus().UnsafeL2.Number)
-			currentExtraData := currentBlock.Extra()
+			currentBlock := seqEngine.HeaderByNumber(t, sequencer.SyncStatus().UnsafeL2.Number)
+			currentExtraData := currentBlock.Extra
 
 			logger.Info("Post-activation block",
 				"extraDataLen", len(currentExtraData))
@@ -461,17 +463,18 @@ func TestArsiaInvalidPayload(gt *testing.T) {
 	l2Unsafe := env.Seq.L2Unsafe()
 	const invalidNum = 3
 	require.EqualValues(t, invalidNum, l2Unsafe.Number)
-	b, err := env.SeqEngine.EthClient().BlockByNumber(ctx, big.NewInt(invalidNum))
+	b, err := env.SeqEngine.SourceClient().PayloadByNumber(ctx, invalidNum)
 	require.NoError(t, err)
-	require.Len(t, b.Transactions(), 2)
+	require.Len(t, b.ExecutionPayload.Transactions, 2)
 
 	// buffer into the batcher, invalidating the tx via signature zeroing
-	env.Batcher.ActL2BatchBuffer(t, helpers.WithBlockModifier(func(block *types.Block) *types.Block {
+	env.Batcher.ActL2BatchBuffer(t, helpers.WithBlockModifier(func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
 		// Replace the tx with one that has a bad signature.
-		txs := block.Transactions()
-		newTx, err := txs[1].WithSignature(env.Alice.L2.Signer(), make([]byte, 65))
+		indexes := helpers.PayloadUserTxIndexes(block)
+		require.NotEmpty(t, indexes)
+		newTx, err := helpers.DecodePayloadTx(t, block, indexes[0]).WithSignature(env.Alice.L2.Signer(), make([]byte, 65))
 		require.NoError(t, err)
-		txs[1] = newTx
+		block.Transactions[indexes[0]] = helpers.EncodeTx(t, newTx)
 		return block
 	}))
 
@@ -493,9 +496,9 @@ func TestArsiaInvalidPayload(gt *testing.T) {
 		"block-3 should have been replaced by deposit-only version")
 	requireDepositOnlyLogs(e2esys.RoleSeq, 2)
 	require.Equal(t, l2Safe, env.Seq.L2Unsafe(), "unsafe chain should have reorg'd")
-	b, err = env.SeqEngine.EthClient().BlockByNumber(ctx, big.NewInt(invalidNum))
+	b, err = env.SeqEngine.SourceClient().PayloadByNumber(ctx, invalidNum)
 	require.NoError(t, err)
-	require.Len(t, b.Transactions(), 1)
+	require.Len(t, b.ExecutionPayload.Transactions, 1)
 
 	// test that building on top of reorg'd chain and deriving further works
 
@@ -593,40 +596,12 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 	// Build to Arsia activation block
 	logger.Info("Generating L1 and L2 blocks until Arsia activation")
 
-	// DEBUG: Record block number before building
-	blockNumberBefore := sequencer.L2Unsafe().Number
-	logger.Info("Block number before building", "blockNumber", blockNumberBefore)
-
 	sequencer.ActBuildL2ToArsia(t)
-
-	// DEBUG: Record block number after building
-	blockNumberAfter := sequencer.L2Unsafe().Number
-	logger.Info("Block number after building", "blockNumber", blockNumberAfter, "newBlocks", blockNumberAfter-blockNumberBefore)
-
-	// Get latest block (should be the Arsia activation block)
-	latestBlock, err := ethCl.BlockByNumber(context.Background(), nil)
+	latestBlock := engine.LatestHeader(t)
+	require.Equal(t, sequencer.L2Unsafe().Number, latestBlock.Number.Uint64())
+	envelope, err := engine.SourceClient().PayloadByHash(t.Ctx(), latestBlock.Hash())
 	require.NoError(t, err)
-	require.Equal(t, sequencer.L2Unsafe().Number, latestBlock.Number().Uint64())
-
-	logger.Info("Arsia activation block generated",
-		"blockNumber", latestBlock.Number().Uint64(),
-		"txCount", len(latestBlock.Transactions()))
-
-	// DEBUG: Check if there are other recent blocks with upgrade transactions
-	if blockNumberAfter > blockNumberBefore+1 {
-		logger.Info("========== DEBUG: Found multiple new blocks, checking each block ==========")
-		for bn := blockNumberBefore + 1; bn <= blockNumberAfter; bn++ {
-			block, err := ethCl.BlockByNumber(context.Background(), big.NewInt(int64(bn)))
-			require.NoError(t, err)
-			logger.Info("Block details",
-				"blockNumber", bn,
-				"timestamp", block.Time(),
-				"txCount", len(block.Transactions()),
-				"hash", block.Hash().Hex())
-		}
-	}
-
-	transactions := latestBlock.Transactions()
+	transactions := envelope.ExecutionPayload.Transactions
 	// Expected: 1 set-L1-info + 7 upgrade transactions
 	// See [derive.MantleArsiaNetworkUpgradeTransactions]:
 	// 1. Deploy L1Block implementation
@@ -640,53 +615,33 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 
 	logger.Info("Transaction volume verification passed", "count", len(transactions))
 
-	// DEBUG: Check if there are any duplicate setArsia calls
-	logger.Info("========== DEBUG: Check for duplicate setArsia() calls ==========")
-	setArsiaSelector := common.FromHex("0x8f018a7b")
-	setArsiaCount := 0
-	for i, tx := range transactions {
-		if tx.To() != nil && *tx.To() == predeploys.GasPriceOracleAddr && len(tx.Data()) >= 4 {
-			if common.BytesToHash(tx.Data()[:4]) == common.BytesToHash(setArsiaSelector) {
-				setArsiaCount++
-				logger.Info("setArsia() call found",
-					"index", i,
-					"hash", tx.Hash().Hex(),
-					"from", tx.From().Hex(),
-					"to", tx.To().Hex())
-			}
-		}
-	}
-	logger.Info("Total setArsia() calls found", "count", setArsiaCount)
-
-	//  DEBUG: Check implementation after transaction 5 (GasPriceOracle proxy upgrade)
-	logger.Info("========== DEBUG: Check implementation address after transaction 5 (GasPriceOracle proxy upgrade) ==========")
-
 	// Verify all upgrade transactions are successful
 	logger.Info("Verify all upgrade transactions are successful")
 	for i := 1; i < 8; i++ {
-		txn := transactions[i]
+		txn, err := optypes.UnmarshalDepositTx(transactions[i])
+		require.NoError(t, err, "upgrade transaction %d", i)
 		receipt, err := ethCl.TransactionReceipt(context.Background(), txn.Hash())
 		require.NoError(t, err)
 
 		// DEBUG: Immediately check isArsia value after each transaction
-		slot2AfterTx, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(2)), latestBlock.Number())
+		slot2AfterTx, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(2)), latestBlock.Number)
 		require.NoError(t, err)
 		isArsiaAfterTx := slot2AfterTx[11] != 0
 		logger.Info("isArsia status after transaction", "txIndex", i, "isArsia", isArsiaAfterTx, "slot2_byte11", slot2AfterTx[11])
 
 		// DEBUG: Print detailed info for each transaction
 		toAddr := "nil (contract deployment)"
-		if txn.To() != nil {
-			toAddr = txn.To().Hex()
+		if txn.To != nil {
+			toAddr = txn.To.Hex()
 		}
-		dataHex := hexutil.Encode(txn.Data())
+		dataHex := hexutil.Encode(txn.Data)
 		if len(dataHex) > 66 {
 			dataHex = dataHex[:66] + "..."
 		}
 		logger.Info("Transaction details",
 			"txIndex", i,
 			"hash", txn.Hash().Hex(),
-			"from", txn.From().Hex(),
+			"from", txn.From.Hex(),
 			"to", toAddr,
 			"data", dataHex,
 			"status", receipt.Status,
@@ -701,18 +656,18 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 
 		require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status,
 			"Transaction %d should be successful", i)
-		require.NotEmpty(t, txn.Data(), "Transaction must provide input data")
+		require.NotEmpty(t, txn.Data, "Transaction must provide input data")
 
 		// DEBUG: After transaction 5, check if GasPriceOracle proxy upgraded
 		if i == 5 {
-			implAfterTx5, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, genesis.ImplementationSlot, latestBlock.Number())
+			implAfterTx5, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, genesis.ImplementationSlot, latestBlock.Number)
 			require.NoError(t, err)
 			logger.Info("GasPriceOracle implementation address after transaction 5",
 				"implementation", common.BytesToAddress(implAfterTx5).Hex(),
 				"expected", crypto.CreateAddress(derive.GasPriceOracleArsiaDeployerAddress, 0).Hex())
 
 			// Check storage again
-			slot3After, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(3)), latestBlock.Number())
+			slot3After, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(3)), latestBlock.Number)
 			require.NoError(t, err)
 			logger.Info("slot3 value after transaction 5", "slot3", common.BytesToHash(slot3After).Hex())
 		}
@@ -720,9 +675,9 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 		// DEBUG: Before verifying transaction 7, check slot2 and slot3 value
 		if i == 6 {
 			logger.Info("========== DEBUG: Check storage after transaction 6 ==========")
-			slot2AfterTx6, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(2)), latestBlock.Number())
+			slot2AfterTx6, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(2)), latestBlock.Number)
 			require.NoError(t, err)
-			slot3AfterTx6, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(3)), latestBlock.Number())
+			slot3AfterTx6, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(3)), latestBlock.Number)
 			require.NoError(t, err)
 
 			// Print all non-zero bytes to find where isArsia actually is
@@ -757,7 +712,7 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 				Gas:  100000,
 				Data: isArsiaSelector,
 			}
-			isArsiaResult, err := ethCl.CallContract(context.Background(), isArsiaCallMsg, latestBlock.Number())
+			isArsiaResult, err := ethCl.CallContract(context.Background(), isArsiaCallMsg, latestBlock.Number)
 			if err != nil {
 				logger.Error("isArsia() call failed", "error", err.Error())
 			} else {
@@ -777,7 +732,7 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 				Data: setArsiaData,
 			}
 
-			result, err := ethCl.CallContract(context.Background(), callMsg, latestBlock.Number())
+			result, err := ethCl.CallContract(context.Background(), callMsg, latestBlock.Number)
 			if err != nil {
 				logger.Error("setArsia() simulation call failed",
 					"error", err.Error(),
@@ -791,7 +746,7 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 		// 🔍 DEBUG: After verifying transaction 7, check what slot3 is
 		if i == 7 {
 			logger.Info("========== DEBUG: Check slot3 value after transaction 7 ==========")
-			slot3AfterTx7, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(3)), latestBlock.Number())
+			slot3AfterTx7, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, common.BigToHash(big.NewInt(3)), latestBlock.Number)
 			require.NoError(t, err)
 			logger.Info("slot3 value after transaction 7",
 				"slot3", common.BytesToHash(slot3AfterTx7).Hex(),
@@ -806,7 +761,7 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 	logger.Info("Verify proxy addresses are updated")
 
 	expectedL1BlockAddress := crypto.CreateAddress(derive.L1BlockArsiaDeployerAddress, 0)
-	updatedL1BlockAddress, err := ethCl.StorageAt(context.Background(), predeploys.L1BlockAddr, genesis.ImplementationSlot, latestBlock.Number())
+	updatedL1BlockAddress, err := ethCl.StorageAt(context.Background(), predeploys.L1BlockAddr, genesis.ImplementationSlot, latestBlock.Number)
 	require.NoError(t, err)
 	require.Equal(t, expectedL1BlockAddress, common.BytesToAddress(updatedL1BlockAddress))
 	require.NotEqualf(t, initialL1BlockAddress, updatedL1BlockAddress, "L1Block Proxy address should have been updated")
@@ -816,7 +771,7 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 		"actual", common.BytesToAddress(updatedL1BlockAddress).Hex())
 
 	expectedGasPriceOracleAddress := crypto.CreateAddress(derive.GasPriceOracleArsiaDeployerAddress, 0)
-	updatedGasPriceOracleAddress, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, genesis.ImplementationSlot, latestBlock.Number())
+	updatedGasPriceOracleAddress, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, genesis.ImplementationSlot, latestBlock.Number)
 	require.NoError(t, err)
 	require.Equal(t, expectedGasPriceOracleAddress, common.BytesToAddress(updatedGasPriceOracleAddress))
 	require.NotEqualf(t, initialGasPriceOracleAddress, updatedGasPriceOracleAddress, "GasPriceOracle Proxy address should have been updated")
@@ -826,7 +781,7 @@ func TestArsiaNetworkUpgradeTransactions(gt *testing.T) {
 		"actual", common.BytesToAddress(updatedGasPriceOracleAddress).Hex())
 
 	expectedOperatorFeeVaultAddress := crypto.CreateAddress(derive.OperatorFeeVaultArsiaDeployerAddress, 0)
-	updatedOperatorFeeVaultAddress, err := ethCl.StorageAt(context.Background(), predeploys.OperatorFeeVaultAddr, genesis.ImplementationSlot, latestBlock.Number())
+	updatedOperatorFeeVaultAddress, err := ethCl.StorageAt(context.Background(), predeploys.OperatorFeeVaultAddr, genesis.ImplementationSlot, latestBlock.Number)
 	require.NoError(t, err)
 	require.Equal(t, expectedOperatorFeeVaultAddress, common.BytesToAddress(updatedOperatorFeeVaultAddress))
 	require.NotEqualf(t, initialOperatorFeeVaultAddress, updatedOperatorFeeVaultAddress, "OperatorFeeVault Proxy address should have been updated")

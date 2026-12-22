@@ -77,16 +77,10 @@ func TestChannelOutAddBlock(t *testing.T) {
 	for _, tcase := range channelTypes {
 		t.Run(tcase.Name, func(t *testing.T) {
 			cout := tcase.ChannelOut(t, &rollupCfg)
-			header := &types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(100)}
-			block := types.NewBlockWithHeader(header).WithBody(
-				types.Body{
-					Transactions: []*types.Transaction{
-						types.NewTx(&types.DynamicFeeTx{}),
-					},
-				},
-			)
-			_, err := cout.AddBlock(&rollupCfg, block)
-			require.Error(t, err)
+			tx, err := types.NewTx(&types.DynamicFeeTx{}).MarshalBinary()
+			require.NoError(t, err)
+			payload := &eth.ExecutionPayload{BlockNumber: 1, Transactions: []eth.Data{tx}}
+			_, err = cout.AddBlock(&rollupCfg, payload)
 			require.ErrorIs(t, err, ErrNotDepositTx)
 		})
 	}
@@ -228,9 +222,8 @@ func TestForceCloseTxData(t *testing.T) {
 	}
 }
 
-func TestBlockToBatchValidity(t *testing.T) {
-	block := new(types.Block)
-	_, _, err := BlockToSingularBatch(&rollupCfg, block)
+func TestPayloadToBatchValidity(t *testing.T) {
+	_, _, err := PayloadToSingularBatch(&rollupCfg, &eth.ExecutionPayload{})
 	require.ErrorContains(t, err, "has no transactions")
 }
 

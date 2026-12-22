@@ -1,6 +1,7 @@
 package sysgo
 
 import (
+	"encoding/json"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
 	opforks "github.com/ethereum-optimism/optimism/op-core/forks"
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/inspect"
@@ -55,31 +57,21 @@ func WithForkAtL1Offset(fork forks.Fork, offset uint64) DeployerOption {
 	}
 }
 
-func WithDefaultBPOBlobSchedule(_ devtest.P, _ devkeys.Keys, builder intentbuilder.Builder) {
-	// Once we get the latest changes from op-geth we can change this to
-	// params.DefaultBlobSchedule.
-	builder.L1().WithL1BlobSchedule(&params.BlobScheduleConfig{
-		Cancun: params.DefaultCancunBlobConfig,
-		Osaka:  params.DefaultOsakaBlobConfig,
-		Prague: params.DefaultPragueBlobConfig,
-		BPO1:   params.DefaultBPO1BlobConfig,
-		BPO2:   params.DefaultBPO2BlobConfig,
-		BPO3:   params.DefaultBPO3BlobConfig,
-		BPO4:   params.DefaultBPO4BlobConfig,
-		// BPO5 / Amsterdam (Glamsterdam) — op-geth does not yet expose Default
-		// BlobConfigs for these forks, so we inline the devnet-6 post-BPO2
-		// values used by rde-v4's ethereum-genesis-generator v6.1.2 profile.
-		BPO5: &params.BlobConfig{
-			Target:         14,
-			Max:            21,
-			UpdateFraction: 11684671,
-		},
-		Amsterdam: &params.BlobConfig{
-			Target:         14,
-			Max:            21,
-			UpdateFraction: 11684671,
-		},
-	})
+func WithDefaultBPOBlobSchedule(p devtest.P, _ devkeys.Keys, builder intentbuilder.Builder) {
+	// Copy the linked client's schedule. Legacy geth requires Osaka explicitly.
+	schedule := *params.DefaultBlobSchedule
+	schedule.BPO1 = params.DefaultBPO1BlobConfig
+	schedule.BPO2 = params.DefaultBPO2BlobConfig
+	schedule.BPO3 = params.DefaultBPO3BlobConfig
+	schedule.BPO4 = params.DefaultBPO4BlobConfig
+	// Mantle's devnet uses the BPO2 values for BPO5 and Amsterdam.
+	schedule.BPO5 = params.DefaultBPO2BlobConfig
+	// Legacy geth requires an Amsterdam entry. Upstream geth ignores this
+	// JSON key and uses the last active BPO. Drop this bridge at cutover.
+	extra, err := json.Marshal(map[string]*params.BlobConfig{"amsterdam": schedule.BPO5})
+	p.Require().NoError(err)
+	p.Require().NoError(json.Unmarshal(extra, &schedule))
+	builder.L1().WithL1BlobSchedule(&schedule)
 }
 
 func WithJovianAtGenesis(p devtest.P, _ devkeys.Keys, builder intentbuilder.Builder) {
@@ -236,7 +228,7 @@ type worldBuilder struct {
 	output          *state.State
 	outL1Genesis    *core.Genesis
 	l2Chains        []eth.ChainID
-	outL2Genesis    map[eth.ChainID]*core.Genesis
+	outL2Genesis    map[eth.ChainID]*opgenesis.Genesis
 	outL2RollupCfg  map[eth.ChainID]*rollup.Config
 	outL2Deployment map[eth.ChainID]*L2Deployment
 
@@ -434,14 +426,13 @@ func (wb *worldBuilder) buildL1Genesis() {
 }
 
 func (wb *worldBuilder) buildL2Genesis() {
-	wb.outL2Genesis = make(map[eth.ChainID]*core.Genesis)
+	wb.outL2Genesis = make(map[eth.ChainID]*opgenesis.Genesis)
 	wb.outL2RollupCfg = make(map[eth.ChainID]*rollup.Config)
 	for _, ch := range wb.output.Chains {
 		l2Genesis, l2RollupCfg, err := inspect.GenesisAndRollup(wb.output, ch.ID)
 		wb.require.NoError(err, "need L2 genesis and rollup")
 		id := eth.ChainIDFromBytes32(ch.ID)
-		wb.outL2Genesis[id], err = l2Genesis.ToOpGeth()
-		wb.require.NoError(err, "load test engine genesis")
+		wb.outL2Genesis[id] = l2Genesis
 		wb.outL2RollupCfg[id] = l2RollupCfg
 	}
 }

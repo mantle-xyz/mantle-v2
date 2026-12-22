@@ -17,7 +17,6 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 )
 
@@ -25,35 +24,34 @@ import (
 func TestL1Replica_ActL1RPCFail(gt *testing.T) {
 	t := NewDefaultTesting(gt)
 	dp := e2eutils.MakeDeployParams(t, DefaultRollupTestParams())
-	sd := e2eutils.Setup(t, dp, DefaultAlloc)
+	_, genesis, _ := e2eutils.SetupMantleL1(t, dp, DefaultAlloc)
 	log := testlog.Logger(t, log.LevelDebug)
-	replica := NewL1Replica(t, log, sd.L1Cfg)
+	replica := NewL1Replica(t, log, genesis)
 	t.Cleanup(func() {
 		_ = replica.Close()
 	})
 	// mock an RPC failure
 	replica.ActL1RPCFail(t)
 	// check RPC failure
-	l1Cl, err := sources.NewL1Client(replica.RPCClient(), log, nil, sources.L1ClientDefaultConfig(sd.RollupCfg, false, sources.RPCKindStandard))
-	require.NoError(t, err)
-	_, err = l1Cl.InfoByLabel(t.Ctx(), eth.Unsafe)
+	l1Cl := replica.L1ClientSimple(t)
+	_, err := l1Cl.InfoByLabel(t.Ctx(), eth.Unsafe)
 	require.ErrorContains(t, err, "mock")
 	head, err := l1Cl.InfoByLabel(t.Ctx(), eth.Unsafe)
 	require.NoError(t, err)
-	require.Equal(gt, sd.L1Cfg.ToBlock().Hash(), head.Hash(), "expecting replica to start at genesis")
+	require.Equal(gt, genesis.ToBlock().Hash(), head.Hash(), "expecting replica to start at genesis")
 }
 
 // Test if we can make the replica sync an artificial L1 chain, rewind it, and reorg it
 func TestL1Replica_ActL1Sync(gt *testing.T) {
 	t := NewDefaultTesting(gt)
 	dp := e2eutils.MakeDeployParams(t, DefaultRollupTestParams())
-	sd := e2eutils.Setup(t, dp, DefaultAlloc)
+	_, genesis, _ := e2eutils.SetupMantleL1(t, dp, DefaultAlloc)
 	log := testlog.Logger(t, log.LevelDebug)
-	genesisBlock := sd.L1Cfg.ToBlock()
+	genesisBlock := genesis.ToBlock()
 	consensus := beacon.New(ethash.NewFaker())
 	db := rawdb.NewMemoryDatabase()
 	tdb := triedb.NewDatabase(db, &triedb.Config{HashDB: hashdb.Defaults})
-	sd.L1Cfg.MustCommit(db, tdb)
+	genesis.MustCommit(db, tdb)
 
 	gen := func(s string) func(n int, g *core.BlockGen) {
 		return func(n int, g *core.BlockGen) {
@@ -63,9 +61,9 @@ func TestL1Replica_ActL1Sync(gt *testing.T) {
 		}
 	}
 
-	chainA, _ := core.GenerateChain(sd.L1Cfg.Config, genesisBlock, consensus, db, 10, gen("A"))
+	chainA, _ := core.GenerateChain(genesis.Config, genesisBlock, consensus, db, 10, gen("A"))
 	chainA = append(append([]*types.Block{}, genesisBlock), chainA...)
-	chainB, _ := core.GenerateChain(sd.L1Cfg.Config, chainA[3], consensus, db, 10, gen("B"))
+	chainB, _ := core.GenerateChain(genesis.Config, chainA[3], consensus, db, 10, gen("B"))
 	chainB = append(append([]*types.Block{}, chainA[:4]...), chainB...)
 	require.NotEqual(t, chainA[9], chainB[9], "need different chains")
 	canonL1 := func(blocks []*types.Block) func(num uint64) *types.Block {
@@ -78,7 +76,7 @@ func TestL1Replica_ActL1Sync(gt *testing.T) {
 	}
 
 	// Enough setup, create the test actor and run the actual actions
-	replica1 := NewL1Replica(t, log, sd.L1Cfg)
+	replica1 := NewL1Replica(t, log, genesis)
 	t.Cleanup(func() {
 		_ = replica1.Close()
 	})
@@ -99,7 +97,7 @@ func TestL1Replica_ActL1Sync(gt *testing.T) {
 	require.Equal(t, replica1.l1Chain.CurrentBlock().Hash(), chainB[len(chainB)-1].Hash(), "sync replica1 to head of chain B")
 
 	// Adding and syncing a new replica
-	replica2 := NewL1Replica(t, log, sd.L1Cfg)
+	replica2 := NewL1Replica(t, log, genesis)
 	t.Cleanup(func() {
 		_ = replica2.Close()
 	})

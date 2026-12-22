@@ -19,17 +19,20 @@ func TestSyncTesterHardforks(gt *testing.T) {
 	ctx := t.Ctx()
 
 	// Check the L2CL passed configured hardforks
-	arsiaTime := sys.L2Chain.Escape().ChainConfig().MantleArsiaTime
+	cfg := sys.L2Chain.Escape().RollupConfig()
+	arsiaTime := cfg.MantleArsiaTime
 	require.NotNil(arsiaTime, "arsia must be activated")
 
-	// Hardforks will be activated from Skadi to Arsia, 2 hardforks with 6 second time delta between.
-	// 6 * 2 = 12s, so we need at least 6 (12 / 2 + 1) L2 blocks with block time 2 to make the CL experience scheduled hardforks.
-	targetNum := 6
+	// Wait for a block strictly after activation even if the fork is at genesis.
+	forkBlock, err := cfg.TargetBlockNumber(*arsiaTime)
+	require.NoError(err)
+	targetNum := forkBlock + 1
+	attempts := int(targetNum-cfg.Genesis.L2.Number) + 10
 
 	// Unsafe advancement: NewPayload -> ForkchoiceUpdated(no attr)
 	dsl.CheckAll(t,
-		sys.L2CL.AdvancedFn(types.LocalUnsafe, uint64(targetNum), targetNum+10),
-		sys.L2CL2.AdvancedFn(types.LocalUnsafe, uint64(targetNum), targetNum+10),
+		sys.L2CL.ReachedFn(types.LocalUnsafe, targetNum, attempts),
+		sys.L2CL2.ReachedFn(types.LocalUnsafe, targetNum, attempts),
 	)
 
 	current := sys.L2CL2.HeadBlockRef(types.LocalUnsafe)

@@ -85,13 +85,13 @@ func ReorgCacheCleanup(gt *testing.T, isSpanBatch bool, useBlobs bool) {
 		}
 	}
 	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, batcherCfg,
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Setup Alice for L2 transactions
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)

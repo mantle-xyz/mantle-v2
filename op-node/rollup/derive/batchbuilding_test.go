@@ -1,6 +1,7 @@
 package derive_test
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -12,8 +13,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
-	"github.com/ethereum-optimism/optimism/op-service/testutils/opgethtest"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
@@ -106,38 +105,29 @@ func channelOutByType(b *testing.B, batchType uint, cd compressorDetails) (deriv
 	return nil, fmt.Errorf("unsupported batch type: %d", batchType)
 }
 
-func randomBlock(cfg *rollup.Config, rng *rand.Rand, txCount int, timestamp uint64) (*types.Block, error) {
+func randomPayload(cfg *rollup.Config, rng *rand.Rand, txCount int, timestamp uint64) (*eth.ExecutionPayload, error) {
 	batch := derive.RandomSingularBatch(rng, txCount, cfg.L2ChainID)
 	batch.Timestamp = timestamp
-	return singularBatchToBlock(cfg, batch)
+	return singularBatchToPayload(cfg, batch)
 }
 
-// singularBatchToBlock converts a singular batch to a block for use in the benchmarks. This function
+// singularBatchToPayload converts a singular batch to a payload for use in the benchmarks. This function
 // should only be used for testing purposes, as the batch input doesn't contain the necessary information
 // to build the full block (only non-deposit transactions and a subset of header fields are populated).
-func singularBatchToBlock(rollupCfg *rollup.Config, batch *derive.SingularBatch) (*types.Block, error) {
-	l1InfoTx, err := derive.L1InfoDeposit(rollupCfg, params.MergedTestChainConfig, eth.SystemConfig{}, 0, &testutils.MockBlockInfo{
-		InfoNum:  uint64(batch.EpochNum),
-		InfoHash: batch.EpochHash,
+func singularBatchToPayload(rollupCfg *rollup.Config, batch *derive.SingularBatch) (*eth.ExecutionPayload, error) {
+	l1InfoTx, err := derive.L1InfoDepositBytes(rollupCfg, params.MergedTestChainConfig, eth.SystemConfig{}, 0, &testutils.MockBlockInfo{
+		InfoNum:     uint64(batch.EpochNum),
+		InfoHash:    batch.EpochHash,
+		InfoBaseFee: big.NewInt(params.InitialBaseFee),
 	}, batch.Timestamp)
 	if err != nil {
 		return nil, fmt.Errorf("could not build L1 Info transaction: %w", err)
 	}
-	txs := []*types.Transaction{opgethtest.Deposit(l1InfoTx)}
-	for i, opaqueTx := range batch.Transactions {
-		var tx types.Transaction
-		err = tx.UnmarshalBinary(opaqueTx)
-		if err != nil {
-			return nil, fmt.Errorf("could not decode tx %d: %w", i, err)
-		}
-		txs = append(txs, &tx)
-	}
-	return types.NewBlockWithHeader(&types.Header{
-		ParentHash: batch.ParentHash,
-		Time:       batch.Timestamp,
-	}).WithBody(types.Body{
-		Transactions: txs,
-	}), nil
+	return &eth.ExecutionPayload{
+		ParentHash:   batch.ParentHash,
+		Timestamp:    eth.Uint64Quantity(batch.Timestamp),
+		Transactions: append([]eth.Data{l1InfoTx}, batch.Transactions...),
+	}, nil
 }
 
 // a test case for the benchmark controls the number of batches and transactions per batch,
@@ -197,13 +187,13 @@ func BenchmarkFinalBatchChannelOut(b *testing.B) {
 		cfg := &rollup.Config{L2ChainID: big.NewInt(333)}
 		rng := rand.New(rand.NewSource(0x543331))
 		// pre-generate batches to keep the benchmark from including the random generation
-		blocks := make([]*types.Block, tc.BatchCount)
+		blocks := make([]*eth.ExecutionPayload, tc.BatchCount)
 		t := time.Now()
 		for i := 0; i < tc.BatchCount; i++ {
 			// set the timestamp to increase with each batch
 			// to leverage optimizations in the Batch Linked List
 			var err error
-			blocks[i], err = randomBlock(cfg, rng, tc.txPerBatch, uint64(t.Add(time.Duration(i)*time.Second).Unix()))
+			blocks[i], err = randomPayload(cfg, rng, tc.txPerBatch, uint64(t.Add(time.Duration(i)*time.Second).Unix()))
 			require.NoError(b, err)
 		}
 		b.Run(tc.String(), func(b *testing.B) {
@@ -259,33 +249,33 @@ func BenchmarkIncremental(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		done := false
-		for base := 0; !done; base += tc.BatchCount {
+		// The channel spans sub-benchmarks, so timestamps must keep increasing across them.
+		var timestamp uint64
+		for base := 0; ; base += tc.BatchCount {
+			// Stop if the benchmark filter skips this range or the channel fills up.
+			more := false
 			rangeName := fmt.Sprintf("Incremental %s: %d-%d", tc.String(), base, base+tc.BatchCount)
 			b.Run(rangeName, func(b *testing.B) {
 				b.StopTimer()
-				// prepare the batches
-				t := time.Now()
-				blocks := make([]*types.Block, tc.BatchCount)
+				blocks := make([]*eth.ExecutionPayload, tc.BatchCount)
 				for i := 0; i < tc.BatchCount; i++ {
-					// set the timestamp to increase with each batch
-					// to leverage optimizations in the Batch Linked List
-					t = t.Add(time.Second)
-					blocks[i], err = randomBlock(cfg, rng, tc.txPerBatch, uint64(t.Unix()))
-					if err != nil {
-						done = true
-						return
-					}
+					timestamp++
+					blocks[i], err = randomPayload(cfg, rng, tc.txPerBatch, timestamp)
+					require.NoError(b, err)
 				}
 				b.StartTimer()
-				for i := 0; i < tc.BatchCount; i++ {
-					_, err := cout.AddBlock(cfg, blocks[i])
-					if err != nil {
-						done = true
+				for _, block := range blocks {
+					_, err := cout.AddBlock(cfg, block)
+					if errors.Is(err, derive.ErrCompressorFull) || errors.Is(err, derive.ErrTooManyRLPBytes) {
 						return
 					}
+					require.NoError(b, err)
 				}
+				more = true
 			})
+			if !more {
+				break
+			}
 		}
 	}
 }
@@ -326,13 +316,13 @@ func BenchmarkAllBatchesChannelOut(b *testing.B) {
 		cfg := &rollup.Config{L2ChainID: big.NewInt(333)}
 		rng := rand.New(rand.NewSource(0x543331))
 		// pre-generate batches to keep the benchmark from including the random generation
-		blocks := make([]*types.Block, tc.BatchCount)
+		blocks := make([]*eth.ExecutionPayload, tc.BatchCount)
 		t := time.Now()
 		for i := 0; i < tc.BatchCount; i++ {
 			// set the timestamp to increase with each batch
 			// to leverage optimizations in the Batch Linked List
 			var err error
-			blocks[i], err = randomBlock(cfg, rng, tc.txPerBatch, uint64(t.Add(time.Duration(i)*time.Second).Unix()))
+			blocks[i], err = randomPayload(cfg, rng, tc.txPerBatch, uint64(t.Add(time.Duration(i)*time.Second).Unix()))
 			require.NoError(b, err)
 		}
 		b.Run(tc.String(), func(b *testing.B) {

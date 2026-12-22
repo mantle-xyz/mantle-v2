@@ -110,11 +110,11 @@ func (b *MantleBridge) WithdrawalDelay() time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-func (b *MantleBridge) L1GasCost(rcpt *types.Receipt) eth.ETH {
+func (b *MantleBridge) L1GasCost(rcpt *optypes.Receipt) eth.ETH {
 	return b.standard.gasCost(rcpt, b.l1Client.EthClient())
 }
 
-func (b *MantleBridge) L2GasCost(rcpt *types.Receipt) eth.ETH {
+func (b *MantleBridge) L2GasCost(rcpt *optypes.Receipt) eth.ETH {
 	var blockTimestamp *uint64
 	if hasOperatorFee(rcpt) {
 		blockTimestamp = b.standard.receiptTimestamp(rcpt, b.l2Client)
@@ -223,7 +223,7 @@ func (b *MantleBridge) forOutputPublished(l2BlockNumber *big.Int) mantleL2Output
 
 type MantleDeposit struct {
 	bridge    *MantleBridge
-	l1Receipt *types.Receipt
+	l1Receipt *optypes.Receipt
 }
 
 func (d MantleDeposit) GasCost() eth.ETH {
@@ -352,10 +352,10 @@ type mantleProvenWithdrawalParameters struct {
 type MantleWithdrawal struct {
 	commonImpl
 	bridge          *MantleBridge
-	initReceipt     *types.Receipt
+	initReceipt     *optypes.Receipt
 	proveParams     mantleProvenWithdrawalParameters
-	proveReceipt    *types.Receipt
-	finalizeReceipt *types.Receipt
+	proveReceipt    *optypes.Receipt
+	finalizeReceipt *optypes.Receipt
 }
 
 func (w *MantleWithdrawal) InitiateGasCost() eth.ETH {
@@ -472,7 +472,7 @@ func (w *MantleWithdrawal) proveWithdrawalParametersForEvent(ev *mantleMessagePa
 	}
 }
 
-func (b *MantleBridge) parseMessagePassed(receipt *types.Receipt) (*mantleMessagePassed, error) {
+func (b *MantleBridge) parseMessagePassed(receipt *optypes.Receipt) (*mantleMessagePassed, error) {
 	event, ok := b.messagePasserABI.Events["MessagePassed"]
 	if !ok {
 		return nil, fmt.Errorf("MessagePassed event not in ABI")

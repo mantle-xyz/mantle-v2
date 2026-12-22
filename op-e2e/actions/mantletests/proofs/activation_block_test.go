@@ -91,7 +91,7 @@ func testActivationBlockTxOmission(gt *testing.T, testCfg *helpers.TestCfg[activ
 	engine.ActL2IncludeTx(env.Alice.Address())
 	sequencer.ActL2EndBlock(t)
 
-	actHeader := engine.L2Chain().CurrentHeader()
+	actHeader := engine.LatestHeader(t)
 	// For Mantle forks, use the Mantle-specific activation check
 	// because OP Stack forks (Canyon, Delta, etc.) are mapped to MantleArsia
 	//isMantleArsiaActivation := rollupCfg.IsMantleArsiaActivationBlock(actHeader.Time)
@@ -106,8 +106,9 @@ func testActivationBlockTxOmission(gt *testing.T, testCfg *helpers.TestCfg[activ
 		t.Fatalf("unsupported fork: %s", tcfg.fork)
 	}
 	require.True(t, isMantleForkActivation, "this block should be the MantleArsia activation block")
-	actBlock := engine.L2Chain().GetBlockByHash(actHeader.Hash())
-	require.Len(t, actBlock.Transactions(), tcfg.numUpgradeTxs+1, "activation block contains unexpected txs")
+	actBlock, err := engine.SourceClient().PayloadByHash(t.Ctx(), actHeader.Hash())
+	require.NoError(t, err)
+	require.Len(t, actBlock.ExecutionPayload.Transactions, tcfg.numUpgradeTxs+1, "activation block contains unexpected txs")
 
 	batcher := env.Batcher
 	t.Logf("=== Batcher Submit Time ===")
@@ -120,9 +121,10 @@ func testActivationBlockTxOmission(gt *testing.T, testCfg *helpers.TestCfg[activ
 		batcher.ActL2BatchBuffer(t)
 	}
 	batcher.ActL2BatchBuffer(t,
-		actionsHelpers.WithBlockModifier(func(block *types.Block) *types.Block {
+		actionsHelpers.WithBlockModifier(func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
 			// inject user tx into activation batch
-			return block.WithBody(types.Body{Transactions: append(block.Transactions(), tx)})
+			block.Transactions = append(block.Transactions, actionsHelpers.EncodeTx(t, tx))
+			return block
 		}))
 
 	batcher.ActL2ChannelClose(t)
@@ -137,8 +139,8 @@ func testActivationBlockTxOmission(gt *testing.T, testCfg *helpers.TestCfg[activ
 	recs := env.Logs.FindLogs(testlog.NewMessageFilter("dropping batch with user transactions in fork activation block"))
 	require.Len(t, recs, 1)
 
-	l2SafeHead := engine.L2Chain().CurrentSafeBlock()
-	preActHeader := engine.L2Chain().GetHeaderByHash(actHeader.ParentHash)
+	l2SafeHead := engine.SafeHeader(t)
+	preActHeader := engine.HeaderByHash(t, actHeader.ParentHash)
 	require.Equal(t, eth.HeaderBlockID(preActHeader), eth.HeaderBlockID(l2SafeHead), "derivation only reaches pre-upgrade block")
 
 	//env.RunFaultProofProgramFromGenesis(t, l2SafeHead.Number.Uint64(), testCfg.CheckResult, testCfg.InputParams...)

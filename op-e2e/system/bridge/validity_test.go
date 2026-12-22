@@ -136,7 +136,7 @@ func TestMixedDepositValidity(t *testing.T) {
 
 		// Obtain the transactor's starting balance on L2.
 		ctx, cancel = context.WithTimeout(context.Background(), txTimeoutDuration)
-		startL2Balance, err := l2Verif.BalanceAt(ctx, testAccount.L2Opts.From, nil)
+		startL2Balance, err := helpers.BVMETHBalance(ctx, l2Verif, testAccount.L2Opts.From)
 		cancel()
 		require.NoError(t, err)
 
@@ -169,17 +169,24 @@ func TestMixedDepositValidity(t *testing.T) {
 
 		// Determine the transactor to receive the deposit
 		receiverIndex := randomProvider.Int() % len(transactors)
+		// A self-deposit does not transfer BVM_ETH. Use another account
+		// for the insufficient-balance case so the transfer is attempted.
+		if !validTransfer && receiverIndex == transactorIndex {
+			receiverIndex = (receiverIndex + 1) % len(transactors)
+		}
 		receiver := transactors[receiverIndex]
 		toAddr := receiver.Account.L2Opts.From
 
 		// Create our L1 deposit transaction and send it.
 		mintAmount := big.NewInt(randomProvider.Int63() % 9_000_000)
 		transactor.Account.L1Opts.Value = mintAmount
+		// The L2 sender receives the ETH mint before the transfer is attempted.
+		available := new(big.Int).Add(transactor.ExpectedL2Balance, mintAmount)
 		var transferValue *big.Int
 		if validTransfer {
-			transferValue = new(big.Int).Div(transactor.ExpectedL2Balance, common.Big3) // send 1/3 our balance which should succeed.
+			transferValue = new(big.Int).Div(available, common.Big3)
 		} else {
-			transferValue = new(big.Int).Mul(common.Big2, transactor.ExpectedL2Balance) // trigger a revert by trying to transfer our current balance * 2
+			transferValue = new(big.Int).Add(available, common.Big1)
 		}
 		helpers.SendDepositTx(t, cfg, l1Client, l2Verif, transactor.Account.L1Opts, func(l2Opts *helpers.DepositTxOpts) {
 			l2Opts.GasLimit = 100_000
@@ -219,7 +226,7 @@ func TestMixedDepositValidity(t *testing.T) {
 
 		// Obtain the L2 sequencer account balance
 		ctx, cancel = context.WithTimeout(context.Background(), txTimeoutDuration)
-		endL2SeqBalance, err := l2Seq.BalanceAt(ctx, transactor.Account.L2Opts.From, nil)
+		endL2SeqBalance, err := helpers.BVMETHBalance(ctx, l2Seq, transactor.Account.L2Opts.From)
 		cancel()
 		require.NoError(t, err)
 
@@ -231,7 +238,7 @@ func TestMixedDepositValidity(t *testing.T) {
 
 		// Obtain the L2 verifier account balance
 		ctx, cancel = context.WithTimeout(context.Background(), txTimeoutDuration)
-		endL2VerifBalance, err := l2Verif.BalanceAt(ctx, transactor.Account.L2Opts.From, nil)
+		endL2VerifBalance, err := helpers.BVMETHBalance(ctx, l2Verif, transactor.Account.L2Opts.From)
 		cancel()
 		require.NoError(t, err)
 

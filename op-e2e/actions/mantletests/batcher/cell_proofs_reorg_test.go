@@ -50,7 +50,7 @@ func TestBlobWithCellProofsReorg(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		DataAvailabilityType: batcherFlags.BlobsType,
 		EnableCellProofs:     true, // Enable 128 cell proofs per blob (PeerDAS/EIP-7594)
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build L1 block
 	miner.ActEmptyBlock(t)

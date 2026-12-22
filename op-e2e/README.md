@@ -31,8 +31,10 @@ make test-ws
 - `op-e2e/system`: integration tests with a L1 miner and a L2 with sequencer, verifier, batcher and proposer.
   These tests do run each service almost fully, including parallel background jobs and real system clock.
   These tests focus less on the onchain state-transition aspects, and more on the offchain integration aspects.
-- `op-e2e/opgeth`: integration tests between test-mocks and op-geth execution-engine.
-  - also includes upgrade-tests to ensure testing of op-stack Go components around a network upgrade.
+- [Engine API tests](#mantle-reth) check Mantle deposits, precompiles and Arsia fees on a full node.
+
+System tests use Mantle Reth for L2. Set `OP_RETH_EXEC_PATH` or put `op-reth` on your PATH.
+For multi-chain interop coverage, see [the acceptance tests](../op-acceptance-tests/tests/interop/).
 
 ### Generating Binding
 
@@ -76,10 +78,56 @@ This may result in lag or even stalled services.
 Improvements, as described in the [test infra draft design-doc],
 are in active development, to make test execution more reliable.
 
-### `op-e2e/opgeth`
+### Mantle Reth
 
-Integration-testing with op-geth, to cover engine behavior, without setting up a full test environment.
-These tests are limited in scope, and may be changed at a later stage, to support alternative EL implementations.
+Set `OP_RETH_EXEC_PATH` or put `op-reth` on PATH. Run `go test ./e2eutils/engineapi/test`
+from this directory to exercise Limb and Arsia with isolated nodes and fixed transaction lists.
+
+Each L2 action engine starts a private node with a temporary database. The action
+client selects transactions by sender and nonce, disables automatic pool inclusion,
+and requests a payload with the exact list. Queries for remaining gas use the
+executed payload. Adding a transaction invalidates the cached result. Actions can
+inspect receipts after sealing, but cannot read an intermediate state.
+
+The action client checks signatures and the returned transaction list to model
+synchronous rejection of invalid derived batches. A real node may instead fail
+asynchronously or omit a transaction. A missing payload ID alone does not prove
+that a batch is invalid. Use the unwrapped Engine RPC tests to check node behavior.
+
+Run the following from `op-e2e` with `OP_RETH_EXEC_PATH` set. The verifier in
+`TestMantleRethInvalidBatch` sends derived attributes directly to Reth. On Arsia,
+the replacement block must drop **all** user transactions, and the next valid
+block must become safe. Both cases fail on `mantle-v1.7.0`. A bad signature stalls
+the safe head, and an insufficient balance leaves the other user transaction in
+the block. Run this check explicitly when qualifying a Reth build.
+
+```sh
+OP_E2E_RETH_INVALID_BATCH=true go test -count=1 -run '^TestMantleRethInvalidBatch$' ./actions/mantletests/proofs
+```
+
+Set `KONA_HOST_PATH` to the absolute path of `kona-host` to run the native proof
+tests. `TestMantleKonaChildClaim` submits block 1 to L1 and checks the derived
+output root. The negative case flips one bit and verifies the block number,
+claimed root and computed root in the host's rejection log.
+
+```sh
+go test -count=1 -run '^TestMantleKona(Genesis|Child)Claim$' ./actions/mantletests/proofs
+```
+
+`TestMantleRethEngineAPI` runs the Engine RPC cases and checks two Reth-specific
+failure modes. A bad block hash returns `INVALID` from `newPayload`. A required deposit
+above the block gas limit starts an asynchronous build, then `getPayload` returns
+`-38001`. Lowering the gas on the same deposit allows the block to be imported.
+
+A separate check on Mantle Reth `mantle-v1.7.0` found that a block gas limit of
+`2^63` passed `newPayload` on both forks. The action fixture rejects this limit
+at forkchoice update. Keep its rejection test until the execution team confirms
+the expected limit and validation stage.
+
+`TestMantleRethActionGenesis` checks deposits, precompiles and state proofs.
+On Arsia it also checks the deployed GasPriceOracle against the Go fee calculation.
+Run `go test ../op-core/fees` for the FastLZ and Fjord vectors. With cgo enabled,
+the same compression vectors also run against the C reference implementation.
 
 ## Product
 

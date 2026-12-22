@@ -6,18 +6,18 @@ import (
 	"testing"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
-	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/mantlebindings"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum-optimism/optimism/op-service/testlog"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
+
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
@@ -124,7 +124,7 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			env.Alice.L2.ActMakeTx(t)
 			env.Engine.ActL2IncludeTx(env.Alice.Address())(t)
 			env.Sequencer.ActL2EndBlock(t)
-			r := env.Alice.L2.LastTxReceipt(t)
+			r := env.Alice.L2.LastL2TxReceipt(t)
 			require.Equal(t, types.ReceiptStatusSuccessful, r.Status, "tx unsuccessful")
 		}
 
@@ -160,7 +160,8 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 		var sequencerFeeVaultInitialBalance *big.Int
 		var operatorFeeVaultInitialBalance *big.Int
 
-		var receipt *types.Receipt
+		var receipt *optypes.Receipt
+		var shortFunded common.Address
 
 		switch testCfg.Custom {
 		case NormalTx, IsthmusTransitionBlock:
@@ -253,11 +254,11 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 
 		case StateRefund:
 			setStorageInUpdateContractTo(1)
-			rSet := env.Alice.L2.LastTxReceipt(t)
+			rSet := env.Alice.L2.LastL2TxReceipt(t)
 			require.Equal(t, uint64(43696), rSet.GasUsed)
 			aliceInitialBalance, l1FeeVaultInitialBalance, baseFeeVaultInitialBalance, sequencerFeeVaultInitialBalance, operatorFeeVaultInitialBalance = getCurrentBalances()
 			setStorageInUpdateContractTo(0)
-			rUnset := env.Alice.L2.LastTxReceipt(t)
+			rUnset := env.Alice.L2.LastL2TxReceipt(t)
 			// we assert on the exact gas used to show that a refund is happening
 			require.Equal(t, uint64(21784), rUnset.GasUsed)
 
@@ -354,7 +355,7 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			require.NoError(t, err, "Could not reconstruct L2 Deposit")
 
 			// Get L2 receipt
-			receipt, err = env.Engine.EthClient().TransactionReceipt(t.Ctx(), reconstructedDep.Hash())
+			receipt, err = sources.FetchL2Receipt(t.Ctx(), env.Engine.SourceClient().RPC(), reconstructedDep.Hash())
 			require.NoError(t, err)
 			require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
 			aliceInitialBalance, l1FeeVaultInitialBalance, baseFeeVaultInitialBalance, sequencerFeeVaultInitialBalance, operatorFeeVaultInitialBalance = getCurrentBalances()
@@ -405,40 +406,20 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			require.NoError(t, err, "Could not reconstruct L2 Deposit")
 
 			// Get L2 receipt
-			receipt = env.Alice.L2.CheckReceipt(t, true, reconstructedDep.Hash())
+			receipt, err = sources.FetchL2Receipt(t.Ctx(), env.Engine.SourceClient().RPC(), reconstructedDep.Hash())
+			require.NoError(t, err)
+			require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
 			require.NotNil(t, receipt, "L2 deposit receipt should exist")
 		case NotEnoughFundsInBatchMissingOpFee:
 			pkey, err := crypto.GenerateKey()
 			require.NoError(t, err)
 			address := crypto.PubkeyToAddress(pkey.PublicKey)
 
-			// Send `address` just enough ETH to cover the gas costs of the transaction, sans the operator fee.
-			// Since we're just doing a simple call to `Bob`, that should be 21000 gas at the current gas price
-			// plus the L1 data fee.
-
-			// Craft a transaction from Alice -> Bob (just to compute L1 cost, not to send.)
-			env.Alice.L2.ActResetTxOpts(t)
-			env.Alice.L2.ActSetTxToAddr(&env.Dp.Addresses.Bob)(t)
-			tx := env.Alice.L2.MakeTransaction(t)
-
-			rlp, err := tx.MarshalBinary()
-			require.NoError(t, err, "failed to RLP encode transaction")
-
-			unsafeHeader := env.Engine.L2Chain().CurrentHeader()
-			unsafeBlock := env.Engine.L2Chain().GetBlockByHash(unsafeHeader.Hash())
-			nextBaseFee := eip1559.CalcBaseFee(
-				env.Sd.L2Cfg.Config,
-				unsafeHeader,
-			)
-
-			l1BlockInfo, err := derive.L1BlockInfoFromBytes(env.Sd.RollupCfg, unsafeHeader.Time, unsafeBlock.Transactions()[0].Data())
-			require.NoError(t, err)
-
-			daCost := fjordL1Cost(l1BlockInfo, fees.NewRollupCostData(rlp))
-			// Calculate gas fee only (baseFee * gasLimit), excluding L1 data fee
-			// Note: L1Fee is 0 in Mantle after certain upgrades, so we only need gas fee
-			// to test that the address has enough for gas but not for gas + operator fee
-			gasFeeOnly := new(big.Int).Mul(nextBaseFee, big.NewInt(int64(params.TxGas)))
+			// Equal fee and tip caps fix the gas price of the re-signed transfer.
+			// Fund only its execution gas, leaving nothing for the operator fee.
+			shortFunded = address
+			gasPrice := new(big.Int).Add(env.Engine.LatestHeader(t).BaseFee, big.NewInt(2*params.GWei))
+			gasFeeOnly := new(big.Int).Mul(gasPrice, new(big.Int).SetUint64(params.TxGas))
 
 			// Include an L2 tx, from Bob -> mock signer
 			// Send only enough to cover gas fee, not operator fee
@@ -455,43 +436,16 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			// Ensure the mock signer received the funds
 			require.Equal(t, gasFeeOnly, balanceAt(address))
 
-			// DEBUG: Log the expected fee and address balance
-			t.Logf("DEBUG: nextBaseFee = %v", nextBaseFee)
-			t.Logf("DEBUG: daCost (L1 data fee from fjordL1Cost, without tokenRatio) = %v", daCost)
-			t.Logf("DEBUG: l1BlockInfo.BaseFee = %v", l1BlockInfo.BaseFee)
-			t.Logf("DEBUG: l1BlockInfo.BlobBaseFee = %v", l1BlockInfo.BlobBaseFee)
-			t.Logf("DEBUG: l1BlockInfo.BaseFeeScalar = %v", l1BlockInfo.BaseFeeScalar)
-			t.Logf("DEBUG: l1BlockInfo.BlobBaseFeeScalar = %v", l1BlockInfo.BlobBaseFeeScalar)
-			// Check tokenRatio from state - this is the key for L1Fee calculation
-			tokenRatioFromState := env.Engine.L2Chain().CurrentBlock().BaseFee
-			statedb, _ := env.Engine.L2Chain().StateAt(env.Engine.L2Chain().CurrentBlock())
-			if statedb != nil {
-				tokenRatioSlot := statedb.GetState(common.HexToAddress("0x420000000000000000000000000000000000000F"), common.Hash{})
-				t.Logf("DEBUG: tokenRatio from GasPriceOracle state (slot 0) = %v", tokenRatioSlot.Big())
-			}
-			_ = tokenRatioFromState
-			t.Logf("DEBUG: gas fee only (nextBaseFee * TxGas) = %v", gasFeeOnly)
-			t.Logf("DEBUG: address = %v", address)
-			t.Logf("DEBUG: address balance after Bob's transfer = %v", balanceAt(address))
-			t.Logf("DEBUG: testOperatorFeeConstant = %v", testOperatorFeeConstant)
-			t.Logf("DEBUG: testOperatorFeeScalar = %v", testOperatorFeeScalar)
-			expectedTotalCost := new(big.Int).Add(gasFeeOnly, new(big.Int).SetUint64(testOperatorFeeConstant))
-			t.Logf("DEBUG: expected total cost with operator fee = %v", expectedTotalCost)
-
 			// Buffer the L2 block we just included
 			env.Batcher.ActL2BatchBuffer(t)
 
 			aliceInitialBalance, l1FeeVaultInitialBalance, baseFeeVaultInitialBalance, sequencerFeeVaultInitialBalance, operatorFeeVaultInitialBalance = getCurrentBalances()
 
-			// Craft a transaction from Alice -> Bob
-			// Use the same gas price as used in expectedFeePreIsthmus calculation,
-			// so that when re-signed by `address`, the total cost (gas + operator fee)
-			// exceeds the balance that `address` received.
 			env.Alice.L2.ActResetTxOpts(t)
 			env.Alice.L2.ActSetTxToAddr(&env.Dp.Addresses.Bob)(t)
 			env.Alice.L2.ActSetTxGasLimit(params.TxGas)(t)
-			env.Alice.L2.ActSetGasFeeCap(nextBaseFee)(t)
-			env.Alice.L2.ActSetGasTipCap(nextBaseFee)(t)
+			env.Alice.L2.ActSetGasFeeCap(gasPrice)(t)
+			env.Alice.L2.ActSetGasTipCap(gasPrice)(t)
 			env.Alice.L2.ActMakeTx(t)
 
 			// Include an L2 tx, from Alice -> Bob
@@ -500,24 +454,25 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 			env.Sequencer.ActL2EndBlock(t)
 			env.Alice.L2.ActCheckReceiptStatusOfLastTx(true)(t)
 
-			// Instruct the batcher to submit a faulty channel, with Alice's tx re-signed by a new private key.
-			// This key will have 0 balance.
-			env.Batcher.ActL2BatchBuffer(t, actionsHelpers.WithBlockModifier(func(block *types.Block) *types.Block {
-				txs := block.Transactions()
+			receipt = env.Alice.L2.LastL2TxReceipt(t)
+			require.Equal(t, params.TxGas, receipt.GasUsed)
+			require.Equal(t, gasPrice, receipt.EffectiveGasPrice)
+
+			// Re-sign with the account funded for execution gas alone.
+			env.Batcher.ActL2BatchBuffer(t, actionsHelpers.WithBlockModifier(func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
+				indexes := actionsHelpers.PayloadUserTxIndexes(block)
 
 				// Skip over any L2 blocks that don't contain user-space txs.
-				if len(txs) == 1 {
+				if len(indexes) == 0 {
 					return block
 				}
 
-				// Re-sign Alice's tx with a random key.
-				require.NoError(t, err, "error generating random private key")
-				signer := types.LatestSigner(env.Sd.L2Cfg.Config)
-				newSignedTx, err := types.SignTx(txs[1], signer, pkey)
+				signer := types.LatestSignerForChainID(env.Sd.L2Cfg.Config.ChainID)
+				newSignedTx, err := types.SignTx(actionsHelpers.DecodePayloadTx(t, block, indexes[0]), signer, pkey)
 				require.NoError(t, err, "error re-signing Alice's transaction")
 
 				// Replace Alice's tx with the re-signed one.
-				txs[1] = newSignedTx
+				block.Transactions[indexes[0]] = actionsHelpers.EncodeTx(t, newSignedTx)
 				return block
 			}))
 			env.Batcher.ActL2ChannelClose(t)
@@ -530,10 +485,10 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 		}
 
 		aliceFinalBalance, l1FeeVaultFinalBalance, baseFeeVaultFinalBalance, sequencerFeeVaultFinalBalance, operatorFeeVaultFinalBalance := getCurrentBalances()
-		l2UnsafeHead := env.Engine.L2Chain().CurrentHeader()
+		l2UnsafeHead := env.Engine.LatestHeader(t)
 
 		if receipt == nil {
-			receipt = env.Alice.L2.LastTxReceipt(t)
+			receipt = env.Alice.L2.LastL2TxReceipt(t)
 		}
 
 		// Determine if we should expect operator fee based on:
@@ -629,64 +584,30 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 		env.Sequencer.ActL1HeadSignal(t)
 		env.Sequencer.ActL2PipelineFull(t)
 
-		l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+		l2SafeHead := env.Engine.SafeHeader(t)
 
 		if testCfg.Custom == NotEnoughFundsInBatchMissingOpFee {
-			// DEBUG: Log derivation results
-			t.Logf("DEBUG: l2UnsafeHead = %v (number: %v)", eth.HeaderBlockID(l2UnsafeHead), l2UnsafeHead.Number)
-			t.Logf("DEBUG: l2SafeHead = %v (number: %v)", eth.HeaderBlockID(l2SafeHead), l2SafeHead.Number)
+			safePayload, err := env.Engine.SourceClient().PayloadByHash(t.Ctx(), l2SafeHead.Hash())
+			require.NoError(t, err)
 
-			safeHeadBlock := env.Engine.L2Chain().GetBlockByHash(l2SafeHead.Hash())
-			t.Logf("DEBUG: safeHeadBlock tx count = %d", len(safeHeadBlock.Transactions()))
-			signer := types.LatestSigner(env.Sd.L2Cfg.Config)
-			for i, tx := range safeHeadBlock.Transactions() {
-				sender, _ := types.Sender(signer, tx)
-				t.Logf("DEBUG: safeHeadBlock tx[%d] hash=%v, type=%v, sender=%v, gasPrice=%v, gasLimit=%v, value=%v",
-					i, tx.Hash(), tx.Type(), sender, tx.GasPrice(), tx.Gas(), tx.Value())
-			}
-			t.Logf("DEBUG: Alice address = %v", env.Alice.Address())
-
-			// Check the receipt of the second transaction
-			if len(safeHeadBlock.Transactions()) > 1 {
-				tx := safeHeadBlock.Transactions()[1]
-				receipts := env.Engine.L2Chain().GetReceiptsByHash(safeHeadBlock.Hash())
-				if len(receipts) > 1 {
-					r := receipts[1]
-					t.Logf("DEBUG: tx[1] receipt gasUsed=%v, effectiveGasPrice=%v, status=%v",
-						r.GasUsed, r.EffectiveGasPrice, r.Status)
-					t.Logf("DEBUG: tx[1] receipt L1GasUsed=%v, L1GasPrice=%v, L1Fee=%v",
-						r.L1GasUsed, r.L1GasPrice, r.L1Fee)
-					t.Logf("DEBUG: tx[1] receipt operatorFeeScalar=%v, operatorFeeConstant=%v",
-						r.OperatorFeeScalar, r.OperatorFeeConstant)
-				}
-				// Check sender balance in safe block state
-				statedb, _ := env.Engine.L2Chain().StateAt(safeHeadBlock.Header())
-				if statedb != nil {
-					sender, _ := types.Sender(signer, tx)
-					t.Logf("DEBUG: sender %v balance after tx = %v", sender, statedb.GetBalance(sender))
-				}
-			}
-
-			// The unsafe block prior to derivation should be different from the safe block after derivation. The
-			// batcher posted the block but with a different transaction, signed by a key that has no balance. This
-			// should cause a reorg in the unsafe chain, and the original block should be reduced to deposits only
-			// if Isthmus is active.
+			// The re-signed transaction cannot pay the operator fee. Derivation
+			// replaces the unsafe block with a deposits-only block after Arsia.
 			require.NotEqual(t, eth.HeaderBlockID(l2SafeHead), eth.HeaderBlockID(l2UnsafeHead), "derivation should not lead to the same block")
 
-			reorgedUnsafe := env.Engine.L2Chain().CurrentHeader()
+			reorgedUnsafe := env.Engine.LatestHeader(t)
 			require.Equal(t, eth.HeaderBlockID(l2SafeHead), eth.HeaderBlockID(reorgedUnsafe), "reorged unsafe block is the same")
 
 			if env.Sd.RollupCfg.IsMantleArsia(l2SafeHead.Time) {
-				require.Equal(t, 1, len(safeHeadBlock.Transactions()))
+				require.Equal(t, 1, len(safePayload.ExecutionPayload.Transactions))
 
-				// Ensure that the logs contain a mention of the block being replaced _due to the signer not having enough
-				// balance_. The address has 21000 wei (gas fee for TxGas only), but needs more for gasLimit + operator fee + L1 fee.
-				// Note: The exact "want" value depends on L1 fee (affected by tokenRatio, baseFeeScalar, etc.),
-				// so we only verify the error type and that the address has exactly 21000 wei.
-				require.NotNil(t, env.Logs.FindLog(testlog.NewAttributesContainsFilter("err", "insufficient funds for gas * price + value")))
-				require.NotNil(t, env.Logs.FindLog(testlog.NewAttributesContainsFilter("err", "have 21000 want")))
+				// Check unchanged state instead of matching an EL-specific log.
+				funded := new(big.Int).Mul(receipt.EffectiveGasPrice, new(big.Int).SetUint64(receipt.GasUsed))
+				require.Equal(t, funded, balanceAt(shortFunded))
+				nonce, err := env.Engine.EthClient().NonceAt(t.Ctx(), shortFunded, l2SafeHead.Number)
+				require.NoError(t, err)
+				require.Zero(t, nonce)
 			} else {
-				require.Equal(t, 2, len(safeHeadBlock.Transactions()))
+				require.Equal(t, 2, len(safePayload.ExecutionPayload.Transactions))
 			}
 		} else {
 			require.Equal(t, eth.HeaderBlockID(l2SafeHead), eth.HeaderBlockID(l2UnsafeHead), "derivation leads to the same block")
@@ -702,17 +623,6 @@ func Test_ProgramAction_OperatorFeeConsistency(gt *testing.T) {
 	matrix.AddDefaultTestCasesWithName("NotEnoughFundsInBatchMissingOpFee", NotEnoughFundsInBatchMissingOpFee, helpers.NewForkMatrix(helpers.MantleArsia), runJovianDerivationTest)
 	matrix.AddDefaultTestCasesWithName("IsthmusTransitionBlock", IsthmusTransitionBlock, helpers.NewForkMatrix(helpers.MantleLimb), runJovianDerivationTest)
 	matrix.Run(gt)
-}
-
-func fjordL1Cost(l1BlockInfo *derive.L1BlockInfo, rollupCostData fees.RollupCostData) *big.Int {
-	costFunc := fees.NewL1CostFuncFjord(
-		l1BlockInfo.BaseFee,
-		l1BlockInfo.BlobBaseFee,
-		new(big.Int).SetUint64(uint64(l1BlockInfo.BaseFeeScalar)),
-		new(big.Int).SetUint64(uint64(l1BlockInfo.BlobBaseFeeScalar)))
-
-	fee, _ := costFunc(rollupCostData)
-	return fee
 }
 
 func ptr[T any](v T) *T {

@@ -1,13 +1,9 @@
 package sysgo
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 
-	"github.com/ethereum/go-ethereum/core"
-	"github.com/ethereum/go-ethereum/params"
-
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-node/chaincfg"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -42,24 +38,12 @@ func WithL2NetworkFromSuperchainRegistry(l2NetworkID stack.L2NetworkID, networkN
 	})
 }
 
-// Devstack still constructs a legacy core.Genesis. Keep the conversion
-// here until the genesis migration and reject unsupported fork fields.
-func registryGenesis(chainID uint64) (*core.Genesis, error) {
+func registryGenesis(chainID uint64) (*opgenesis.Genesis, error) {
 	cfg, err := superutil.LoadOPStackChainConfigFromChainID(chainID)
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
-	executionCfg := new(params.ChainConfig)
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(executionCfg); err != nil {
-		return nil, fmt.Errorf("decoding registry chain %d: %w", chainID, err)
-	}
-	return &core.Genesis{Config: executionCfg}, nil
+	return &opgenesis.Genesis{Config: cfg}, nil
 }
 
 // WithEmptyDepSet creates an L2 network using the rollup config from the superchain registry

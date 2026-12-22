@@ -17,9 +17,9 @@ func WithL2ELP2PConnection(l2EL1ID, l2EL2ID stack.L2ELNodeID) stack.Option[*Orch
 	return stack.AfterDeploy(func(orch *Orchestrator) {
 		require := orch.P().Require()
 
-		l2EL1, ok := orch.l2ELs.Get(l2EL1ID)
+		l2EL1, ok := orch.GetL2EL(l2EL1ID)
 		require.True(ok, "looking for L2 EL node 1 to connect p2p")
-		l2EL2, ok := orch.l2ELs.Get(l2EL2ID)
+		l2EL2, ok := orch.GetL2EL(l2EL2ID)
 		require.True(ok, "looking for L2 EL node 2 to connect p2p")
 		require.Equal(l2EL1ID.ChainID(), l2EL2ID.ChainID(), "must be same l2 chain")
 
@@ -50,12 +50,8 @@ type RpcCaller interface {
 // admin_nodeInfo.id returned a 66-hex compressed public key and
 // admin_peers[].id included a "0x" prefix, requiring client-side normalization.
 //
-// Only the initiator calls admin_addPeer. Both op-geth and op-reth dial static
-// peers added via admin_addPeer, so a single unidirectional call is sufficient.
-// The difference is timing: op-geth's dialsched.addStatic triggers an immediate
-// synchronous dial, while op-reth's PeersManager schedules the dial asynchronously
-// via fill_outbound_slots, which polls every 5 s (refill_slots_interval). The 45 s
-// timeout accommodates this delay with margin for CI load.
+// Only the initiator calls admin_addPeer. Reth schedules the dial asynchronously
+// every 5 s (refill_slots_interval). The 45 s timeout leaves margin for CI load.
 func ConnectP2P(ctx context.Context, require *testreq.Assertions, initiator RpcCaller, acceptor RpcCaller) {
 	var initiatorInfo, acceptorInfo p2p.NodeInfo
 	require.NoError(initiator.CallContext(ctx, &initiatorInfo, "admin_nodeInfo"), "get initiator node info")

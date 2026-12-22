@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis/beacondeposit"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
@@ -94,5 +95,39 @@ func SetPrecompileBalances(gen *core.Genesis) {
 		}
 		acc.Balance = acc.Balance.Add(acc.Balance, big.NewInt(1))
 		gen.Alloc[addr] = acc
+	}
+}
+
+// InstallL1RequestQueues adds the L1-only queues before computing the start
+// block hash. Keep the balance, storage and nonce of any prefunded account.
+func InstallL1RequestQueues(cfg *params.ChainConfig, alloc types.GenesisAlloc) {
+	if cfg.PragueTime == nil {
+		return
+	}
+	queues := types.GenesisAlloc{
+		params.WithdrawalQueueAddress:    {Code: params.WithdrawalQueueCode},
+		params.ConsolidationQueueAddress: {Code: params.ConsolidationQueueCode},
+	}
+	if cfg.AmsterdamTime != nil {
+		// Only upstream geth has EIP-8282. Use the linked client's addresses
+		// and bytecode until we can refer to its builder constants directly.
+		contracts := cfg.ActiveSystemContracts(*cfg.AmsterdamTime)
+		dev := core.DeveloperGenesisBlock(0, nil)
+		for _, name := range []string{"BUILDER_DEPOSIT_CONTRACT_ADDRESS", "BUILDER_EXIT_CONTRACT_ADDRESS"} {
+			if addr, ok := contracts[name]; ok {
+				queues[addr] = dev.Alloc[addr]
+			}
+		}
+	}
+	for addr, queue := range queues {
+		account := alloc[addr]
+		account.Code = queue.Code
+		if account.Balance == nil {
+			account.Balance = new(big.Int)
+		}
+		if account.Nonce == 0 {
+			account.Nonce = 1
+		}
+		alloc[addr] = account
 	}
 }

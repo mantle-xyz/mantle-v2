@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ethereum-optimism/optimism/op-acceptance-tests/mantle-tests/elysium/internal/testhelpers"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -71,7 +72,7 @@ func runStateCreationGasStaysArsia(gt *testing.T) {
 	require.NoError(err, "read the recipient's starting code")
 	require.Emptyf(code, "recipient %s must start with no code to count as an empty account", recipient)
 
-	send := func(what string) *types.Receipt {
+	send := func(what string) *optypes.Receipt {
 		receipt, err := txplan.NewPlannedTx(txplan.Combine(
 			wallet.Plan(),
 			txplan.WithTo(&recipient),

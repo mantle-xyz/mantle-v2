@@ -2,7 +2,6 @@ package conductor
 
 import (
 	"context"
-	"math/big"
 	"testing"
 	"time"
 
@@ -12,13 +11,11 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 	"github.com/ethereum-optimism/optimism/op-node/config"
 	"github.com/ethereum-optimism/optimism/op-service/client"
-	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
 )
 
@@ -198,22 +195,18 @@ func TestPostUnsafePayload(t *testing.T) {
 	rollupClient := sys.RollupClient("verifier")
 
 	require.NoError(t, wait.ForBlock(ctx, l2Seq, 2), "Chain did not advance after starting sequencer")
-	verBlock, err := l2Ver.BlockByNumber(ctx, nil)
+	verBlock, err := l2Ver.HeaderByNumber(ctx, nil)
 	require.NoError(t, err)
-	require.Equal(t, uint64(0), verBlock.NumberU64(), "Verifier should not have advanced any blocks since p2p & batcher are not enabled")
+	require.Equal(t, uint64(0), verBlock.Number.Uint64(), "Verifier should not have advanced any blocks since p2p & batcher are not enabled")
 
-	blockNumberOne, err := l2Seq.BlockByNumber(ctx, big.NewInt(1))
-	require.NoError(t, err)
-	payloadEnv, err := eth.BlockAsPayloadEnv(blockNumberOne, genesis.PayloadForkConfig(sys.L2GenesisCfg.Config))
+	payloadEnv, err := sys.NodeSourceClient("sequencer").PayloadByNumber(ctx, 1)
 	require.NoError(t, err)
 	err = rollupClient.PostUnsafePayload(ctx, payloadEnv)
 	require.NoError(t, err)
 	require.NoError(t, wait.ForUnsafeBlock(ctx, rollupClient, 1), "Chain did not advance after posting payload")
 
 	// Test validation
-	blockNumberTwo, err := l2Seq.BlockByNumber(ctx, big.NewInt(2))
-	require.NoError(t, err)
-	payloadEnv, err = eth.BlockAsPayloadEnv(blockNumberTwo, genesis.PayloadForkConfig(sys.L2GenesisCfg.Config))
+	payloadEnv, err = sys.NodeSourceClient("sequencer").PayloadByNumber(ctx, 2)
 	require.NoError(t, err)
 	payloadEnv.ExecutionPayload.BlockHash = common.Hash{0xaa}
 	err = rollupClient.PostUnsafePayload(ctx, payloadEnv)

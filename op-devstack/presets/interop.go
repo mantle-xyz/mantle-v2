@@ -146,7 +146,6 @@ func WithUnscheduledInterop() stack.CommonOption {
 		})),
 		stack.PostHydrate[stack.Orchestrator](func(sys stack.System) {
 			for _, l2Net := range sys.L2Networks() {
-				sys.T().Gate().Nil(l2Net.ChainConfig().InteropTime, "L2 (%s) must not have scheduled interop in chain config", l2Net.ID())
 				sys.T().Gate().Nil(l2Net.RollupConfig().InteropTime, "L2 (%s) must not have scheduled interop in rollup config", l2Net.ID())
 			}
 		}),
@@ -206,7 +205,7 @@ func WithSequencingWindow(suggestedSequencingWindow uint64, maxSequencingWindow 
 func WithInteropNotAtGenesis() stack.CommonOption {
 	return stack.PostHydrate[stack.Orchestrator](func(sys stack.System) {
 		for _, l2Net := range sys.L2Networks() {
-			interopTime := l2Net.ChainConfig().InteropTime
+			interopTime := l2Net.RollupConfig().InteropTime
 			sys.T().Gate().NotNil(interopTime, "must have interop")
 			sys.T().Gate().NotZero(*interopTime, "must not be at genesis")
 		}

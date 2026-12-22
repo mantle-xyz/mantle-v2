@@ -111,9 +111,7 @@ that the testlib method is either poorly named or that a higher level method sho
 // Smelly: Test code is far too low level and needs to be explained with a comment
 // Deploy test contract
 storeProgram := program.New().Sstore(0, 0xbeef).Bytes()
-walletv2, err := system.NewWalletV2FromWalletAndChain(ctx, wallet, l2Chain)
-require.NoError(t, err)
-storeAddr, err := DeployProgram(ctx, walletv2, storeProgram)
+storeAddr, err := DeployProgram(ctx, wallet, storeProgram)
 require.NoError(t, err)
 code, err := l2Client.CodeAt(ctx, storeAddr, nil)
 require.NoError(t, err)

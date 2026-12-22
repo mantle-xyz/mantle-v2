@@ -5,7 +5,7 @@ import (
 
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,7 +39,7 @@ func runL1LookbackTest(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	env.Sequencer.ActL2PipelineFull(t)
 
 	// Ensure that the safe head has advanced to `NumL2Blocks`.
-	l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead := env.Engine.SafeHeader(t)
 	require.EqualValues(t, numL2Blocks, l2SafeHead.Number.Uint64())
 
 	// Run the FPP on the configured L2 block.
@@ -58,7 +58,7 @@ func runL1LookbackTest_ReopenChannel(gt *testing.T, testCfg *helpers.TestCfg[any
 	env.Alice.L2.ActMakeTx(t)
 	env.Engine.ActL2IncludeTx(env.Alice.Address())(t)
 	env.Sequencer.ActL2EndBlock(t)
-	l2BlockBeforeDerive := env.Engine.L2Chain().CurrentBlock()
+	l2BlockBeforeDerive := env.Engine.LatestHeader(t)
 
 	// Buffer the L2 block in the batcher.
 	env.Batcher.ActL2BatchBuffer(t)
@@ -71,11 +71,11 @@ func runL1LookbackTest_ReopenChannel(gt *testing.T, testCfg *helpers.TestCfg[any
 	env.Miner.ActL1SafeNext(t)
 
 	// Re-submit the first L2 block frame w/ different transaction data.
-	err := env.Batcher.Buffer(t, actionsHelpers.WithBlockModifier(func(block *types.Block) *types.Block {
+	err := env.Batcher.Buffer(t, actionsHelpers.WithBlockModifier(func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
 		env.Bob.L2.ActResetTxOpts(t)
 		env.Bob.L2.ActSetTxToAddr(&env.Dp.Addresses.Mallory)
 		tx := env.Bob.L2.MakeTransaction(t)
-		block.Transactions()[1] = tx
+		block.Transactions[1] = actionsHelpers.EncodeTx(t, tx)
 		return block
 	}))
 	require.NoError(t, err)
@@ -112,11 +112,11 @@ func runL1LookbackTest_ReopenChannel(gt *testing.T, testCfg *helpers.TestCfg[any
 	env.Sequencer.ActL2PipelineFull(t)
 
 	// Ensure that the correct block was derived.
-	l2BlockAfterDerive := env.Engine.L2Chain().GetBlockByNumber(1)
+	l2BlockAfterDerive := env.Engine.HeaderByNumber(t, 1)
 	require.EqualValues(t, l2BlockAfterDerive.Hash(), l2BlockBeforeDerive.Hash())
 
 	// Ensure that the safe head has advanced to `NumL2Blocks`.
-	l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead := env.Engine.SafeHeader(t)
 	require.EqualValues(t, numL2Blocks, l2SafeHead.Number.Uint64())
 
 	// Run the FPP on the configured L2 block.

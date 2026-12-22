@@ -56,7 +56,7 @@ type Backend interface {
 }
 
 type EngineAPI interface {
-	ForkchoiceUpdatedV4(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes) (engine.ForkChoiceResponse, error)
+	ForkchoiceUpdatedV4(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes, uint64) (engine.ForkChoiceResponse, error)
 	ForkchoiceUpdatedV3(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes) (engine.ForkChoiceResponse, error)
 	ForkchoiceUpdatedV2(context.Context, engine.ForkchoiceStateV1, *engine.PayloadAttributes) (engine.ForkChoiceResponse, error)
 
@@ -92,7 +92,8 @@ func (f *FakePoS) FakeBeaconBlockRoot(time uint64) common.Hash {
 	return crypto.Keccak256Hash(dat[:])
 }
 
-func payloadStatusErr(status engine.PayloadStatusV1) error {
+// ValidatePayloadStatus rejects non-VALID Engine API responses before advancing the L1 head.
+func ValidatePayloadStatus(status engine.PayloadStatusV1) error {
 	if status.Status == engine.VALID {
 		return nil
 	}
@@ -183,8 +184,6 @@ func (f *FakePoS) Start() error {
 				if isAmsterdam {
 					slotNumber := (newBlockTime - genesisHeader.Time) / f.blockTime
 					attrs.SlotNumber = &slotNumber
-					targetGasLimit := head.GasLimit
-					attrs.GasLimit = &targetGasLimit
 				}
 				fcState := engine.ForkchoiceStateV1{
 					HeadBlockHash:      head.Hash(),
@@ -193,7 +192,7 @@ func (f *FakePoS) Start() error {
 				}
 				var res engine.ForkChoiceResponse
 				if isAmsterdam {
-					res, err = f.engineAPI.ForkchoiceUpdatedV4(context.Background(), fcState, attrs)
+					res, err = f.engineAPI.ForkchoiceUpdatedV4(context.Background(), fcState, attrs, head.GasLimit)
 				} else if isCancun {
 					res, err = f.engineAPI.ForkchoiceUpdatedV3(context.Background(), fcState, attrs)
 				} else {
@@ -203,7 +202,7 @@ func (f *FakePoS) Start() error {
 					f.log.Error("failed to start building L1 block", "err", err)
 					continue
 				}
-				if err := payloadStatusErr(res.PayloadStatus); err != nil {
+				if err := ValidatePayloadStatus(res.PayloadStatus); err != nil {
 					f.log.Error("engine rejected L1 forkchoice update", "err", err)
 					continue
 				}
@@ -275,7 +274,7 @@ func (f *FakePoS) Start() error {
 					f.log.Error("failed to insert built L1 block", "err", err)
 					continue
 				}
-				if err := payloadStatusErr(payloadStatus); err != nil {
+				if err := ValidatePayloadStatus(payloadStatus); err != nil {
 					f.log.Error("engine rejected built L1 payload", "err", err, "block", envelope.ExecutionPayload.BlockHash)
 					continue
 				}
@@ -298,7 +297,7 @@ func (f *FakePoS) Start() error {
 					FinalizedBlockHash: finalized.Hash(),
 				}
 				if isAmsterdam {
-					res, err = f.engineAPI.ForkchoiceUpdatedV4(context.Background(), finalFcState, nil)
+					res, err = f.engineAPI.ForkchoiceUpdatedV4(context.Background(), finalFcState, nil, 0)
 				} else {
 					res, err = f.engineAPI.ForkchoiceUpdatedV3(context.Background(), finalFcState, nil)
 				}
@@ -306,7 +305,7 @@ func (f *FakePoS) Start() error {
 					f.log.Error("failed to make built L1 block canonical", "err", err)
 					continue
 				}
-				if err := payloadStatusErr(res.PayloadStatus); err != nil {
+				if err := ValidatePayloadStatus(res.PayloadStatus); err != nil {
 					f.log.Error("engine rejected final L1 forkchoice update", "err", err)
 					continue
 				}

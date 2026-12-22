@@ -419,19 +419,6 @@ func (s *EthClient) InfoAndFirstDepositByHash(ctx context.Context, hash common.H
 	return info, deposit, nil
 }
 
-// InfoAndFirstDepositByNumber is InfoAndFirstDepositByHash by block number.
-func (s *EthClient) InfoAndFirstDepositByNumber(ctx context.Context, number uint64) (eth.BlockInfo, *optypes.DepositTx, error) {
-	info, rawTxs, err := s.blockCall(ctx, "eth_getBlockByNumber", numberID(number))
-	if err != nil {
-		return nil, nil, err
-	}
-	deposit, err := rawTxs.FirstDeposit()
-	if err != nil {
-		return nil, nil, err
-	}
-	return info, deposit, nil
-}
-
 func (s *EthClient) PayloadByHash(ctx context.Context, hash common.Hash) (*eth.ExecutionPayloadEnvelope, error) {
 	if payload, ok := s.payloadsCache.Get(hash); ok {
 		return payload, nil

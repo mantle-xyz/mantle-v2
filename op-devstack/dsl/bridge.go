@@ -152,7 +152,7 @@ func (b *StandardBridge) UsesSuperRoots() bool {
 
 type Deposit struct {
 	bridge    *StandardBridge
-	l1Receipt *types.Receipt
+	l1Receipt *optypes.Receipt
 }
 
 func (d Deposit) GasCost() eth.ETH {
@@ -254,7 +254,7 @@ func (b *StandardBridge) CreateL2Token(l1TokenAddr common.Address, name string, 
 }
 
 // extractL2TokenFromLogs extracts the L2 token address from OptimismMintableERC20Created event
-func (b *StandardBridge) extractL2TokenFromLogs(receipt *types.Receipt) common.Address {
+func (b *StandardBridge) extractL2TokenFromLogs(receipt *optypes.Receipt) common.Address {
 	// Look for the OptimismMintableERC20Created event
 	for _, log := range receipt.Logs {
 		if log.Address == predeploys.OptimismMintableERC20FactoryAddr && len(log.Topics) > 2 {
@@ -347,11 +347,11 @@ func (b *StandardBridge) findLatestGame(gameType uint32) (bindings.DisputeGame, 
 type Withdrawal struct {
 	commonImpl
 	bridge      *StandardBridge
-	initReceipt *types.Receipt
+	initReceipt *optypes.Receipt
 
 	proveParams     ProvenWithdrawalParameters
-	proveReceipt    *types.Receipt
-	finalizeReceipt *types.Receipt
+	proveReceipt    *optypes.Receipt
+	finalizeReceipt *optypes.Receipt
 }
 
 func (w *Withdrawal) InitiateGasCost() eth.ETH {
@@ -419,7 +419,7 @@ func (w *Withdrawal) proveWithdrawalParameters() ProvenWithdrawalParameters {
 	l2Header, err := w.bridge.l2Client.InfoByNumber(w.ctx, latestGame.L2BlockNumber)
 	w.require.NoErrorf(err, "failed to fetch block header %v", latestGame.L2BlockNumber)
 
-	ev, err := withdrawals.ParseMessagePassed(w.initReceipt)
+	ev, err := withdrawals.ParseMessagePassed(&w.initReceipt.Receipt)
 	w.require.NoError(err, "failed to parse message passed receipt")
 	return w.proveWithdrawalParametersForEvent(ev, l2Header, latestGame)
 }
@@ -545,7 +545,7 @@ func (w *Withdrawal) Finalize(user *EOA) {
 
 	// Finalize withdrawal
 	w.log.Info("FinalizeWithdrawal: finalizing withdrawal...")
-	var finalizeReceipt *types.Receipt
+	var finalizeReceipt *optypes.Receipt
 	var err error
 	// Retry as the air gap delay needs to have expired at the head block timestamp for estimateGas to work
 	w.require.Eventually(func() bool {
@@ -573,7 +573,7 @@ func (w *Withdrawal) WaitForDisputeGameResolved() {
 	}, 60*time.Second, 100*time.Millisecond, "wait for dispute game resolved")
 }
 
-func (b *StandardBridge) gasCost(rcpt *types.Receipt, client apis.EthClient) eth.ETH {
+func (b *StandardBridge) gasCost(rcpt *optypes.Receipt, client apis.EthClient) eth.ETH {
 	var blockTimestamp *uint64
 	if hasOperatorFee(rcpt) {
 		b.require.NotNil(client, "client is required to resolve operator fee timestamp")
@@ -582,11 +582,11 @@ func (b *StandardBridge) gasCost(rcpt *types.Receipt, client apis.EthClient) eth
 	return gasCost(rcpt, b.rollupCfg, blockTimestamp)
 }
 
-func hasOperatorFee(rcpt *types.Receipt) bool {
+func hasOperatorFee(rcpt *optypes.Receipt) bool {
 	return rcpt.OperatorFeeConstant != nil && rcpt.OperatorFeeScalar != nil
 }
 
-func (b *StandardBridge) receiptTimestamp(rcpt *types.Receipt, client apis.EthClient) *uint64 {
+func (b *StandardBridge) receiptTimestamp(rcpt *optypes.Receipt, client apis.EthClient) *uint64 {
 	b.require.NotNil(rcpt.BlockNumber, "receipt missing block number")
 	blockInfo, err := client.InfoByNumber(b.ctx, rcpt.BlockNumber.Uint64())
 	b.require.NoError(err, "failed to fetch block info for receipt")
@@ -594,7 +594,7 @@ func (b *StandardBridge) receiptTimestamp(rcpt *types.Receipt, client apis.EthCl
 	return &ts
 }
 
-func gasCost(rcpt *types.Receipt, rollupCfg *rollup.Config, blockTimestamp *uint64) eth.ETH {
+func gasCost(rcpt *optypes.Receipt, rollupCfg *rollup.Config, blockTimestamp *uint64) eth.ETH {
 	cost := eth.WeiBig(new(big.Int).Mul(new(big.Int).SetUint64(rcpt.GasUsed), rcpt.EffectiveGasPrice))
 	if rcpt.L1Fee != nil {
 		cost = cost.Add(eth.WeiBig(rcpt.L1Fee))

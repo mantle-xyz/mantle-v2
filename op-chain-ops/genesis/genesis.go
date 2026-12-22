@@ -1,7 +1,6 @@
 package genesis
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -27,21 +26,6 @@ var HoloceneExtraData = eip1559.EncodeHoloceneExtraData(250, 6)
 
 // MinBaseFeeExtraData represents the default extra data for Jovian-genesis chains.
 var MinBaseFeeExtraData = eip1559.EncodeMinBaseFeeExtraData(250, 6, 0)
-
-// PayloadForkConfig projects the execution config of the in-process op-geth
-// test engine onto the fork times needed for block-to-payload conversion.
-// Use the actual genesis schedule, including any test-specific overrides.
-func PayloadForkConfig(cfg *params.ChainConfig) *opparams.ChainConfig {
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		panic(fmt.Errorf("encode test engine chain config: %w", err))
-	}
-	var out opparams.ChainConfig
-	if err := json.Unmarshal(raw, &out); err != nil {
-		panic(fmt.Errorf("decode test engine chain config: %w", err))
-	}
-	return &out
-}
 
 // NewL2Genesis will create a new L2 genesis
 func NewL2Genesis(config *DeployConfig, l1StartHeader *eth.BlockRef) (*opgenesis.Genesis, error) {

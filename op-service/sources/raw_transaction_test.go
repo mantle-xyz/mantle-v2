@@ -76,6 +76,45 @@ func TestMixedPayload(t *testing.T) {
 	require.ErrorContains(t, err, "block hash")
 }
 
+// TestL2PayloadWithdrawals checks the RPC shapes before withdrawals, with an
+// empty list, and with the message passer root from Skadi or OP Isthmus.
+func TestL2PayloadWithdrawals(t *testing.T) {
+	deposit, err := (&optypes.DepositTx{Gas: 21000}).MarshalBinary()
+	require.NoError(t, err)
+	txs := RawTransactions{deposit}
+	root := common.Hash{1}
+	for _, tc := range []struct {
+		name                    string
+		withdrawals             *types.Withdrawals
+		headerRoot, payloadRoot *common.Hash
+	}{
+		{"pre-withdrawals", nil, nil, nil},
+		{"empty list", &types.Withdrawals{}, &types.EmptyWithdrawalsHash, nil},
+		{"message passer", &types.Withdrawals{}, &root, &root},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			block := RPCBlock{
+				RPCHeader: RPCHeader{
+					Number: 1, UncleHash: types.EmptyUncleHash, BaseFee: (*hexutil.Big)(big.NewInt(1)),
+					TxHash: types.DeriveSha(txs, trie.NewStackTrie(nil)), WithdrawalsRoot: tc.headerRoot,
+				},
+				Transactions: txs, Withdrawals: tc.withdrawals,
+			}
+			if tc.payloadRoot != nil {
+				block.RequestsHash = &types.EmptyRequestsHash
+			}
+			block.Hash = block.computeBlockHash()
+			env, err := block.ExecutionPayloadEnvelope(false)
+			require.NoError(t, err)
+			require.Equal(t, tc.withdrawals, env.ExecutionPayload.Withdrawals)
+			require.Equal(t, tc.payloadRoot, env.ExecutionPayload.WithdrawalsRoot)
+			hash, ok := env.CheckBlockHash()
+			require.Equal(t, block.Hash, hash)
+			require.True(t, ok)
+		})
+	}
+}
+
 func TestMalformedRPCTransactions(t *testing.T) {
 	for _, obj := range []string{`"0x1234"`, `{"type":"0x7e"}`, `{"type":"0x2"}`, `{"type":"0x7f"}`, `{"type":"0x17e"}`} {
 		var tx RawTransaction
@@ -86,9 +125,12 @@ func TestMalformedRPCTransactions(t *testing.T) {
 	require.ErrorIs(t, json.Unmarshal([]byte(`{"type":"0x102"}`), &invalid), types.ErrTxTypeNotSupported)
 	var block RPCBlock
 	require.NoError(t, json.Unmarshal([]byte(`{"transactions":[null]}`), &block))
+	block.UncleHash, block.BaseFee = types.EmptyUncleHash, (*hexutil.Big)(big.NewInt(1))
 	block.Hash = block.computeBlockHash()
 	for _, trust := range []bool{false, true} {
 		_, _, err := block.Info(trust, false)
+		require.ErrorContains(t, err, "block tx 0 is nil")
+		_, err = block.ExecutionPayloadEnvelope(trust)
 		require.ErrorContains(t, err, "block tx 0 is nil")
 	}
 }

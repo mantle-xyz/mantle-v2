@@ -21,9 +21,10 @@ func TestPreserveDatabaseOnCLResync(gt *testing.T) {
 	sys.L2CLB.Matched(sys.L2CL, types.LocalSafe, 30)
 	sys.L2CLB.VerifySafeHeadDatabaseMatches(sys.L2CL)
 
-	// Stop the verifier node. Since the sysgo EL uses in-memory storage this also wipes its database.
-	sys.L2ELB.Stop()
+	// Reth persists its database across restarts. Reset only the EL to genesis.
 	sys.L2CLB.Stop()
+	sys.L2ELB.Stop()
+	sys.L2ELB.Wipe()
 
 	sys.L2CL.Advanced(types.LocalSafe, 3, 30)
 

@@ -65,7 +65,7 @@ func runGarbageChannelTest(gt *testing.T, testCfg *helpers.TestCfg[actionsHelper
 	includeBatchTx(env)
 
 	// Ensure that the safe head has not advanced - the channel is incomplete.
-	l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead := env.Engine.SafeHeader(t)
 	require.Equal(t, uint64(0), l2SafeHead.Number.Uint64())
 
 	// Buffer the second half of L2 blocks in the batcher.
@@ -82,7 +82,7 @@ func runGarbageChannelTest(gt *testing.T, testCfg *helpers.TestCfg[actionsHelper
 	includeBatchTx(env)
 
 	// Ensure that the safe head has not advanced - the channel is incomplete.
-	l2SafeHead = env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead = env.Engine.SafeHeader(t)
 	require.Equal(t, uint64(0), l2SafeHead.Number.Uint64())
 	l1Head := env.Miner.L1Chain().CurrentBlock()
 	l1BlockTime := l1Head.Time
@@ -93,7 +93,7 @@ func runGarbageChannelTest(gt *testing.T, testCfg *helpers.TestCfg[actionsHelper
 	includeBatchTx(env)
 
 	// Ensure that the safe head has advanced - the channel is complete.
-	l2SafeHead = env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead = env.Engine.SafeHeader(t)
 	require.Equal(t, uint64(NumL2Blocks), l2SafeHead.Number.Uint64())
 
 	// Run FPP from genesis up to safe head

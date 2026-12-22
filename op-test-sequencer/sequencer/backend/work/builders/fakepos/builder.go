@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/geth"
 	"github.com/ethereum-optimism/optimism/op-test-sequencer/sequencer/backend/work"
@@ -31,23 +32,17 @@ type Builder struct {
 	id  seqtypes.BuilderID
 	log log.Logger
 
-	engine        geth.EngineAPI
-	beacon        Beacon
-	blockchain    Blockchain
-	genesis       *types.Header
-	config        types.BlockType
-	l1ChainConfig *params.ChainConfig
+	engine     geth.EngineAPI
+	beacon     Beacon
+	blockchain Blockchain
+	genesis    *types.Header
+	config     *params.ChainConfig
 
 	registry work.Jobs
 
-	envelopes map[common.Hash]*engine.ExecutionPayloadEnvelope
-
-	// rebuilds counts how many times a block has been rebuilt on an already-built
-	// parent. It only ever increases, and is mixed into the fee recipient of each
-	// rebuild so that successive competing blocks for the SAME parent differ from
-	// one another — not merely from the original. See Job.Open.
-	rebuilds uint64
-
+	// Jobs can be opened on the same parent before either is sealed.
+	mu                sync.Mutex
+	builds            map[common.Hash]uint64
 	withdrawalsIndex  uint64
 	finalizedDistance uint64
 	safeDistance      uint64
@@ -57,7 +52,10 @@ type Builder struct {
 var _ work.Builder = (*Builder)(nil)
 
 func NewBuilder(ctx context.Context, id seqtypes.BuilderID, opts *work.ServiceOpts, config *Config) (work.Builder, error) {
-	genesis, err := config.Backend.HeaderByNumber(context.Background(), new(big.Int))
+	if config.ChainConfig == nil || config.BlockTime == 0 {
+		return nil, fmt.Errorf("fakepos requires an L1 chain config and non-zero block time")
+	}
+	genesis, err := config.Backend.HeaderByNumber(ctx, new(big.Int))
 	if err != nil {
 		return nil, fmt.Errorf("get genesis header: %w", err)
 	}
@@ -66,13 +64,12 @@ func NewBuilder(ctx context.Context, id seqtypes.BuilderID, opts *work.ServiceOp
 		log:               opts.Log,
 		genesis:           genesis,
 		config:            config.ChainConfig,
-		l1ChainConfig:     config.L1ChainConfig,
 		registry:          opts.Jobs,
 		engine:            config.EngineAPI,
 		beacon:            config.Beacon,
 		blockchain:        config.Backend,
 		withdrawalsIndex:  1001,
-		envelopes:         make(map[common.Hash]*engine.ExecutionPayloadEnvelope),
+		builds:            make(map[common.Hash]uint64),
 		finalizedDistance: config.FinalizedDistance,
 		safeDistance:      config.SafeDistance,
 		blockTime:         config.BlockTime,

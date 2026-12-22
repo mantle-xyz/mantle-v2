@@ -113,9 +113,10 @@ func TestMixedL2Receipts(t *testing.T) {
 	second, err := user.MarshalBinary()
 	require.NoError(t, err)
 	nonce := uint64(7)
+	scalar := uint64(1337)
 	receipts := []*optypes.Receipt{
 		{Receipt: types.Receipt{Type: optypes.DepositTxType, Status: 1, CumulativeGasUsed: 21000, GasUsed: 21000, TxHash: deposit.Hash(), Logs: []*types.Log{}}, DepositNonce: &nonce},
-		{Receipt: types.Receipt{Type: user.Type(), Status: 1, CumulativeGasUsed: 53000, GasUsed: 32000, TransactionIndex: 1, TxHash: user.Hash(), Logs: []*types.Log{}}, TokenRatio: big.NewInt(4000)},
+		{Receipt: types.Receipt{Type: user.Type(), Status: 1, CumulativeGasUsed: 53000, GasUsed: 32000, TransactionIndex: 1, TxHash: user.Hash(), Logs: []*types.Log{}}, TokenRatio: big.NewInt(4000), DAFootprintGasScalar: &scalar},
 	}
 	wr := common.Hash{1}
 	h := RPCHeader{
@@ -186,9 +187,6 @@ func TestMixedL2Receipts(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, usersByNumber, 1)
 			require.Equal(t, user.Hash(), usersByNumber[0].Hash())
-			_, firstByNumber, err := cl.InfoAndFirstDepositByNumber(ctx, 42)
-			require.NoError(t, err)
-			require.Equal(t, deposits[0], firstByNumber)
 			info, rs, err := cl.FetchReceiptsByNumber(ctx, 42)
 			require.NoError(t, err)
 			require.Equal(t, h.Hash, info.Hash())
@@ -202,11 +200,23 @@ func TestMixedL2Receipts(t *testing.T) {
 		})
 	}
 	cl := open(t, RPCKindStandard)
+	env, err := cl.PayloadByHash(ctx, h.Hash)
+	require.NoError(t, err)
+	extended, err := FetchL2BlockReceipts(ctx, cl.RPC(), env.ExecutionPayload)
+	require.NoError(t, err)
+	require.Len(t, extended, 2)
+	require.Equal(t, &nonce, extended[0].DepositNonce)
+	require.Equal(t, &scalar, extended[1].DAFootprintGasScalar)
+	require.Equal(t, big.NewInt(4000), extended[1].TokenRatio)
 	receipts[0].TxHash = user.Hash()
+	_, err = FetchL2BlockReceipts(ctx, cl.RPC(), env.ExecutionPayload)
+	require.ErrorContains(t, err, "unexpected tx hash")
 	_, _, err = cl.FetchReceipts(ctx, h.Hash)
 	require.ErrorContains(t, err, "unexpected tx hash")
 	receipts[0].TxHash = deposit.Hash()
 	receipts[0].Status = 0
+	_, err = FetchL2BlockReceipts(ctx, cl.RPC(), env.ExecutionPayload)
+	require.ErrorContains(t, err, "expected receipt root")
 	_, _, err = cl.FetchReceipts(ctx, h.Hash)
 	require.ErrorContains(t, err, "expected receipt root")
 }

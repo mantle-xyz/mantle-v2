@@ -132,34 +132,27 @@ var ErrOpTxInBody = errors.New("block holds a transaction of an OP Stack type")
 
 // Geth decodes all transactions into go-ethereum types, failing with ErrOpTxInBody on an OP Stack
 // tx. Every L2 block after genesis starts with the L1-info deposit, so read L2 bodies with
-// InfoAndUserTxsBy*, InfoAndDepositsByHash, InfoAndFirstDepositBy* or PayloadBy*.
+// InfoAndUserTxsBy*, InfoAndDepositsByHash, InfoAndFirstDepositByHash or PayloadBy*.
 func (txs RawTransactions) Geth() (types.Transactions, error) {
-	out := make(types.Transactions, len(txs))
-	for i, raw := range txs {
-		switch typ := raw.Type(); typ {
-		case optypes.DepositTxType:
-			return nil, fmt.Errorf("tx %d has type %#x: %w", i, typ, ErrOpTxInBody)
-		}
-		tx := new(types.Transaction)
-		if err := tx.UnmarshalBinary(raw); err != nil {
-			return nil, fmt.Errorf("failed to decode tx %d: %w", i, err)
-		}
-		out[i] = tx
-	}
-	return out, nil
+	return txs.decodeTransactions(false)
 }
 
-// UserTxs decodes the standard Ethereum transactions of the list — every
-// transaction that is not an OP Stack synthetic (0x7E deposit) — into go-ethereum types.Transactions.
+// UserTxs decodes only standard Ethereum transactions, preserving their order.
 func (txs RawTransactions) UserTxs() (types.Transactions, error) {
+	return txs.decodeTransactions(true)
+}
+
+func (txs RawTransactions) decodeTransactions(skipDeposits bool) (types.Transactions, error) {
 	out := make(types.Transactions, 0, len(txs))
 	for i, raw := range txs {
 		if len(raw) == 0 {
 			return nil, fmt.Errorf("tx %d is empty", i)
 		}
-		switch raw.Type() {
-		case optypes.DepositTxType:
-			continue
+		if raw.Type() == optypes.DepositTxType {
+			if skipDeposits {
+				continue
+			}
+			return nil, fmt.Errorf("tx %d has type %#x: %w", i, raw.Type(), ErrOpTxInBody)
 		}
 		tx := new(types.Transaction)
 		if err := tx.UnmarshalBinary(raw); err != nil {

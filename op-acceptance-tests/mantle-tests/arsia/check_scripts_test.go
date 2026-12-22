@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -113,7 +114,7 @@ func checkFastLZTransactions(t devtest.T, ctx context.Context, sys *presets.Mini
 
 	for _, tc := range testCases {
 		walletAddr := wallet.Address()
-		var receipt *types.Receipt
+		var receipt *optypes.Receipt
 		var signedTx *types.Transaction
 
 		if len(tc.data) == 0 {

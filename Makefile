@@ -191,6 +191,7 @@ TEST_PKGS := \
 	./op-alt-da/... \
 	./op-batcher/... \
 	./op-chain-ops/... \
+	./op-core/... \
 	./op-node/... \
 	./op-proposer/... \
 	./op-faucet/... \
@@ -201,7 +202,6 @@ TEST_PKGS := \
 	./op-fetcher/... \
 	./op-e2e/system/... \
 	./op-e2e/e2eutils/... \
-	./op-e2e/opgeth/... \
 	./op-e2e/actions/altda \
 	./op-e2e/actions/batcher \
 	./op-e2e/actions/derivation \
@@ -242,13 +242,14 @@ MANTLE_TEST_PKGS := \
 	./gas-oracle/... \
 	./op-batcher/... \
 	./op-chain-ops/... \
+	./op-core/... \
 	./op-node/... \
 	./op-rpc-compat/... \
 	./op-proposer/... \
 	./op-service/... \
 	./op-e2e/system/mantleda/... \
 	./op-e2e/system/mantlep2p/... \
-	./op-e2e/opgeth/... \
+	./op-e2e/e2eutils/engineapi/test \
 	./op-e2e/actions/mantletests/... \
 	./op-e2e/actions/mantleupgrades/... \
 	./devnet-sdk/... \

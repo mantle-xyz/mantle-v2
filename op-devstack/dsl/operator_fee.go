@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -33,7 +34,7 @@ type OperatorFee struct {
 }
 
 type OperatorFeeValidationResult struct {
-	TransactionReceipt   *types.Receipt
+	TransactionReceipt   *optypes.Receipt
 	ExpectedOperatorFee  *big.Int
 	ActualTotalFee       *big.Int
 	VaultBalanceIncrease *big.Int
@@ -92,7 +93,7 @@ func (of *OperatorFee) SetOperatorFee(scalar uint32, constant uint64) {
 	receipt, err := contractio.Write(
 		of.systemConfig.SetOperatorFeeScalars(scalar, constant),
 		of.ctx,
-		systemOwner.Plan(), txplan.WithRetryInclusion(of.l1Client.Escape().EthClient(), 12, retry.Exponential()))
+		systemOwner.Plan(), txplan.WithRetryInclusion(txplan.FromRPC(of.l1Client.Escape().EthClient()), 12, retry.Exponential()))
 	of.require.NoError(err)
 
 	of.t.Logf("Set operator fee on L1: scalar=%d, constant=%d, tx hash=%s", scalar, constant, receipt.TxHash.String())
@@ -232,7 +233,7 @@ func (of *OperatorFee) RestoreOriginalConfigWithCtx(ctx context.Context) error {
 		of.systemConfig.SetOperatorFeeScalars(of.originalScalar, of.originalConstant),
 		ctx,
 		systemOwner.Plan(),
-		txplan.WithRetryInclusion(of.l1Client.Escape().EthClient(), 12, retry.Exponential()),
+		txplan.WithRetryInclusion(txplan.FromRPC(of.l1Client.Escape().EthClient()), 12, retry.Exponential()),
 	)
 	if err != nil {
 		return fmt.Errorf("RestoreOriginalConfig: set scalars on L1: %w", err)

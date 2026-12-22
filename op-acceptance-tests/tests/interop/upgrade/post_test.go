@@ -55,7 +55,7 @@ func TestPostInteropUpgradeComprehensive(gt *testing.T) {
 	sys.L2ChainB.WaitForBlock()
 
 	// Get interop activation time
-	interopTime := sys.L2ChainA.Escape().ChainConfig().InteropTime
+	interopTime := sys.L2ChainA.Escape().RollupConfig().InteropTime
 	require.NotNil(interopTime, "InteropTime must be set")
 
 	logger.Info("Starting comprehensive post-interop upgrade tests", "interopTime", *interopTime)
@@ -88,7 +88,7 @@ func testSupervisorAnchorBlock(t devtest.T, sys *presets.SimpleInterop) {
 	devtest.RunParallel(t, sys.L2Networks(), func(t devtest.T, net *dsl.L2Network) {
 
 		// Gate test to not time out before upgrade happens
-		forkTimestamp := net.Escape().ChainConfig().InteropTime
+		forkTimestamp := net.Escape().RollupConfig().InteropTime
 		t.Gate().NotNil(forkTimestamp, "Must have fork configured")
 		t.Gate().Greater(*forkTimestamp, uint64(0), "Must not start fork at genesis")
 		upgradeTime := time.Unix(int64(*forkTimestamp), 0)

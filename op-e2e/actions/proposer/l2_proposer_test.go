@@ -46,7 +46,7 @@ func runProposerTest(gt *testing.T, deltaTimeOffset *hexutil.Uint64, allocType c
 
 	rollupSeqCl := sequencer.RollupClient()
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.DefaultBatcherCfg(dp),
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	optimismPortal2Contract, err := bindingspreview.NewOptimismPortal2(sd.DeploymentsL1.OptimismPortalProxy, miner.EthClient())
 	require.NoError(t, err)
@@ -112,9 +112,9 @@ func runProposerTest(gt *testing.T, deltaTimeOffset *hexutil.Uint64, allocType c
 	latestGame := latestGames[0]
 	gameBlockNumber := new(big.Int)
 	gameBlockNumber.SetBytes(latestGame.ExtraData[0:32])
-	block, err := seqEngine.EthClient().BlockByNumber(t.Ctx(), gameBlockNumber)
+	block, err := seqEngine.EthClient().HeaderByNumber(t.Ctx(), gameBlockNumber)
 	require.NoError(t, err)
-	require.Less(t, block.Time(), latestGame.Timestamp, "output is registered with L1 timestamp of proposal tx, past L2 block")
+	require.Less(t, block.Time, latestGame.Timestamp, "output is registered with L1 timestamp of proposal tx, past L2 block")
 	outputComputed, err := sequencer.RollupClient().OutputAtBlock(t.Ctx(), gameBlockNumber.Uint64())
 	require.NoError(t, err)
 	require.Equal(t, eth.Bytes32(latestGame.RootClaim), outputComputed.OutputRoot, "output roots must match")

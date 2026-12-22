@@ -2,16 +2,14 @@ package upgrades
 
 import (
 	"context"
-	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/ethereum/go-ethereum/core/types"
-
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 )
 
@@ -165,17 +163,18 @@ func TestHoloceneInvalidPayload(gt *testing.T) {
 	l2Unsafe := env.Seq.L2Unsafe()
 	const invalidNum = 3
 	require.EqualValues(t, invalidNum, l2Unsafe.Number)
-	b, err := env.SeqEngine.EthClient().BlockByNumber(ctx, big.NewInt(invalidNum))
+	b, err := env.SeqEngine.SourceClient().PayloadByNumber(ctx, invalidNum)
 	require.NoError(t, err)
-	require.Len(t, b.Transactions(), 2)
+	require.Len(t, b.ExecutionPayload.Transactions, 2)
 
 	// buffer into the batcher, invalidating the tx via signature zeroing
-	env.Batcher.ActL2BatchBuffer(t, helpers.WithBlockModifier(func(block *types.Block) *types.Block {
+	env.Batcher.ActL2BatchBuffer(t, helpers.WithBlockModifier(func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
 		// Replace the tx with one that has a bad signature.
-		txs := block.Transactions()
-		newTx, err := txs[1].WithSignature(env.Alice.L2.Signer(), make([]byte, 65))
+		indexes := helpers.PayloadUserTxIndexes(block)
+		require.NotEmpty(t, indexes)
+		newTx, err := helpers.DecodePayloadTx(t, block, indexes[0]).WithSignature(env.Alice.L2.Signer(), make([]byte, 65))
 		require.NoError(t, err)
-		txs[1] = newTx
+		block.Transactions[indexes[0]] = helpers.EncodeTx(t, newTx)
 		return block
 	}))
 
@@ -197,9 +196,9 @@ func TestHoloceneInvalidPayload(gt *testing.T) {
 		"block-3 should have been replaced by deposit-only version")
 	requireDepositOnlyLogs(e2esys.RoleSeq, 2)
 	require.Equal(t, l2Safe, env.Seq.L2Unsafe(), "unsafe chain should have reorg'd")
-	b, err = env.SeqEngine.EthClient().BlockByNumber(ctx, big.NewInt(invalidNum))
+	b, err = env.SeqEngine.SourceClient().PayloadByNumber(ctx, invalidNum)
 	require.NoError(t, err)
-	require.Len(t, b.Transactions(), 1)
+	require.Len(t, b.ExecutionPayload.Transactions, 1)
 
 	// test that building on top of reorg'd chain and deriving further works
 

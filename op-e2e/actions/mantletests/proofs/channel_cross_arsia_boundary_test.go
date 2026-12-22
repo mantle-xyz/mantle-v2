@@ -48,7 +48,7 @@ func TestChannelCrossArsiaActivationBoundary(gt *testing.T) {
 		t.Logf("L2 Genesis Time: %d, MantleArsiaTime: %d", genesisTime, arsiaTime)
 
 		// Build the L2 chain until the MantleArsia activation time
-		for env.Engine.L2Chain().CurrentBlock().Time < *env.Sequencer.RollupCfg.MantleArsiaTime {
+		for env.Engine.LatestHeader(t).Time < *env.Sequencer.RollupCfg.MantleArsiaTime {
 			env.Sequencer.ActL2StartBlock(t)
 			env.Alice.L2.ActResetTxOpts(t)
 			nonce := env.Alice.L2.PendingNonce(t)

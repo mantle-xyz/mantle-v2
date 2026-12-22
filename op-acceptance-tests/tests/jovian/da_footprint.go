@@ -18,13 +18,13 @@ import (
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/txinclude"
 	"github.com/ethereum-optimism/optimism/op-service/txintent/bindings"
 	"github.com/ethereum-optimism/optimism/op-service/txintent/contractio"
 	"github.com/ethereum-optimism/optimism/op-service/txplan"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 )
 
 type CalldataSpammer struct {
@@ -97,7 +97,7 @@ func (env *daFootprintEnv) getSystemConfigOwner(t devtest.T) *dsl.EOA {
 	return dsl.NewKey(t, priv).User(env.l1Client)
 }
 
-func (env *daFootprintEnv) setDAFootprintGasScalarViaSystemConfig(t devtest.T, scalar uint16) *types.Receipt {
+func (env *daFootprintEnv) setDAFootprintGasScalarViaSystemConfig(t devtest.T, scalar uint16) *optypes.Receipt {
 	owner := env.getSystemConfigOwner(t)
 	rec, err := contractio.Write(env.systemConfig.SetDAFootprintGasScalar(scalar), t.Ctx(), owner.Plan())
 	t.Require().NoError(err, "SetDAFootprintGasScalar transaction failed")
@@ -208,9 +208,10 @@ func TestDAFootprint(gt *testing.T) {
 				return true, nil
 			})
 
-			envelope, err := sys.L2EL.Escape().L2EthClient().PayloadByHash(t.Ctx(), info.Hash())
+			l2Client := sys.L2EL.Escape().L2EthClient()
+			envelope, err := l2Client.PayloadByHash(t.Ctx(), info.Hash())
 			require.NoError(err)
-			_, receipts, err := sys.L2EL.Escape().L2EthClient().FetchReceipts(t.Ctx(), info.Hash())
+			receipts, err := sources.FetchL2BlockReceipts(t.Ctx(), l2Client.RPC(), envelope.ExecutionPayload)
 			require.NoError(err)
 
 			// Keep deposits in the list so receipt indices still match.

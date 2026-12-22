@@ -1,7 +1,6 @@
 package batcher
 
 import (
-	"math/big"
 	"runtime"
 	"testing"
 
@@ -9,7 +8,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/require"
 )
@@ -94,31 +93,21 @@ func runMemoryTest(t *testing.T, batchType uint, compressorType string, compress
 	runtime.GC()
 	runtime.ReadMemStats(&initialMem)
 
-	// Create the first block (genesis)
-	var prevBlock *types.Block
-
-	// Add many blocks to create multiple channels
+	var parent common.Hash
 	const numBlocks = 1000
 	for i := 0; i < numBlocks; i++ {
-		var block *types.Block
-
+		numTx := 5
 		if i == 0 {
-			block = newMiniL2BlockWithChainID(0, defaultTestRollupConfig.L2ChainID)
-		} else {
-			// Create a block with proper parent hash and transaction content
-			block = newMiniL2BlockWithChainIDNumberParentAndL1Information(5, defaultTestRollupConfig.L2ChainID, big.NewInt(int64(i)), prevBlock.Hash(), 100, 0)
+			numTx = 0
 		}
-
-		require.NoError(t, m.AddL2Block(block))
-		prevBlock = block
+		block := newMiniL2Payload(numTx, uint64(i), parent, 100, 0)
+		require.NoError(t, m.addPayload(block))
+		parent = block.BlockHash
 
 		// Periodically process blocks and create channels
 		if i%100 == 0 {
 			// Ensure we have a channel
-			require.NoError(t, m.ensureChannelWithSpace(eth.BlockID{
-				Hash:   block.Hash(),
-				Number: block.NumberU64(),
-			}))
+			require.NoError(t, m.ensureChannelWithSpace(block.ID()))
 
 			// Process blocks into channels
 			require.NoError(t, m.processBlocks())

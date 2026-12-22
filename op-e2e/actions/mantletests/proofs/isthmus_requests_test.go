@@ -79,7 +79,7 @@ func Test_ProgramAction_IsthmusExcludedPredeploys(gt *testing.T) {
 	err = ethCl.SendTransaction(t.Ctx(), tx)
 	require.NoError(gt, err, "failed to send withdrawal request tx")
 
-	_, err = engine.EngineApi.IncludeTx(tx, dp.Addresses.Alice)
+	err = engine.IncludeTx(tx, dp.Addresses.Alice)
 	require.NoError(gt, err, "failed to include tx")
 
 	ret, err = ethCl.CallContract(context.Background(), ethereum.CallMsg{
@@ -106,15 +106,15 @@ func Test_ProgramAction_IsthmusExcludedPredeploys(gt *testing.T) {
 	err = ethCl.SendTransaction(t.Ctx(), tx)
 	require.NoError(gt, err, "failed to send consolidation queue request tx")
 
-	_, err = engine.EngineApi.IncludeTx(tx, dp.Addresses.Alice)
+	err = engine.IncludeTx(tx, dp.Addresses.Alice)
 	require.NoError(gt, err, "failed to include tx")
 
 	sequencer.ActL2EndBlock(t)
 
 	// ensure requests hash is still empty
-	latestBlock, err := ethCl.BlockByNumber(t.Ctx(), nil)
+	latestBlock, err := ethCl.HeaderByNumber(t.Ctx(), nil)
 	require.NoError(t, err, "error fetching latest block")
-	require.Equal(t, types.EmptyRequestsHash, *latestBlock.RequestsHash())
+	require.Equal(t, types.EmptyRequestsHash, *latestBlock.RequestsHash)
 
 	// get receipt
 	receipt, err := ethCl.TransactionReceipt(context.Background(), tx.Hash())

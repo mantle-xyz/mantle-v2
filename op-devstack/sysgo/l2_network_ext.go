@@ -3,8 +3,6 @@ package sysgo
 import (
 	"fmt"
 
-	"github.com/ethereum/go-ethereum/core"
-
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -17,16 +15,12 @@ import (
 // This is useful for networks that are not in the superchain registry (e.g. Mantle).
 func WithL2NetworkFromExtConfig(l2NetworkID stack.L2NetworkID, rollupCfg *rollup.Config, l2ChainConfig *params.ChainConfig) stack.Option[*Orchestrator] {
 	return stack.BeforeDeploy(func(orch *Orchestrator) {
-		genesis := &core.Genesis{
-			Config: l2ChainConfig,
-		}
-
 		l2Net := &L2Network{
-			id:        l2NetworkID,
-			l1ChainID: eth.ChainIDFromBig(rollupCfg.L1ChainID),
-			genesis:   genesis,
-			rollupCfg: rollupCfg,
-			keys:      orch.keys,
+			id:             l2NetworkID,
+			l1ChainID:      eth.ChainIDFromBig(rollupCfg.L1ChainID),
+			externalConfig: l2ChainConfig,
+			rollupCfg:      rollupCfg,
+			keys:           orch.keys,
 		}
 
 		require := orch.P().WithCtx(stack.ContextWithID(orch.P().Ctx(), l2NetworkID)).Require()

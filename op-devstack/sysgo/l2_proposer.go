@@ -116,7 +116,7 @@ func WithProposerPostDeploy(orch *Orchestrator, proposerID stack.L2ProposerID, l
 	}
 
 	// If interop is scheduled, or if we cannot do the pre-interop connection, then set up with supervisor
-	if l2Net.genesis.Config.InteropTime != nil || l2CLID == nil {
+	if l2Net.rollupCfg.InteropTime != nil || l2CLID == nil {
 		require.NotNil(supervisorID, "need supervisor to connect to in interop")
 		supervisorNode, ok := orch.supervisors.Get(*supervisorID)
 		require.True(ok)

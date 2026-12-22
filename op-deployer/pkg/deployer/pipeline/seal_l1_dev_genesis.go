@@ -61,6 +61,7 @@ func SealL1DevGenesis(env *Env, intent *state.Intent, st *state.State) error {
 	}
 	// Share the allocation with L1StateDump. Only the dump is serialized.
 	genesisTemplate.Alloc = dump.Accounts
+	genesis.InstallL1RequestQueues(genesisTemplate.Config, genesisTemplate.Alloc)
 	l1GenesisBlock := genesisTemplate.ToBlock()
 	st.L1DevGenesis = genesisTemplate
 	lgr.Info("Sealed L1 dev genesis", "blockHash", l1GenesisBlock.Hash(), "stateRoot", l1GenesisBlock.Root())

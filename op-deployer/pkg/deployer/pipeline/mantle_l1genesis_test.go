@@ -9,11 +9,14 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
+	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
@@ -69,4 +72,26 @@ func TestMantleL1GenesisForge(t *testing.T) {
 	allocs, err := json.Marshal(st.L1StateDump.Data)
 	require.NoError(t, err)
 	require.Equal(t, common.HexToHash("7f7d0b2ce1d7996712b514b10f44c95c884b85c6211383bde9c56510397b5ec2"), common.Hash(sha256.Sum256(allocs)))
+}
+
+func TestL1RequestQueues(t *testing.T) {
+	addr := params.WithdrawalQueueAddress
+	storage := map[common.Hash]common.Hash{{1}: {2}}
+	alloc := types.GenesisAlloc{addr: {Nonce: 3, Balance: big.NewInt(10), Storage: storage}}
+	cfg := &params.ChainConfig{LondonBlock: big.NewInt(0)}
+	genesis.InstallL1RequestQueues(cfg, alloc)
+	require.Nil(t, alloc[addr].Code)
+	require.Len(t, alloc, 1)
+
+	cfg.PragueTime = new(uint64)
+	cfg.AmsterdamTime = new(uint64)
+	genesis.InstallL1RequestQueues(cfg, alloc)
+	require.Equal(t, types.Account{Code: params.WithdrawalQueueCode, Nonce: 3, Balance: big.NewInt(10), Storage: storage}, alloc[addr])
+	require.Equal(t, types.Account{Code: params.ConsolidationQueueCode, Nonce: 1, Balance: big.NewInt(0)}, alloc[params.ConsolidationQueueAddress])
+	for name, addr := range cfg.ActiveSystemContracts(0) {
+		if name == "BUILDER_DEPOSIT_CONTRACT_ADDRESS" || name == "BUILDER_EXIT_CONTRACT_ADDRESS" {
+			require.NotEmpty(t, alloc[addr].Code, name)
+			require.Equal(t, uint64(1), alloc[addr].Nonce)
+		}
+	}
 }

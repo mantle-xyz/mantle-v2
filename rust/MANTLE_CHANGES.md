@@ -1069,6 +1069,14 @@ in §B confirmed there are no real consumers. **Do not re-add these in a future 
 | `kona/crates/protocol/derive/src/sources/mantle_ethereum.rs` (222 lines) | Mantle fork (originally vendored in Phase 1a) | Orphan code. Even in Mantle's own fork, every pipeline call site uses the upstream `EthereumDataSource`. The file was an unfinished refactor. |
 | `DataAvailabilityProvider::reset()` trait method + `L1Retrieval::reset` calling `self.provider.reset()` | Phase 1d addition | Existed solely to clear `MantleBlobSource::mantle_format_failed` — moot after the above two deletions. The trait method was a default-empty no-op with no overriders. |
 | `op-reth/` — entire subtree (bin + the 16 `reth-optimism-*` crates + examples) | optimism `rust/` subtree | **Phase 5.** The Mantle EL node moved to its own repo `mantle-xyz/reth@mantle-elysium`. No kona-side crate depends on it. **Sync note below.** |
+| `kona/tests/` | optimism `rust/kona/tests` at `kona-client/v1.8.0` | Removed the upstream Go node and proof suites. They require OP's mixed-node devstack and fault-proof packages. Mantle runs its own single-chain proof tests in `op-e2e/actions/mantletests/proofs`. |
+
+**Next bridge sync.** The v1.8.0 split still contains `kona/tests/`. When preparing the next
+split, filter the direct children `tests` and `sp1` of `kona/` together. Keep the Rust tests
+under individual crates. During the merge, keep the `./tests/justfile` import out of
+`kona/justfile` and the obsolete `dfault` exception out of `typos.toml`. From the repository
+root, check `just --justfile rust/kona/justfile --list` and `go mod tidy -diff` without a
+Go module exclusion.
 
 #### 3.11.1 kona cannot derive pre-Arsia blocks — accepted boundary
 

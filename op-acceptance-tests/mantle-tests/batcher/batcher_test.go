@@ -45,14 +45,23 @@ func TestBatcherFullChannelsAfterDowntime(gt *testing.T) {
 	// latestUnsafe_A value returned by StopSequencer. After Reached() confirms
 	// the block is committed, both hashes should be identical, but reading
 	// from the EL is the canonical source of truth for subsequent block builds.
-	parent := sys.L2EL.BlockRefByLabel(eth.Unsafe).Hash
+	parent := sys.L2EL.BlockRefByLabel(eth.Unsafe)
+	blockTime := sys.L2Chain.Escape().RollupConfig().BlockTime
 	nonce := uint64(0)
 	for j := 0; j < 200; j++ {
-		l1Origin := sys.L1EL.BlockRefByLabel(eth.Unsafe).Hash
+		// The sequencer can stop several L1 origins behind the head.
+		// Advance at most one epoch and respect the next L2 timestamp.
+		l1Origin := parent.L1Origin.Hash
+		if parent.L1Origin.Number < sys.L1EL.BlockRefByLabel(eth.Unsafe).Number {
+			next := sys.L1EL.BlockRefByNumber(parent.L1Origin.Number + 1)
+			if next.Time <= parent.Time+blockTime {
+				l1Origin = next.Hash
+			}
+		}
 
 		for i := 0; i < 5; i++ {
 			l.Debug("Sequencing L2 block", "iteration", i, "parent", parent)
-			sequenceBlockWithL1Origin(t, ts_L2, parent, l1Origin, alice, cathrine, nonce)
+			sequenceBlockWithL1Origin(t, ts_L2, parent.Hash, l1Origin, alice, cathrine, nonce)
 			nonce++
 
 			clHead := sys.L2CL.HeadBlockRef(types.LocalUnsafe)
@@ -61,7 +70,7 @@ func TestBatcherFullChannelsAfterDowntime(gt *testing.T) {
 			// (L1 origin 0) during a reset and reject the next build with
 			// "L1 origin break".
 			sys.L2EL.Reached(eth.Unsafe, clHead.Number, 10)
-			parent = clHead.Hash
+			parent = clHead
 
 			sys.AdvanceTime(time.Second * 2)
 			time.Sleep(20 * time.Millisecond) // failed to force-include tx: type: 2 sender; err: nonce too high
@@ -74,8 +83,7 @@ func TestBatcherFullChannelsAfterDowntime(gt *testing.T) {
 	// For reth: wait for the async pipeline to finish processing all
 	// manually-sequenced blocks before calling StartSequencer, so op-node picks
 	// up the correct EL head and does not hit "L1 origin break".
-	lastBlockNum := sys.L2EL.BlockRefByHash(parent).Number
-	sys.L2EL.Reached(eth.Unsafe, lastBlockNum, 60)
+	sys.L2EL.Reached(eth.Unsafe, parent.Number, 60)
 	sys.L2CL.StartSequencer()
 
 	l.Info("Current L1 unsafe block", "currentL1Unsafe", sys.L1EL.BlockRefByLabel(eth.Unsafe))

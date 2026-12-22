@@ -47,8 +47,6 @@ type EthL2BlockTxs interface {
 	// InfoAndFirstDepositByHash returns a block's first transaction decoded as
 	// a deposit — the L1-info deposit of an L2 block.
 	InfoAndFirstDepositByHash(ctx context.Context, hash common.Hash) (eth.BlockInfo, *optypes.DepositTx, error)
-
-	InfoAndFirstDepositByNumber(ctx context.Context, number uint64) (eth.BlockInfo, *optypes.DepositTx, error)
 }
 
 type EthPayload interface {

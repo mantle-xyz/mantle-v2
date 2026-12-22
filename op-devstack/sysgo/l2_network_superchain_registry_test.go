@@ -16,6 +16,8 @@ func TestRegistryGenesis(t *testing.T) {
 			genesis, err := registryGenesis(cfg.L2ChainID.Uint64())
 			require.NoError(t, err)
 			require.Equal(t, cfg.L2ChainID, genesis.Config.ChainID)
+			require.NotNil(t, genesis.Config.Optimism)
+			require.Equal(t, cfg.CanyonTime, genesis.Config.CanyonTime)
 			require.Equal(t, cfg.CanyonTime, genesis.Config.ShanghaiTime)
 			require.Equal(t, cfg.EcotoneTime, genesis.Config.CancunTime)
 			require.Equal(t, cfg.IsthmusTime, genesis.Config.PragueTime)

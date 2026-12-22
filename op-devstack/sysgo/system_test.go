@@ -100,9 +100,9 @@ func testSystem(ids DefaultInteropSystemIDs, system stack.System) {
 		require.Equal(ids.L2B, v.ID())
 	})
 
-	t.Run("op-geth match", func(t devtest.T) {
-		elNode := system.L2Network(match.L2ChainA).L2ELNode(match.OpGeth)
-		t.Require().Equal(string(match.OpGeth), elNode.Label(match.LabelVendor))
+	t.Run("op-reth match", func(t devtest.T) {
+		elNode := system.L2Network(match.L2ChainA).L2ELNode(match.OpReth)
+		t.Require().Equal(string(match.OpReth), elNode.Label(match.LabelVendor))
 	})
 
 	t.Run("find CL", func(t devtest.T) {

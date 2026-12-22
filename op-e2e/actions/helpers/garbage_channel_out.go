@@ -12,7 +12,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
@@ -73,7 +72,7 @@ type Writer interface {
 type ChannelOutIface interface {
 	ID() derive.ChannelID
 	Reset() error
-	AddBlock(rollupCfg *rollup.Config, block *types.Block) (*derive.L1BlockInfo, error)
+	AddBlock(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*derive.L1BlockInfo, error)
 	ReadyBytes() int
 	Flush() error
 	Close() error
@@ -152,23 +151,8 @@ func (co *GarbageChannelOut) Reset() error {
 	return err
 }
 
-// AddBlock adds a block to the channel. It returns an error
-// if there is a problem adding the block. The only sentinel
-// error that it returns is ErrTooManyRLPBytes. If this error
-// is returned, the channel should be closed and a new one
-// should be made.
-func (co *GarbageChannelOut) AddBlock(rollupCfg *rollup.Config, block *types.Block) (*derive.L1BlockInfo, error) {
-	if co.closed {
-		return nil, errors.New("already closed")
-	}
-	batch, l1Info, err := derive.BlockToSingularBatch(rollupCfg, block)
-	if err != nil {
-		return nil, err
-	}
-	return co.addBatch(rollupCfg, derive.NewBatchData(batch), l1Info, block.Time())
-}
-
-func (co *GarbageChannelOut) AddPayload(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*derive.L1BlockInfo, error) {
+// AddBlock encodes the L2 block before applying the configured corruption.
+func (co *GarbageChannelOut) AddBlock(rollupCfg *rollup.Config, payload *eth.ExecutionPayload) (*derive.L1BlockInfo, error) {
 	if co.closed {
 		return nil, errors.New("already closed")
 	}

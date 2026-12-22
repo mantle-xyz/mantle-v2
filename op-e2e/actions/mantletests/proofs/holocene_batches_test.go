@@ -105,7 +105,7 @@ func Test_ProgramAction_ArsiaBatches(gt *testing.T) {
 
 		targetHeadNumber := max(testCfg.Custom.blocks)
 		nonce := uint64(0)
-		for env.Engine.L2Chain().CurrentBlock().Number.Uint64() < uint64(targetHeadNumber) {
+		for env.Engine.LatestHeader(t).Number.Uint64() < uint64(targetHeadNumber) {
 			// Get gas price parameters
 			latestHeader, err := env.Engine.EthClient().HeaderByNumber(t.Ctx(), nil)
 			require.NoError(t, err)

@@ -38,7 +38,6 @@ type L2AltDA struct {
 	batcher    *helpers.L2Batcher
 	sequencer  *helpers.L2Sequencer
 	engine     *helpers.L2Engine
-	engCl      *sources.EngineClient
 	sd         *e2eutils.SetupData
 	dp         *e2eutils.DeployParams
 	miner      *helpers.L1Miner
@@ -73,7 +72,7 @@ func NewL2AltDA(t helpers.Testing, params ...AltDAParam) *L2AltDA {
 
 	jwtPath := e2eutils.WriteDefaultJWT(t)
 	engine := helpers.NewL2Engine(t, log, sd.L2Cfg, jwtPath)
-	engCl := engine.EngineClient(t, sd.RollupCfg)
+	engCl := engine.ActionClient(t, sd.RollupCfg)
 
 	storage := &altda.DAErrFaker{Client: altda.NewMockDAClient(log)}
 
@@ -89,13 +88,13 @@ func NewL2AltDA(t helpers.Testing, params ...AltDAParam) *L2AltDA {
 	miner.ActL1SetFeeRecipient(common.Address{'A'})
 	sequencer.ActL2PipelineFull(t)
 
-	batcher := helpers.NewL2Batcher(log, sd.RollupCfg, helpers.AltDABatcherCfg(dp, storage), sequencer.RollupClient(), l1Client, engine.EthClient(), engCl)
+	batcher := helpers.NewL2Batcher(log, sd.RollupCfg, helpers.AltDABatcherCfg(dp, storage), sequencer.RollupClient(), l1Client, engCl)
 
 	addresses := e2eutils.CollectAddresses(sd, dp)
 	cl := engine.EthClient()
 	l2UserEnv := &helpers.BasicUserEnv[*helpers.L2Bindings]{
 		EthCl:          cl,
-		Signer:         types.LatestSigner(sd.L2Cfg.Config),
+		Signer:         types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 		AddressCorpora: addresses,
 		Bindings:       helpers.NewL2Bindings(t, cl, engine.GethClient()),
 	}
@@ -122,7 +121,6 @@ func NewL2AltDA(t helpers.Testing, params ...AltDAParam) *L2AltDA {
 		batcher:   batcher,
 		sequencer: sequencer,
 		engine:    engine,
-		engCl:     engCl,
 		sd:        sd,
 		dp:        dp,
 		miner:     miner,
@@ -137,7 +135,7 @@ func (a *L2AltDA) StorageClient() *altda.DAErrFaker {
 func (a *L2AltDA) NewVerifier(t helpers.Testing) *helpers.L2Verifier {
 	jwtPath := e2eutils.WriteDefaultJWT(t)
 	engine := helpers.NewL2Engine(t, a.log, a.sd.L2Cfg, jwtPath)
-	engCl := engine.EngineClient(t, a.sd.RollupCfg)
+	engCl := engine.ActionClient(t, a.sd.RollupCfg)
 	l1F, err := sources.NewL1Client(a.miner.RPCClient(), a.log, nil, sources.L1ClientDefaultConfig(a.sd.RollupCfg, false, sources.RPCKindBasic))
 	require.NoError(t, err)
 
@@ -248,9 +246,9 @@ func (a *L2AltDA) ActL1Blocks(t helpers.Testing, n uint64) {
 	}
 }
 
-func (a *L2AltDA) GetLastTxBlock(t helpers.Testing) *types.Block {
+func (a *L2AltDA) GetLastTxBlock(t helpers.Testing) *types.Header {
 	rcpt := a.alice.L2.LastTxReceipt(t)
-	blk, err := a.engine.EthClient().BlockByHash(t.Ctx(), rcpt.BlockHash)
+	blk, err := a.engine.EthClient().HeaderByHash(t.Ctx(), rcpt.BlockHash)
 	require.NoError(t, err)
 	return blk
 }
@@ -295,7 +293,7 @@ func TestAltDA_ChallengeExpired(gt *testing.T) {
 	harness.sequencer.ActL2PipelineFull(t)
 
 	// get new block with same number to compare
-	newBlk, err := harness.engine.EthClient().BlockByNumber(t.Ctx(), blk.Number())
+	newBlk, err := harness.engine.EthClient().HeaderByNumber(t.Ctx(), blk.Number)
 	require.NoError(t, err)
 
 	// reorg happened even though data was available
@@ -423,7 +421,7 @@ func TestAltDA_ChallengeReorg(gt *testing.T) {
 	// derivation pipeline reorgs the commitment out of the chain
 	harness.sequencer.ActL2PipelineFull(t)
 
-	newBlk, err := harness.engine.EthClient().BlockByNumber(t.Ctx(), blk.Number())
+	newBlk, err := harness.engine.EthClient().HeaderByNumber(t.Ctx(), blk.Number)
 	require.NoError(t, err)
 
 	// confirm the reorg did happen
@@ -475,7 +473,7 @@ func TestAltDA_SequencerStalledMultiChallenges(gt *testing.T) {
 	a.sequencer.ActL1HeadSignal(t)
 
 	unsafe := a.sequencer.L2Unsafe()
-	unsafeBlk, err := a.engine.EthClient().BlockByHash(t.Ctx(), unsafe.Hash)
+	unsafeBlk, err := a.engine.EthClient().HeaderByHash(t.Ctx(), unsafe.Hash)
 	require.NoError(t, err)
 
 	// advance the pipeline until it errors out as it is still stuck
@@ -517,7 +515,7 @@ func TestAltDA_SequencerStalledMultiChallenges(gt *testing.T) {
 	a.sequencer.ActL2PipelineFull(t)
 
 	// verify that the chain did not reorg out
-	safeBlk, err := a.engine.EthClient().BlockByNumber(t.Ctx(), unsafeBlk.Number())
+	safeBlk, err := a.engine.EthClient().HeaderByNumber(t.Ctx(), unsafeBlk.Number)
 	require.NoError(t, err)
 	require.Equal(t, unsafeBlk.Hash(), safeBlk.Hash())
 }

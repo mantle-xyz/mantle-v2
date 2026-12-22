@@ -20,7 +20,7 @@ test-external-%:
 	$(go_test) $(go_test_flags) --externalL2 ./external_$*/
 
 test-ws:
-	$(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/...
+	$(go_test) $(go_test_flags) ./system/... ./e2eutils/...
 .PHONY: test-ws
 
 test-actions:
@@ -28,15 +28,12 @@ test-actions:
 .PHONY: test-actions
 
 test-http:
-	OP_E2E_USE_HTTP=true $(go_test) $(go_test_flags) ./system/... ./e2eutils/... ./opgeth/...
+	OP_E2E_USE_HTTP=true $(go_test) $(go_test_flags) ./system/... ./e2eutils/...
 .PHONY: test-http
 
 clean:
 	rm -r ../.devnet
 .PHONY: clean
-
-fuzz:
-	parallel --tag -N1 "go test -run NOTAREALTEST -tags cgo_test -v -fuzztime 10s -fuzz {} ./opgeth" ::: FuzzFjordCostFunction FuzzFastLzGethSolidity FuzzFastLzCgo
 
 ifndef CONTRACT
 gen-binding:

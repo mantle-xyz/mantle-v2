@@ -70,7 +70,7 @@ func (mbf *minBaseFeeEnv) setMinBaseFeeViaSytemConfigOnL1(t devtest.T, minBaseFe
 	elClient := mbf.l1Client.Escape().EthClient()
 	customPlan := txplan.Combine(
 		owner.Plan(),
-		txplan.WithRetryInclusion(elClient, 10, retry.Exponential()),
+		txplan.WithRetryInclusion(txplan.FromRPC(elClient), 10, retry.Exponential()),
 	)
 
 	receipt, err := contractio.Write(mbf.systemConfig.SetMinBaseFee(minBaseFee), t.Ctx(), customPlan)

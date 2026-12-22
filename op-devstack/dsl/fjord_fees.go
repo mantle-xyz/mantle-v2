@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-service/apis"
@@ -24,7 +25,7 @@ type FjordFees struct {
 }
 
 type FjordFeesValidationResult struct {
-	TransactionReceipt  *types.Receipt
+	TransactionReceipt  *optypes.Receipt
 	L1Fee               *big.Int
 	L2Fee               *big.Int
 	BaseFee             *big.Int
@@ -144,7 +145,7 @@ func (ff *FjordFees) calculateVaultIncreases(before, after VaultBalances) VaultB
 }
 
 // validateFjordFeatures validates that the features of the Fjord transaction are correct
-func (ff *FjordFees) validateFjordFeatures(receipt *types.Receipt, l1Fee *big.Int) (uint64, *big.Int) {
+func (ff *FjordFees) validateFjordFeatures(receipt *optypes.Receipt, l1Fee *big.Int) (uint64, *big.Int) {
 	ff.require.NotNil(receipt.L1Fee, "L1 fee should be present in Fjord")
 	ff.require.True(l1Fee.Cmp(big.NewInt(0)) > 0, "L1 fee should be greater than 0 in Fjord")
 
@@ -266,7 +267,7 @@ func (ff *FjordFees) validateVaultIncreaseFees(
 }
 
 // FindSignedTransactionFromReceipt finds the signed transaction from a receipt and block
-func FindSignedTransactionFromReceipt(ctx context.Context, client apis.EthClient, receipt *types.Receipt) (*types.Transaction, error) {
+func FindSignedTransactionFromReceipt(ctx context.Context, client apis.EthClient, receipt *optypes.Receipt) (*types.Transaction, error) {
 	_, txs, err := client.InfoAndUserTxsByHash(ctx, receipt.BlockHash)
 	if err != nil {
 		return nil, err

@@ -10,7 +10,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
 	"github.com/ethereum-optimism/optimism/op-node/node/safedb"
-	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/sync"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
@@ -41,14 +40,15 @@ func TestDeriveChainFromNearL1Genesis(gt *testing.T) {
 	miner.ActEmptyBlock(t)
 	require.EqualValues(gt, 1, miner.L1Chain().CurrentBlock().Number.Uint64())
 
-	ref, err := derive.L2BlockToBlockRef(sequencer.RollupCfg, seqEngine.L2Chain().Genesis())
+	engCl := seqEngine.EngineClient(t, sequencer.RollupCfg)
+	ref, err := engCl.L2BlockRefByNumber(t.Ctx(), 0)
 	require.NoError(gt, err)
 	require.EqualValues(gt, 0, ref.L1Origin.Number)
 
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
-	l2BlockNum := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
-	ref, err = derive.L2BlockToBlockRef(sequencer.RollupCfg, seqEngine.L2Chain().GetBlockByNumber(l2BlockNum))
+	l2BlockNum := seqEngine.LatestHeader(t).Number.Uint64()
+	ref, err = engCl.L2BlockRefByNumber(t.Ctx(), l2BlockNum)
 	require.NoError(gt, err)
 	require.EqualValues(gt, 1, ref.L1Origin.Number)
 
@@ -62,7 +62,7 @@ func TestDeriveChainFromNearL1Genesis(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.CalldataType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	batcher.ActSubmitAll(t)
 	require.EqualValues(gt, l2BlockNum, batcher.L2BufferedBlock.Number)
@@ -79,7 +79,7 @@ func TestDeriveChainFromNearL1Genesis(gt *testing.T) {
 	// Process batches so safe head updates
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActL2PipelineFull(t)
-	require.EqualValues(gt, l2BlockNum, seqEngine.L2Chain().CurrentSafeBlock().Number.Uint64())
+	require.EqualValues(gt, l2BlockNum, seqEngine.SafeHeader(t).Number.Uint64())
 
 	// Finalize L1 and process so L2 finalized updates
 	miner.ActL1Safe(t, miner.L1Chain().CurrentBlock().Number.Uint64())
@@ -87,7 +87,7 @@ func TestDeriveChainFromNearL1Genesis(gt *testing.T) {
 	sequencer.ActL1SafeSignal(t)
 	sequencer.ActL1FinalizedSignal(t)
 	sequencer.ActL2PipelineFull(t)
-	require.EqualValues(gt, l2BlockNum, seqEngine.L2Chain().CurrentFinalBlock().Number.Uint64())
+	require.EqualValues(gt, l2BlockNum, seqEngine.FinalizedHeader(t).Number.Uint64())
 
 	// Create a new verifier using the existing engine so it already has the safe and finalized heads set.
 	// This is the same situation as if op-node restarted at this point.
@@ -96,8 +96,8 @@ func TestDeriveChainFromNearL1Genesis(gt *testing.T) {
 	verifier := helpers.NewL2Verifier(t, logger, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), altda.Disabled,
 		l2Cl, sd.RollupCfg, sd.L1Cfg.Config, sd.DependencySet, &sync.Config{}, safedb.Disabled)
 	verifier.ActL2PipelineFull(t) // Should not get stuck in a reset loop forever
-	require.EqualValues(gt, l2BlockNum, seqEngine.L2Chain().CurrentSafeBlock().Number.Uint64())
-	require.EqualValues(gt, l2BlockNum, seqEngine.L2Chain().CurrentFinalBlock().Number.Uint64())
+	require.EqualValues(gt, l2BlockNum, seqEngine.SafeHeader(t).Number.Uint64())
+	require.EqualValues(gt, l2BlockNum, seqEngine.FinalizedHeader(t).Number.Uint64())
 	syncStatus := verifier.SyncStatus()
 	require.EqualValues(gt, l2BlockNum, syncStatus.SafeL2.Number)
 	require.EqualValues(gt, l2BlockNum, syncStatus.FinalizedL2.Number)

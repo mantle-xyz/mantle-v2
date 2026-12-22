@@ -2,6 +2,8 @@ package opnode
 
 import (
 	"context"
+	"slices"
+	"sync"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 
@@ -34,3 +36,32 @@ func (n *FnTracer) OnPublishL2Payload(ctx context.Context, payload *eth.Executio
 }
 
 var _ tracer.Tracer = (*FnTracer)(nil)
+
+// PayloadTrace records the two ends of an unsafe sync path. Both callbacks
+// can still be running when the test inspects the trace.
+type PayloadTrace struct {
+	mu                  sync.Mutex
+	published, received []eth.BlockID
+}
+
+func (tr *PayloadTrace) Publisher() *FnTracer {
+	return &FnTracer{OnPublishL2PayloadFn: func(_ context.Context, payload *eth.ExecutionPayloadEnvelope) {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		tr.published = append(tr.published, payload.ExecutionPayload.ID())
+	}}
+}
+
+func (tr *PayloadTrace) Receiver() *FnTracer {
+	return &FnTracer{OnUnsafeL2PayloadFn: func(_ context.Context, _ peer.ID, payload *eth.ExecutionPayloadEnvelope) {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		tr.received = append(tr.received, payload.ExecutionPayload.ID())
+	}}
+}
+
+func (tr *PayloadTrace) Snapshot() (published, received []eth.BlockID) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return slices.Clone(tr.published), slices.Clone(tr.received)
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
@@ -61,28 +62,31 @@ func TestFjordNetworkUpgradeTransactions(gt *testing.T) {
 	sequencer.ActBuildL2ToFjord(t)
 
 	// get latest block
-	latestBlock, err := ethCl.BlockByNumber(context.Background(), nil)
+	latestBlock, err := ethCl.HeaderByNumber(t.Ctx(), nil)
 	require.NoError(t, err)
-	require.Equal(t, sequencer.L2Unsafe().Number, latestBlock.Number().Uint64())
+	require.Equal(t, sequencer.L2Unsafe().Number, latestBlock.Number.Uint64())
 
-	transactions := latestBlock.Transactions()
+	envelope, err := engine.SourceClient().PayloadByHash(t.Ctx(), latestBlock.Hash())
+	require.NoError(t, err)
+	transactions := envelope.ExecutionPayload.Transactions
 	// L1Block: 1 set-L1-info + 1 deploys + 1 upgradeTo + 1 enable fjord on GPO
 	// See [derive.FjordNetworkUpgradeTransactions]
 	require.Equal(t, 4, len(transactions))
 
 	// All transactions are successful
 	for i := 1; i < 4; i++ {
-		txn := transactions[i]
+		txn, err := optypes.UnmarshalDepositTx(transactions[i])
+		require.NoError(t, err, "upgrade transaction %d", i)
 		receipt, err := ethCl.TransactionReceipt(context.Background(), txn.Hash())
 		require.NoError(t, err)
 		require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
-		require.NotEmpty(t, txn.Data(), "upgrade tx must provide input data")
+		require.NotEmpty(t, txn.Data, "upgrade tx must provide input data")
 	}
 
 	expectedGasPriceOracleAddress := crypto.CreateAddress(derive.GasPriceOracleFjordDeployerAddress, 0)
 
 	// Gas Price Oracle Proxy is updated
-	updatedGasPriceOracleAddress, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, genesis.ImplementationSlot, latestBlock.Number())
+	updatedGasPriceOracleAddress, err := ethCl.StorageAt(context.Background(), predeploys.GasPriceOracleAddr, genesis.ImplementationSlot, latestBlock.Number)
 	require.NoError(t, err)
 	require.Equal(t, expectedGasPriceOracleAddress, common.BytesToAddress(updatedGasPriceOracleAddress))
 	require.NotEqualf(t, initialGasPriceOracleAddress, updatedGasPriceOracleAddress, "Gas Price Oracle Proxy address should have changed")

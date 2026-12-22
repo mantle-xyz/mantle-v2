@@ -88,6 +88,7 @@ func WithTestSequencer(testSequencerID stack.TestSequencerID, l1CLID stack.L1CLN
 		require.NoError(err)
 		engineCl, err := dialEngine(p.Ctx(), l1EL.AuthRPC(), orch.jwtSecret)
 		require.NoError(err)
+		p.Cleanup(engineCl.Close)
 
 		l1CL, ok := orch.l1CLs.Get(l1CLID)
 		require.True(ok, "l1 CL node required")
@@ -137,7 +138,6 @@ func WithTestSequencer(testSequencerID stack.TestSequencerID, l1CLID stack.L1CLN
 				bid_L1: {
 					L1: &fakepos.Config{
 						ChainConfig:       orch.wb.outL1Genesis.Config,
-						L1ChainConfig:     orch.wb.outL1Genesis.Config,
 						EngineAPI:         engineCl,
 						Backend:           l1ELClient,
 						Beacon:            l1CL.beacon,

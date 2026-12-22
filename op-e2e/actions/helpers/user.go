@@ -9,7 +9,9 @@ import (
 	"math/rand"
 	"time"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
@@ -248,6 +250,15 @@ func (s *BasicUser[B]) LastTxReceipt(t Testing) *types.Receipt {
 	return receipt
 }
 
+// LastL2TxReceipt also reads the Mantle fee fields omitted by ethclient.
+func (s *BasicUser[B]) LastL2TxReceipt(t Testing) *optypes.Receipt {
+	t.Helper()
+	require.NotEqual(t, s.lastTxHash, common.Hash{}, "must send tx before getting last receipt")
+	receipt, err := sources.FetchL2Receipt(t.Ctx(), s.env.EthCl.Client(), s.lastTxHash)
+	require.NoError(t, err)
+	return receipt
+}
+
 func (s *BasicUser[B]) Secret() *ecdsa.PrivateKey {
 	return s.account
 }
@@ -437,17 +448,17 @@ func (s *CrossLayerUser) GetLastDepositL2Receipt(t Testing) (*types.Receipt, err
 
 func (s *CrossLayerUser) getLastWithdrawalParams(t Testing) (*withdrawals.ProvenWithdrawalParameters, error) {
 	receipt := s.L2.CheckReceipt(t, true, s.lastL2WithdrawalTxHash)
-	l2WithdrawalBlock, err := s.L2.env.EthCl.BlockByNumber(t.Ctx(), receipt.BlockNumber)
+	l2WithdrawalBlock, err := s.L2.env.EthCl.HeaderByNumber(t.Ctx(), receipt.BlockNumber)
 	require.NoError(t, err)
 
 	latestGame, err := withdrawals.FindLatestGame(t.Ctx(), &s.L1.env.Bindings.DisputeGameFactory.DisputeGameFactoryCaller, &s.L1.env.Bindings.OptimismPortal2.OptimismPortal2Caller)
 	require.NoError(t, err)
 	l2OutputBlockNr := new(big.Int).SetBytes(latestGame.ExtraData[0:32])
-	l2OutputBlock, err := s.L2.env.EthCl.BlockByNumber(t.Ctx(), l2OutputBlockNr)
+	l2OutputBlock, err := s.L2.env.EthCl.HeaderByNumber(t.Ctx(), l2OutputBlockNr)
 	require.NoError(t, err)
 
-	if l2OutputBlock.NumberU64() < l2WithdrawalBlock.NumberU64() {
-		return nil, fmt.Errorf("the latest L2 output is %d and is not past L2 block %d that includes the withdrawal yet, no withdrawal can be proved yet", l2OutputBlock.NumberU64(), l2WithdrawalBlock.NumberU64())
+	if l2OutputBlock.Number.Uint64() < l2WithdrawalBlock.Number.Uint64() {
+		return nil, fmt.Errorf("the latest L2 output is %d and is not past L2 block %d that includes the withdrawal yet, no withdrawal can be proved yet", l2OutputBlock.Number.Uint64(), l2WithdrawalBlock.Number.Uint64())
 	}
 
 	params, err := withdrawals.ProveWithdrawalParametersFaultProofs(

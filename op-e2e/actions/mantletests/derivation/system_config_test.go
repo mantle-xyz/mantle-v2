@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"testing"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	upgradesHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/mantleupgrades/helpers"
 	bindings "github.com/ethereum-optimism/optimism/op-e2e/mantlebindings"
@@ -69,10 +70,10 @@ func BatcherKeyRotation(gt *testing.T, isSpanBatch bool) {
 
 	// the default batcher
 	batcherA := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSpanBatcherCfg(dp),
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	if !isSpanBatch {
 		batcherA = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-			rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+			rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	}
 	// a batcher with a new key
@@ -82,7 +83,7 @@ func BatcherKeyRotation(gt *testing.T, isSpanBatch bool) {
 	}
 	altCfg.BatcherKey = dp.Secrets.Bob
 	batcherB := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &altCfg,
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -270,15 +271,15 @@ func GPOParamsChange(gt *testing.T, isSpanBatch bool) {
 	log := testlog.Logger(t, log.LevelDebug)
 	miner, seqEngine, sequencer := actionsHelpers.SetupSequencerTest(t, sd, log)
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSpanBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	if !isSpanBatch {
 		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-			sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+			sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	}
 	alice := actionsHelpers.NewBasicUser[any](log, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)
@@ -360,7 +361,7 @@ func GPOParamsChange(gt *testing.T, isSpanBatch bool) {
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(t)
 	sequencer.ActL2EndBlock(t)
 
-	receipt := alice.LastTxReceipt(t)
+	receipt := alice.LastL2TxReceipt(t)
 	require.Equal(t, basefee, receipt.L1GasPrice, "L1 gas price matches basefee of L1 origin")
 	require.NotZero(t, receipt.L1GasUsed, "L2 tx uses L1 data")
 	require.NotZero(t, receipt.L1Fee, "L1 fee should be non-zero")
@@ -497,7 +498,7 @@ func GPOParamsChange(gt *testing.T, isSpanBatch bool) {
 	require.Equal(t, newBaseFeeScalar, updatedBaseFeeScalar, "BaseFeeScalar mismatch")
 	require.Equal(t, newBlobBaseFeeScalar, updatedBlobBaseFeeScalar, "BlobBaseFeeScalar mismatch")
 
-	receipt2 := alice.LastTxReceipt(t)
+	receipt2 := alice.LastL2TxReceipt(t)
 	require.Equal(t, basefeeGPOUpdate, receipt2.L1GasPrice, "L1 gas price mismatch")
 	require.NotZero(t, receipt2.L1GasUsed, "L2 tx should use L1 data")
 	require.NotZero(t, receipt2.L1Fee, "L1 fee should be non-zero")
@@ -544,7 +545,7 @@ func GPOParamsChange(gt *testing.T, isSpanBatch bool) {
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(t)
 	sequencer.ActL2EndBlock(t)
 
-	receipt3 := alice.LastTxReceipt(t)
+	receipt3 := alice.LastL2TxReceipt(t)
 	require.Equal(t, basefee, receipt3.L1GasPrice, "L1 gas price mismatch")
 	require.NotZero(t, receipt3.L1GasUsed, "L2 tx should use L1 data")
 	require.NotZero(t, receipt3.L1Fee, "L1 fee should be non-zero")
@@ -596,15 +597,15 @@ func OperatorFeeScalarsChange(gt *testing.T, isSpanBatch bool) {
 	log := testlog.Logger(t, log.LevelDebug)
 	miner, seqEngine, sequencer := actionsHelpers.SetupSequencerTest(t, sd, log)
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSpanBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	if !isSpanBatch {
 		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-			sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+			sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	}
 	alice := actionsHelpers.NewBasicUser[any](log, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)
@@ -653,7 +654,7 @@ func OperatorFeeScalarsChange(gt *testing.T, isSpanBatch bool) {
 	sequencer.ActL2EndBlock(t)
 
 	//record tx operator fee
-	receipt := alice.LastTxReceipt(t)
+	receipt := alice.LastL2TxReceipt(t)
 	require.Equal(t, L1GasPrice, receipt.L1GasPrice, "L1 gas price mismatch")
 	require.Equal(t, OperatorfeeConstant, *receipt.OperatorFeeConstant, "Operator fee constant mismatch")
 	require.Equal(t, OperatorfeeScalar, *receipt.OperatorFeeScalar, "Operator fee scalar mismatch")
@@ -715,7 +716,7 @@ func OperatorFeeScalarsChange(gt *testing.T, isSpanBatch bool) {
 	require.Equal(t, updatedOperatorFeeConstant, uint64(newOperatorFeeConstant), "Operator fee constant mismatch")
 	require.Equal(t, updatedOperatorFeeScalar, newOperatorfeeScalar, "Operator fee scalar mismatch")
 
-	receipt2 := alice.LastTxReceipt(t)
+	receipt2 := alice.LastL2TxReceipt(t)
 	require.Equal(t, L1GasPrice, receipt2.L1GasPrice, "L1 gas price mismatch")
 	require.Equal(t, uint64(newOperatorFeeConstant), *receipt2.OperatorFeeConstant, "Operator fee constant mismatch")
 	require.Equal(t, uint64(newOperatorfeeScalar), *receipt2.OperatorFeeScalar, "Operator fee scalar mismatch")
@@ -749,17 +750,17 @@ func GasLimitChange(gt *testing.T, isSpanBatch bool) {
 	log := testlog.Logger(t, log.LevelDebug)
 	miner, seqEngine, sequencer := actionsHelpers.SetupSequencerTest(t, sd, log)
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSpanBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	if !isSpanBatch {
 		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-			sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+			sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	}
 	sequencer.ActL2PipelineFull(t)
 	miner.ActEmptyBlock(t)
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	oldGasLimit := seqEngine.L2Chain().CurrentBlock().GasLimit
+	oldGasLimit := seqEngine.LatestHeader(t).GasLimit
 	require.Equal(t, oldGasLimit, uint64(dp.DeployConfig.L2GenesisBlockGasLimit))
 
 	// change gas limit on L1 to triple what it was
@@ -781,12 +782,12 @@ func GasLimitChange(gt *testing.T, isSpanBatch bool) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1HeadExcl(t)
 
-	require.Equal(t, oldGasLimit, seqEngine.L2Chain().CurrentBlock().GasLimit)
+	require.Equal(t, oldGasLimit, seqEngine.LatestHeader(t).GasLimit)
 	require.Equal(t, uint64(1), sequencer.SyncStatus().UnsafeL2.L1Origin.Number)
 
 	// now include the L1 block with the gaslimit change, and see if it changes as expected
 	sequencer.ActBuildToL1Head(t)
-	require.Equal(t, oldGasLimit*3, seqEngine.L2Chain().CurrentBlock().GasLimit)
+	require.Equal(t, oldGasLimit*3, seqEngine.LatestHeader(t).GasLimit)
 	require.Equal(t, uint64(2), sequencer.SyncStatus().UnsafeL2.L1Origin.Number)
 
 	// now submit all this to L1, and see if a verifier can sync and reproduce it
@@ -819,8 +820,9 @@ func TestTokenRatioInBlockChange(t *testing.T) {
 	dp.DeployConfig.NativeAssetLiquidityAmount = (*hexutil.Big)(new(big.Int).Mul(big.NewInt(2000), big.NewInt(1e18)))
 	dp.DeployConfig.LiquidityControllerOwner = dp.Addresses.Deployer
 
-	// Set initial tokenRatio: 1 ETH = 2000 MNT
-	initialTokenRatio := uint64(2000 * 1e6)
+	// Model the V2 oracle with its default token-ratio-scalar of 1.
+	// The 1e6 fee scalar denominator does not apply to tokenRatio.
+	initialTokenRatio := uint64(2000)
 	dp.DeployConfig.GasPriceOracleTokenRatio = initialTokenRatio
 
 	// Set Operator Fee parameters
@@ -843,13 +845,13 @@ func TestTokenRatioInBlockChange(t *testing.T) {
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	bob := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Bob, rand.New(rand.NewSource(5678)))
 	bob.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(gt)
@@ -940,7 +942,7 @@ func TestTokenRatioInBlockChange(t *testing.T) {
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(gt)
 
 	// Transaction 2: Update tokenRatio to 4000 MNT per ETH (should still use old tokenRatio)
-	newTokenRatio := uint64(4000 * 1e6) // Double the ratio (2000 -> 4000)
+	newTokenRatio := uint64(4000) // Double the ratio (2000 -> 4000)
 	newTokenRatioValue := new(big.Int).SetUint64(newTokenRatio)
 	_, err = gpoContract.SetTokenRatio(gpoOperator, newTokenRatioValue)
 	require.NoError(gt, err)
@@ -959,30 +961,9 @@ func TestTokenRatioInBlockChange(t *testing.T) {
 	// End the block
 	sequencer.ActL2EndBlock(gt)
 
-	// Get receipts from block transactions (more reliable than LastTxReceipt for multiple txs)
-	block := seqEngine.L2Chain().CurrentBlock()
-	blockNum := block.Number.Uint64()
-	fullBlock, err := seqEngine.EthClient().BlockByNumber(gt.Ctx(), new(big.Int).SetUint64(blockNum))
-	require.NoError(gt, err)
-
-	// Filter out deposit transactions (type 0x7E)
-	var userTxs []*types.Transaction
-	for _, tx := range fullBlock.Transactions() {
-		if tx.Type() != types.DepositTxType {
-			userTxs = append(userTxs, tx)
-		}
-	}
-	require.Equal(gt, 4, len(userTxs), "Block should contain exactly 4 user transactions (excluding deposits)")
-
-	// Get receipts for all four transactions
-	receipt1, err := seqEngine.EthClient().TransactionReceipt(gt.Ctx(), userTxs[0].Hash())
-	require.NoError(gt, err)
-	receipt2, err := seqEngine.EthClient().TransactionReceipt(gt.Ctx(), userTxs[1].Hash())
-	require.NoError(gt, err)
-	receipt3, err := seqEngine.EthClient().TransactionReceipt(gt.Ctx(), userTxs[2].Hash())
-	require.NoError(gt, err)
-	receipt4, err := seqEngine.EthClient().TransactionReceipt(gt.Ctx(), userTxs[3].Hash())
-	require.NoError(gt, err)
+	receipts := seqEngine.UserReceipts(gt, seqEngine.LatestHeader(gt).Hash())
+	require.Len(gt, receipts, 4)
+	receipt1, receipt2, receipt3, receipt4 := receipts[0], receipts[1], receipts[2], receipts[3]
 
 	// Record vault balances after
 	baseFeeVaultAfter, err := seqEngine.EthClient().BalanceAt(gt.Ctx(), baseFeeVault, nil)
@@ -1209,12 +1190,12 @@ func TestTokenRatioInBlockChange(t *testing.T) {
 // within a single block, each change is correctly applied to subsequent transactions.
 //
 // Block layout (6 transactions):
-// - Tx1 (Alice): normal tx, uses initial tokenRatio (1000*1e6)
-// - Tx2 (Alice): SetTokenRatio to 3000*1e6
-// - Tx3 (Bob): normal tx, should use 3000*1e6
-// - Tx4 (Alice): SetTokenRatio to 6000*1e6
-// - Tx5 (Mallory): normal tx, should use 6000*1e6
-// - Tx6 (Bob): normal tx, should use 6000*1e6
+// - Tx1 (Alice): normal tx, uses initial tokenRatio (1000)
+// - Tx2 (Alice): SetTokenRatio to 3000
+// - Tx3 (Bob): normal tx, should use 3000
+// - Tx4 (Alice): SetTokenRatio to 6000
+// - Tx5 (Mallory): normal tx, should use 6000
+// - Tx6 (Bob): normal tx, should use 6000
 //
 // This test exposes the caching bug in NewL1CostFuncArsia where Tx3 and Tx5
 // (first non-modifier tx after each ratio change) use the old cached tokenRatio.
@@ -1231,7 +1212,7 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 	dp.DeployConfig.LiquidityControllerOwner = dp.Addresses.Deployer
 
 	// Set initial tokenRatio: 1 ETH = 1000 MNT
-	initialTokenRatio := uint64(1000 * 1e6)
+	initialTokenRatio := uint64(1000)
 	dp.DeployConfig.GasPriceOracleTokenRatio = initialTokenRatio
 
 	// Set Operator Fee parameters
@@ -1254,19 +1235,19 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	bob := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Bob, rand.New(rand.NewSource(5678)))
 	bob.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	mallory := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Mallory, rand.New(rand.NewSource(9012)))
 	mallory.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(gt)
@@ -1326,9 +1307,7 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 	currentRatio, err := gpoContract.TokenRatio(&bind.CallOpts{})
 	require.NoError(gt, err)
 	require.Equal(gt, tokenRatioValue, currentRatio)
-	gt.Logf("Initial tokenRatio: %s (1 ETH = %s MNT)",
-		currentRatio.String(),
-		new(big.Int).Div(currentRatio, big.NewInt(1e6)).String())
+	gt.Logf("Initial tokenRatio: %s", currentRatio)
 
 	// Record balances BEFORE the block
 	aliceBalanceBefore, err := seqEngine.EthClient().BalanceAt(gt.Ctx(), dp.Addresses.Alice, nil)
@@ -1362,7 +1341,7 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(gt)
 
 	// Tx2: SetTokenRatio to 3000 (uses initial ratio 1000)
-	ratio2 := new(big.Int).SetUint64(uint64(3000 * 1e6))
+	ratio2 := big.NewInt(3000)
 	_, err = gpoContract.SetTokenRatio(gpoOperator, ratio2)
 	require.NoError(gt, err)
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(gt)
@@ -1373,7 +1352,7 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 	seqEngine.ActL2IncludeTx(dp.Addresses.Bob)(gt)
 
 	// Tx4: SetTokenRatio to 6000 (should use ratio 3000)
-	ratio4 := new(big.Int).SetUint64(uint64(6000 * 1e6))
+	ratio4 := big.NewInt(6000)
 	_, err = gpoContract.SetTokenRatio(gpoOperator, ratio4)
 	require.NoError(gt, err)
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(gt)
@@ -1390,25 +1369,8 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 
 	sequencer.ActL2EndBlock(gt)
 
-	// Get receipts from block
-	block := seqEngine.L2Chain().CurrentBlock()
-	blockNum := block.Number.Uint64()
-	fullBlock, err := seqEngine.EthClient().BlockByNumber(gt.Ctx(), new(big.Int).SetUint64(blockNum))
-	require.NoError(gt, err)
-
-	var userTxs []*types.Transaction
-	for _, tx := range fullBlock.Transactions() {
-		if tx.Type() != types.DepositTxType {
-			userTxs = append(userTxs, tx)
-		}
-	}
-	require.Equal(gt, 6, len(userTxs), "Block should contain exactly 6 user transactions")
-
-	receipts := make([]*types.Receipt, 6)
-	for i := 0; i < 6; i++ {
-		receipts[i], err = seqEngine.EthClient().TransactionReceipt(gt.Ctx(), userTxs[i].Hash())
-		require.NoError(gt, err)
-	}
+	receipts := seqEngine.UserReceipts(gt, seqEngine.LatestHeader(gt).Hash())
+	require.Len(gt, receipts, 6)
 
 	// ========== Log receipt data ==========
 	txLabels := []string{
@@ -1460,7 +1422,7 @@ func TestMultipleTokenRatioChangesInBlock(t *testing.T) {
 	require.NoError(gt, err)
 
 	// Helper: compute expected fee for a receipt
-	computeExpectedFee := func(r *types.Receipt) *big.Int {
+	computeExpectedFee := func(r *optypes.Receipt) *big.Int {
 		l2Fee := new(big.Int).Mul(new(big.Int).SetUint64(r.GasUsed), r.EffectiveGasPrice)
 		opFee, err := gpoContract.GetOperatorFee(&bind.CallOpts{}, new(big.Int).SetUint64(r.GasUsed))
 		require.NoError(gt, err)
@@ -1670,12 +1632,12 @@ func testFeeParamsInBlockChange(gt *testing.T, forkName string) {
 	logger := testlog.Logger(t, log.LevelDebug)
 	miner, seqEngine, sequencer := actionsHelpers.SetupSequencerTest(t, sd, logger)
 	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)
@@ -1778,7 +1740,7 @@ func testFeeParamsInBlockChange(gt *testing.T, forkName string) {
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(t)
 	sequencer.ActL2EndBlock(t)
 
-	refReceipt := alice.LastTxReceipt(t)
+	refReceipt := alice.LastL2TxReceipt(t)
 	require.Equal(t, types.ReceiptStatusSuccessful, refReceipt.Status)
 	gt.Logf("[%s] Reference tx L1Fee=%s", forkName, refReceipt.L1Fee.String())
 
@@ -1949,7 +1911,7 @@ func testFeeParamsInBlockChange(gt *testing.T, forkName string) {
 	}
 
 	// Get receipt for Alice's tx
-	receipt := alice.LastTxReceipt(t)
+	receipt := alice.LastL2TxReceipt(t)
 	require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
 
 	// Calculate vault balance changes (independent data source from blockchain)
@@ -1962,9 +1924,7 @@ func testFeeParamsInBlockChange(gt *testing.T, forkName string) {
 	actualDeduction := new(big.Int).Sub(aliceBalanceBefore, aliceBalanceAfter)
 
 	// Get current block header to check base fee
-	latestBlock, err := seqEngine.EthClient().BlockByNumber(t.Ctx(), nil)
-	require.NoError(t, err)
-	baseFee := latestBlock.BaseFee()
+	baseFee := seqEngine.LatestHeader(t).BaseFee
 
 	gt.Logf("[%s] ========== Fee Verification ==========", forkName)
 	gt.Logf("[%s] Receipt GasUsed: %d", forkName, receipt.GasUsed)
@@ -2169,13 +2129,13 @@ func testTokenRatioInBlockChange_Forks(gt *testing.T, forkName string) {
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	bob := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Bob, rand.New(rand.NewSource(5678)))
 	bob.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)
@@ -2339,20 +2299,9 @@ func testTokenRatioInBlockChange_Forks(gt *testing.T, forkName string) {
 	require.Equal(t, newTokenRatio, updatedRatio.Uint64(), "tokenRatio should be updated")
 	gt.Logf("[%s] TokenRatio updated: %d → %d", forkName, initialTokenRatio, updatedRatio.Uint64())
 
-	// Get block and receipts
-	latestBlock, err := seqEngine.EthClient().BlockByNumber(t.Ctx(), nil)
-	require.NoError(t, err)
-	txs := latestBlock.Transactions()
-	// Block should have: deposit tx + Tx1 + Tx2 + Tx3 = 4 txs
-	require.GreaterOrEqual(t, len(txs), 4, "block should have at least 4 transactions")
-
-	// Get receipts for user txs (skip deposit tx at index 0)
-	receipt1, err := seqEngine.EthClient().TransactionReceipt(t.Ctx(), txs[1].Hash())
-	require.NoError(t, err)
-	receipt2, err := seqEngine.EthClient().TransactionReceipt(t.Ctx(), txs[2].Hash())
-	require.NoError(t, err)
-	receipt3, err := seqEngine.EthClient().TransactionReceipt(t.Ctx(), txs[3].Hash())
-	require.NoError(t, err)
+	receipts := seqEngine.UserReceipts(t, seqEngine.LatestHeader(t).Hash())
+	require.GreaterOrEqual(t, len(receipts), 3)
+	receipt1, receipt2, receipt3 := receipts[0], receipts[1], receipts[2]
 
 	require.Equal(t, types.ReceiptStatusSuccessful, receipt1.Status, "Tx1 should succeed")
 	require.Equal(t, types.ReceiptStatusSuccessful, receipt2.Status, "Tx2 should succeed")
@@ -2637,18 +2586,18 @@ func testFeeParamsAndRatioInBlockChange(gt *testing.T, forkName string) {
 	logger := testlog.Logger(t, log.LevelDebug)
 	miner, seqEngine, sequencer := actionsHelpers.SetupSequencerTest(t, sd, logger)
 	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	bob := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Bob, rand.New(rand.NewSource(5678)))
 	bob.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)
@@ -2906,19 +2855,9 @@ func testFeeParamsAndRatioInBlockChange(gt *testing.T, forkName string) {
 	require.Equal(t, newTokenRatio, updatedRatio.Uint64(), "tokenRatio should be updated")
 	gt.Logf("[%s] TokenRatio updated: %d → %d", forkName, initialTokenRatio, updatedRatio.Uint64())
 
-	// Get block and receipts
-	latestBlock, err := seqEngine.EthClient().BlockByNumber(t.Ctx(), nil)
-	require.NoError(t, err)
-	txs := latestBlock.Transactions()
-	// Block should have: deposit tx + Tx2 + Tx3 + Tx4 = 4 txs
-	require.GreaterOrEqual(t, len(txs), 4, "block should have at least 4 transactions")
-
-	receipt2, err := seqEngine.EthClient().TransactionReceipt(t.Ctx(), txs[1].Hash())
-	require.NoError(t, err)
-	receipt3, err := seqEngine.EthClient().TransactionReceipt(t.Ctx(), txs[2].Hash())
-	require.NoError(t, err)
-	receipt4, err := seqEngine.EthClient().TransactionReceipt(t.Ctx(), txs[3].Hash())
-	require.NoError(t, err)
+	receipts := seqEngine.UserReceipts(t, seqEngine.LatestHeader(t).Hash())
+	require.GreaterOrEqual(t, len(receipts), 3)
+	receipt2, receipt3, receipt4 := receipts[0], receipts[1], receipts[2]
 
 	require.Equal(t, types.ReceiptStatusSuccessful, receipt2.Status, "Tx2 should succeed")
 	require.Equal(t, types.ReceiptStatusSuccessful, receipt3.Status, "Tx3 should succeed")

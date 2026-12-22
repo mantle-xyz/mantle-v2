@@ -188,15 +188,9 @@ func (block *RPCBlock) Verify() error {
 	isL2 := (len(block.Transactions) > 0 && block.Transactions[0].Type() == optypes.DepositTxType) ||
 		(block.Number == 0 && block.Coinbase == predeploys.SequencerFeeVaultAddr)
 	if isL2 {
-		if err := block.validateL2Withdrawals(block.Withdrawals, block.WithdrawalsRoot); err != nil {
-			return err
-		}
-	} else {
-		if err := block.validateL1Withdrawals(block.Withdrawals, block.WithdrawalsRoot); err != nil {
-			return err
-		}
+		return block.validateL2Withdrawals(block.Withdrawals, block.WithdrawalsRoot)
 	}
-	return nil
+	return block.validateL1Withdrawals(block.Withdrawals, block.WithdrawalsRoot)
 }
 
 func (block *RPCBlock) validateL1Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
@@ -232,38 +226,28 @@ func (block *RPCBlock) validateL2Withdrawals(withdrawals *types.Withdrawals, wit
 	return nil
 }
 
-func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInfo, RawTransactions, error) {
+// Both full-block readers require nonempty transactions even on a trusted RPC.
+func (block *RPCBlock) validate(trustCache, mustBePostMerge bool) error {
 	if mustBePostMerge {
 		if err := block.checkPostMerge(); err != nil {
-			return nil, nil, err
+			return err
 		}
 	}
-	if !trustCache {
-		if err := block.Verify(); err != nil {
-			return nil, nil, err
-		}
-	} else if err := block.checkTransactions(); err != nil {
+	if trustCache {
+		return block.checkTransactions()
+	}
+	return block.Verify()
+}
+
+func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInfo, RawTransactions, error) {
+	if err := block.validate(trustCache, mustBePostMerge); err != nil {
 		return nil, nil, err
 	}
-
-	// verify the header data
-	info, err := block.RPCHeader.Info(trustCache, mustBePostMerge)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to verify block from RPC: %w", err)
-	}
-
-	return info, block.Transactions, nil
+	return eth.HeaderBlockInfoTrusted(block.Hash, block.CreateGethHeader()), block.Transactions, nil
 }
 
 func (block *RPCBlock) ExecutionPayloadEnvelope(trustCache bool) (*eth.ExecutionPayloadEnvelope, error) {
-	if err := block.checkPostMerge(); err != nil {
-		return nil, err
-	}
-	if !trustCache {
-		if err := block.Verify(); err != nil {
-			return nil, err
-		}
-	} else if err := block.checkTransactions(); err != nil {
+	if err := block.validate(trustCache, true); err != nil {
 		return nil, err
 	}
 	var baseFee uint256.Int
@@ -296,8 +280,8 @@ func (block *RPCBlock) ExecutionPayloadEnvelope(trustCache bool) (*eth.Execution
 		ExcessBlobGas: block.ExcessBlobGas,
 	}
 
-	// Only Isthmus execution payloads must set the withdrawals root.
-	// They are guaranteed to not be the empty withdrawals hash, which is set pre-Isthmus (post-Canyon).
+	// Mantle Skadi and OP Isthmus commit the message passer storage root.
+	// Earlier blocks with withdrawals commit the empty list instead.
 	if wr := block.WithdrawalsRoot; wr != nil && *wr != types.EmptyWithdrawalsHash {
 		wr := *wr
 		payload.WithdrawalsRoot = &wr

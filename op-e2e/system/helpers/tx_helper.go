@@ -14,7 +14,10 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-e2e/bindings"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/transactions"
+	"github.com/ethereum-optimism/optimism/op-e2e/mantlebindings"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -22,7 +25,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// SendDepositTx creates and sends a deposit transaction.
+// BVMETHBalance returns the ETH token balance on Mantle. BalanceAt reports native MNT.
+func BVMETHBalance(ctx context.Context, client *ethclient.Client, account common.Address) (*big.Int, error) {
+	token, err := bindings.NewERC20Caller(common.HexToAddress("0xdEAddEaDdeadDEadDEADDEAddEADDEAddead1111"), client)
+	if err != nil {
+		return nil, err
+	}
+	return token.BalanceOf(&bind.CallOpts{Context: ctx}, account)
+}
+
+// SendDepositTx creates and sends an ETH deposit through the Mantle portal.
 // The L1 transaction, including sender, is configured by the l1Opts param.
 // The L2 transaction options can be configured by modifying the DepositTxOps value supplied to applyL2Opts
 // Will verify that the transaction is included with the expected status on L1 and L2
@@ -34,31 +46,30 @@ func SendDepositTx(t *testing.T, cfg e2esys.SystemConfig, l1Client *ethclient.Cl
 	}
 
 	// Find deposit contract
-	depositContract, err := bindings.NewOptimismPortal(cfg.L1Deployments.OptimismPortalProxy, l1Client)
+	depositContract, err := mantlebindings.NewOptimismPortal(cfg.L1Deployments.OptimismPortalProxy, l1Client)
 	require.NoError(t, err)
 
 	// Finally send TX
 	// Add 10% padding for the L1 gas limit because the estimation process can be affected by the 1559 style cost scale
 	// for buying L2 gas in the portal contracts.
 	tx, err := transactions.PadGasEstimate(l1Opts, 1.1, func(opts *bind.TransactOpts) (*types.Transaction, error) {
-		return depositContract.DepositTransaction(opts, l2Opts.ToAddr, l2Opts.Value, l2Opts.GasLimit, l2Opts.IsCreation, l2Opts.Data)
+		return depositContract.DepositTransaction(opts, l2Opts.Value, common.Big0, l2Opts.ToAddr, common.Big0, l2Opts.GasLimit, l2Opts.IsCreation, l2Opts.Data)
 	})
 	require.NoError(t, err, "with deposit tx")
 	t.Logf("SendDepositTx: transaction sent: %v", tx.Hash())
 
 	// Wait for transaction on L1
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	l1Receipt, err := wait.ForReceiptOK(ctx, l1Client, tx.Hash())
 	require.NoError(t, err, "Waiting for deposit tx on L1")
 	t.Logf("SendDepositTx: included on L1")
 
 	// Wait for transaction to be included on L2
-	// The last log is the deposit log
-	idx := len(l1Receipt.Logs) - 1
-	reconstructedDep, err := derive.UnmarshalDepositLogEvent(l1Receipt.Logs[idx])
-	require.NoError(t, err, "Could not reconstruct L2 Deposit")
-	l2Receipt, err := wait.ForReceipt(ctx, l2Client, reconstructedDep.Hash(), l2Opts.ExpectedStatus)
+	deposits, err := derive.UserDeposits([]*types.Receipt{l1Receipt}, cfg.L1Deployments.OptimismPortalProxy)
+	require.NoError(t, err, "Could not reconstruct L2 deposit")
+	require.Len(t, deposits, 1)
+	l2Receipt, err := wait.ForReceipt(ctx, l2Client, deposits[0].Hash(), l2Opts.ExpectedStatus)
 	require.NoError(t, err, "Waiting for deposit tx on L2")
 	t.Logf("SendDepositTx: arrived on L2")
 	return l2Receipt
@@ -76,9 +87,13 @@ type DepositTxOpts struct {
 }
 
 func defaultDepositTxOpts(opts *bind.TransactOpts) *DepositTxOpts {
+	value := opts.Value
+	if value == nil {
+		value = common.Big0
+	}
 	return &DepositTxOpts{
 		ToAddr:         opts.From,
-		Value:          opts.Value,
+		Value:          value,
 		GasLimit:       1_000_000,
 		IsCreation:     false,
 		Data:           nil,
@@ -123,6 +138,27 @@ func SendL2TxWithID(t *testing.T, chainID *big.Int, l2Client *ethclient.Client, 
 
 func SendL2Tx(t *testing.T, cfg e2esys.SystemConfig, l2Client *ethclient.Client, privKey *ecdsa.PrivateKey, applyTxOpts TxOptsFn) *types.Receipt {
 	return SendL2TxWithID(t, cfg.L2ChainIDBig(), l2Client, privKey, applyTxOpts)
+}
+
+// CheckSyncedL2Block verifies both receipt roots against the sequenced payload
+// and compares Mantle RPC fields that are not committed to the receipt trie.
+func CheckSyncedL2Block(t *testing.T, seq *sources.EthClient, verifier *ethclient.Client, tx *types.Receipt) eth.BlockID {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	env, err := seq.PayloadByHash(ctx, tx.BlockHash)
+	require.NoError(t, err)
+	payload := env.ExecutionPayload
+	want, err := sources.FetchL2BlockReceipts(ctx, seq.RPC(), payload)
+	require.NoError(t, err)
+	got, err := sources.FetchL2BlockReceipts(ctx, verifier.Client(), payload)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.Greater(t, len(got), int(tx.TransactionIndex))
+	require.Equal(t, tx.TxHash, got[tx.TransactionIndex].TxHash)
+	require.NotNil(t, got[0].DepositNonce, "L1 info deposit nonce")
+	require.NotNil(t, got[tx.TransactionIndex].TokenRatio, "user transaction token ratio")
+	return payload.ID()
 }
 
 func SendL2SetCodeTx(cfg e2esys.SystemConfig, l2Client *ethclient.Client, privKey *ecdsa.PrivateKey, applyTxOpts TxOptsFn) (*types.Receipt, error) {

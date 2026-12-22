@@ -3,7 +3,6 @@ package derivation
 import (
 	"math/big"
 	"math/rand"
-	"path"
 	"testing"
 
 	batcherFlags "github.com/ethereum-optimism/optimism/op-batcher/flags"
@@ -14,14 +13,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/ethconfig"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/node"
 	"github.com/stretchr/testify/require"
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
-	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
@@ -36,7 +32,7 @@ func TestReorgBatchType(t *testing.T) {
 		{"ReorgOrphanBlock", ReorgOrphanBlock},
 		{"ReorgFlipFlop", ReorgFlipFlop},
 		{"DeepReorg", DeepReorg},
-		{"RestartOpGeth", RestartOpGeth},
+		{"RestartEngineFreshState", RestartEngineFreshState},
 		{"ConflictingL2Blocks", ConflictingL2Blocks},
 		{"SyncAfterReorg", SyncAfterReorg},
 	}
@@ -205,7 +201,11 @@ func ReorgFlipFlop(gt *testing.T, isSpanBatch bool) {
 		require.Equal(t, verifier.L2Unsafe().ID(), sequencer.L2Unsafe().ParentID(), "head is at the highest unsafe block that references canonical L1 chain(genesis block)")
 		batcher.L2BufferedBlock = eth.L2BlockRef{} // must reset batcher to resubmit blocks included in the last batch
 	}
-	checkVerifEngine()
+	// Reth can acknowledge a rewind to a canonical ancestor without
+	// moving its safe tag until the alternate branch is imported.
+	ref, err := verifEngClient.L2BlockRefByNumber(t.Ctx(), verifier.L2Safe().Number)
+	require.NoError(t, err)
+	require.Equal(t, verifier.L2Safe(), ref, "the rewound safe block must still be canonical")
 
 	// and sync the sequencer, then build some new L2 blocks, up to and including with L1 origin B2
 	sequencer.ActL1HeadSignal(t)
@@ -365,7 +365,7 @@ func DeepReorg(gt *testing.T, isSpanBatch bool) {
 	addresses := e2eutils.CollectAddresses(sd, dp)
 	l2UserEnv := &actionsHelpers.BasicUserEnv[*actionsHelpers.L2Bindings]{
 		EthCl:          l2Client,
-		Signer:         types.LatestSigner(sd.L2Cfg.Config),
+		Signer:         types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 		AddressCorpora: addresses,
 		Bindings:       actionsHelpers.NewL2Bindings(t, l2Client, seqEngine.GethClient()),
 	}
@@ -383,7 +383,7 @@ func DeepReorg(gt *testing.T, isSpanBatch bool) {
 	// Create a var to store the ref for the second to last block of the second sequencing window
 	var blockA39 eth.L1BlockRef
 
-	var aliceL2TxBlock *types.Block
+	var aliceL2TxBlock *types.Header
 	// Mine enough empty blocks on L1 to reach two sequence windows.
 	for i := uint64(0); i < sd.RollupCfg.SeqWindowSize*3; i++ {
 		// At block #50, send a batch to L1 containing all L2 blocks built up to this point.
@@ -431,7 +431,7 @@ func DeepReorg(gt *testing.T, isSpanBatch bool) {
 			sequencer.ActL2EndBlock(t)
 
 			// Store the ref to the L2 block that the transaction was included in for later.
-			b0, err := l2Client.BlockByNumber(t.Ctx(), big.NewInt(int64(sequencer.L2Unsafe().Number)))
+			b0, err := l2Client.HeaderByNumber(t.Ctx(), big.NewInt(int64(sequencer.L2Unsafe().Number)))
 			require.NoError(t, err, "failed to fetch unsafe head of L2 after submitting alice's transaction")
 
 			aliceL2TxBlock = b0
@@ -561,127 +561,27 @@ func DeepReorg(gt *testing.T, isSpanBatch bool) {
 	require.NotNil(gt, aliceL2TxBlock)
 
 	// Ensure that the parent of the L2 block containing Alice's transaction still exists
-	b0, err := l2Client.BlockByHash(t.Ctx(), aliceL2TxBlock.ParentHash())
+	b0, err := l2Client.HeaderByHash(t.Ctx(), aliceL2TxBlock.ParentHash)
 	require.NoError(t, err, "Parent of the L2 block containing Alice's transaction should still exist on L2")
-	require.Equal(t, b0.Hash(), aliceL2TxBlock.ParentHash())
+	require.Equal(t, b0.Hash(), aliceL2TxBlock.ParentHash)
 
 	// Ensure that the L2 block containing Alice's transaction no longer exists.
-	b1, err := l2Client.BlockByNumber(t.Ctx(), aliceL2TxBlock.Number())
+	b1, err := l2Client.HeaderByNumber(t.Ctx(), aliceL2TxBlock.Number)
 	require.NoError(t, err, "A block that has the same number as the block that contained Alice's transaction should still exist on L2")
-	require.Equal(t, b1.Number(), aliceL2TxBlock.Number())
+	require.Equal(t, b1.Number, aliceL2TxBlock.Number)
 	require.NotEqual(t, b1.Hash(), aliceL2TxBlock.Hash(), "L2 block containing Alice's transaction should no longer exist on L2")
 }
 
-type rpcWrapper struct {
-	client.RPC
-}
-
-// RestartOpGeth tests that the sequencer can restart its execution engine without rollup-node restart,
-// including recovering the finalized/safe state of L2 chain without reorging.
-func RestartOpGeth(gt *testing.T, isSpanBatch bool) {
+func RestartEngineFreshState(gt *testing.T, isSpanBatch bool) {
 	t := actionsHelpers.NewDefaultTesting(gt)
-	dbPath := path.Join(t.TempDir(), "testdb")
-	dbOption := func(_ *ethconfig.Config, nodeCfg *node.Config) error {
-		nodeCfg.DataDir = dbPath
-		return nil
-	}
 	dp := e2eutils.MakeMantleDeployParams(t, actionsHelpers.DefaultRollupTestParams())
 	arsiaTimeOffset := hexutil.Uint64(0)
 	upgradesHelpers.ApplyArsiaTimeOffset(dp, &arsiaTimeOffset)
 	sd := e2eutils.SetupMantleNormal(t, dp, actionsHelpers.DefaultAlloc)
-	log := testlog.Logger(t, log.LevelDebug)
-	jwtPath := e2eutils.WriteDefaultJWT(t)
-	// L1
-	miner := actionsHelpers.NewL1Miner(t, log, sd.L1Cfg)
-	l1F, err := sources.NewL1Client(miner.RPCClient(), log, nil, sources.L1ClientDefaultConfig(sd.RollupCfg, false, sources.RPCKindStandard))
-	require.NoError(t, err)
-	// Sequencer
-	seqEng := actionsHelpers.NewL2Engine(t, log, sd.L2Cfg, jwtPath, dbOption)
-	engRpc := &rpcWrapper{seqEng.RPCClient()}
-	l2Cl, err := sources.NewEngineClient(engRpc, log, nil, sources.EngineClientDefaultConfig(sd.RollupCfg))
-	require.NoError(t, err)
-	sequencer := actionsHelpers.NewL2Sequencer(t, log, l1F, miner.BlobStore(), altda.Disabled, l2Cl, sd.RollupCfg, sd.L1Cfg.Config, sd.DependencySet, 0)
-
-	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &actionsHelpers.BatcherCfg{
-		MinL1TxSize:          0,
-		MaxL1TxSize:          128_000,
-		BatcherKey:           dp.Secrets.Batcher,
-		ForceSubmitSpanBatch: true,
-		DataAvailabilityType: batcherFlags.CalldataType,
-	}, sequencer.RollupClient(), miner.EthClient(), seqEng.EthClient(), seqEng.EngineClient(t, sd.RollupCfg))
-
-	if !isSpanBatch {
-		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &actionsHelpers.BatcherCfg{
-			MinL1TxSize:              0,
-			MaxL1TxSize:              128_000,
-			BatcherKey:               dp.Secrets.Batcher,
-			ForceSubmitSingularBatch: true,
-			DataAvailabilityType:     batcherFlags.CalldataType,
-		}, sequencer.RollupClient(), miner.EthClient(), seqEng.EthClient(), seqEng.EngineClient(t, sd.RollupCfg))
-
-	}
-	// start
-	sequencer.ActL2PipelineFull(t)
-
-	miner.ActEmptyBlock(t)
-
-	buildAndSubmit := func() {
-		// build some blocks
-		sequencer.ActL1HeadSignal(t)
-		sequencer.ActBuildToL1Head(t)
-		// submit the blocks, confirm on L1
-		batcher.ActSubmitAll(t)
-		miner.ActL1StartBlock(12)(t)
-		miner.ActL1IncludeTx(sd.RollupCfg.Genesis.SystemConfig.BatcherAddr)(t)
-		miner.ActL1EndBlock(t)
-		sequencer.ActL2PipelineFull(t)
-	}
-	buildAndSubmit()
-
-	// finalize the L1 data (first block, and the new block with batch)
-	miner.ActL1SafeNext(t)
-	miner.ActL1SafeNext(t)
-	miner.ActL1FinalizeNext(t)
-	miner.ActL1FinalizeNext(t)
-	sequencer.ActL1FinalizedSignal(t)
-	sequencer.ActL1SafeSignal(t)
-
-	// build and submit more
-	buildAndSubmit()
-	// but only mark the L1 block with this batch as safe
-	miner.ActL1SafeNext(t)
-	sequencer.ActL1SafeSignal(t)
-
-	// build some more, these stay unsafe
-	miner.ActEmptyBlock(t)
-	sequencer.ActL1HeadSignal(t)
-	sequencer.ActBuildToL1Head(t)
-
-	statusBeforeRestart := sequencer.SyncStatus()
-	// before restart scenario: we have a distinct finalized, safe, and unsafe part of the L2 chain
-	require.NotZero(t, statusBeforeRestart.FinalizedL2.L1Origin.Number)
-	require.Less(t, statusBeforeRestart.FinalizedL2.L1Origin.Number, statusBeforeRestart.SafeL2.L1Origin.Number)
-	require.Less(t, statusBeforeRestart.SafeL2.L1Origin.Number, statusBeforeRestart.UnsafeL2.L1Origin.Number)
-
-	// close the sequencer engine
-	require.NoError(t, seqEng.Close())
-	// and start a new one with same db path
-	seqEngNew := actionsHelpers.NewL2Engine(t, log, sd.L2Cfg, jwtPath, dbOption)
-	// swap in the new rpc. This is as close as we can get to reconnecting to a new in-memory rpc connection
-	engRpc.RPC = seqEngNew.RPCClient()
-
-	// note: geth does not persist the safe block label, only the finalized block label
-	safe, err := l2Cl.L2BlockRefByLabel(t.Ctx(), eth.Safe)
-	require.NoError(t, err)
-	finalized, err := l2Cl.L2BlockRefByLabel(t.Ctx(), eth.Finalized)
-	require.NoError(t, err)
-	require.Equal(t, statusBeforeRestart.FinalizedL2, safe, "expecting to revert safe head to finalized head upon restart")
-	require.Equal(t, statusBeforeRestart.FinalizedL2, finalized, "expecting to keep same finalized head upon restart")
-
-	// sequencer runs pipeline, but now attached to the restarted geth node
-	sequencer.ActL2PipelineFull(t)
-	require.Equal(t, statusBeforeRestart.UnsafeL2, sequencer.L2Unsafe(), "expecting to keep same unsafe head upon restart")
-	require.Equal(t, statusBeforeRestart.SafeL2, sequencer.L2Safe(), "expecting the safe block to catch up to what it was before shutdown after syncing from L1, and not be stuck at the finalized block")
+	cfg := actionsHelpers.MantleDefaultBatcherCfg(dp)
+	cfg.ForceSubmitSingularBatch = !isSpanBatch
+	cfg.ForceSubmitSpanBatch = isSpanBatch
+	actionsHelpers.CheckRestartEngineFreshState(t, sd, cfg)
 }
 
 // ConflictingL2Blocks tests that a second copy of the sequencer stack cannot introduce an alternative
@@ -700,13 +600,12 @@ func ConflictingL2Blocks(gt *testing.T, isSpanBatch bool) {
 	// Extra setup: a full alternative sequencer, sequencer engine, and batcher
 	jwtPath := e2eutils.WriteDefaultJWT(t)
 	altSeqEng := actionsHelpers.NewL2Engine(t, log, sd.L2Cfg, jwtPath)
-	altSeqEngCl, err := sources.NewEngineClient(altSeqEng.RPCClient(), log, nil, sources.EngineClientDefaultConfig(sd.RollupCfg))
-	require.NoError(t, err)
+	altSeqEngCl := altSeqEng.ActionClient(t, sd.RollupCfg)
 	l1F, err := sources.NewL1Client(miner.RPCClient(), log, nil, sources.L1ClientDefaultConfig(sd.RollupCfg, false, sources.RPCKindStandard))
 	require.NoError(t, err)
 	altSequencer := actionsHelpers.NewL2Sequencer(t, log, l1F, miner.BlobStore(), altda.Disabled, altSeqEngCl, sd.RollupCfg, sd.L1Cfg.Config, sd.DependencySet, 0)
 	//altBatcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.DefaultBatcherCfg(dp),
-	//	altSequencer.RollupClient(), miner.EthClient(), altSeqEng.EthClient(), altSeqEng.EngineClient(t, sd.RollupCfg))
+	//	altSequencer.RollupClient(), miner.EthClient(), altSeqEng.EngineClient(t, sd.RollupCfg))
 
 	altBatcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &actionsHelpers.BatcherCfg{
 		MinL1TxSize:          0,
@@ -714,7 +613,7 @@ func ConflictingL2Blocks(gt *testing.T, isSpanBatch bool) {
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.CalldataType,
-	}, altSequencer.RollupClient(), miner.EthClient(), altSeqEng.EthClient(), altSeqEng.EngineClient(t, sd.RollupCfg))
+	}, altSequencer.RollupClient(), miner.EthClient(), altSeqEng.EngineClient(t, sd.RollupCfg))
 
 	if !isSpanBatch {
 		altBatcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &actionsHelpers.BatcherCfg{
@@ -723,7 +622,7 @@ func ConflictingL2Blocks(gt *testing.T, isSpanBatch bool) {
 			BatcherKey:               dp.Secrets.Batcher,
 			ForceSubmitSingularBatch: true,
 			DataAvailabilityType:     batcherFlags.CalldataType,
-		}, altSequencer.RollupClient(), miner.EthClient(), altSeqEng.EthClient(), altSeqEng.EngineClient(t, sd.RollupCfg))
+		}, altSequencer.RollupClient(), miner.EthClient(), altSeqEng.EngineClient(t, sd.RollupCfg))
 
 	}
 	// And set up user Alice, using the alternative sequencer endpoint
@@ -731,7 +630,7 @@ func ConflictingL2Blocks(gt *testing.T, isSpanBatch bool) {
 	addresses := e2eutils.CollectAddresses(sd, dp)
 	l2UserEnv := &actionsHelpers.BasicUserEnv[*actionsHelpers.L2Bindings]{
 		EthCl:          l2Cl,
-		Signer:         types.LatestSigner(sd.L2Cfg.Config),
+		Signer:         types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 		AddressCorpora: addresses,
 		Bindings:       actionsHelpers.NewL2Bindings(t, l2Cl, altSeqEng.GethClient()),
 	}
@@ -777,7 +676,7 @@ func ConflictingL2Blocks(gt *testing.T, isSpanBatch bool) {
 	altSeqEng.ActL2IncludeTx(alice.Address())(t)
 	altSequencer.ActL2EndBlock(t)
 
-	conflictBlock := seqEng.L2Chain().GetBlockByNumber(altSequencer.L2Unsafe().Number)
+	conflictBlock := seqEng.HeaderByNumber(t, altSequencer.L2Unsafe().Number)
 	require.NotEqual(t, conflictBlock.Hash(), altSequencer.L2Unsafe().Hash, "alt sequencer has built a conflicting block")
 
 	// give the unsafe block to the verifier, and see if it reorgs because of any unsafe inputs
@@ -829,7 +728,7 @@ func SyncAfterReorg(gt *testing.T, isSpanBatch bool) {
 	addresses := e2eutils.CollectAddresses(sd, dp)
 	l2UserEnv := &actionsHelpers.BasicUserEnv[*actionsHelpers.L2Bindings]{
 		EthCl:          l2Client,
-		Signer:         types.LatestSigner(sd.L2Cfg.Config),
+		Signer:         types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 		AddressCorpora: addresses,
 		Bindings:       actionsHelpers.NewL2Bindings(t, l2Client, seqEngine.GethClient()),
 	}

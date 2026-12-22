@@ -1,7 +1,6 @@
 package mantlep2p
 
 import (
-	"context"
 	"math/big"
 	"slices"
 	"testing"
@@ -13,11 +12,9 @@ import (
 	rollupNodeCfg "github.com/ethereum-optimism/optimism/op-node/config"
 	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum-optimism/optimism/op-service/endpoint"
-	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
-	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,18 +33,9 @@ func TestSystemRPCAltSync(t *testing.T) {
 	// Disable batcher, so there will not be any L1 data to sync from
 	cfg.DisableBatcher = true
 
-	var published, received []string
-	seqTracer, verifTracer := new(opnode.FnTracer), new(opnode.FnTracer)
-	// The sequencer still publishes the blocks to the tracer, even if they do not reach the network due to disabled P2P
-	seqTracer.OnPublishL2PayloadFn = func(ctx context.Context, payload *eth.ExecutionPayloadEnvelope) {
-		published = append(published, payload.ExecutionPayload.ID().String())
-	}
-	// Blocks are now received via the RPC based alt-sync method
-	verifTracer.OnUnsafeL2PayloadFn = func(ctx context.Context, from peer.ID, payload *eth.ExecutionPayloadEnvelope) {
-		received = append(received, payload.ExecutionPayload.ID().String())
-	}
-	cfg.Nodes["sequencer"].Tracer = seqTracer
-	cfg.Nodes["verifier"].Tracer = verifTracer
+	var trace opnode.PayloadTrace
+	cfg.Nodes["sequencer"].Tracer = trace.Publisher()
+	cfg.Nodes["verifier"].Tracer = trace.Receiver()
 
 	// Configure verifier to use sequencer's RPC for L2Sync (backup sync)
 	// This must be done via StartOption to access the sequencer's endpoint after it's started
@@ -89,12 +77,14 @@ func TestSystemRPCAltSync(t *testing.T) {
 		opts.VerifyOnClients(l2Verif)
 	})
 
-	// Sometimes we get duplicate blocks on the sequencer which makes this test flaky
+	block := helpers.CheckSyncedL2Block(t, sys.NodeSourceClient("sequencer"), l2Verif, receiptSeq)
+	published, received := trace.Snapshot()
+	// Retries may deliver the same block more than once.
 	published = slices.Compact(published)
 	received = slices.Compact(received)
 
 	// Verify that the tx was received via RPC sync (P2P is disabled)
-	require.Contains(t, received, eth.BlockID{Hash: receiptSeq.BlockHash, Number: receiptSeq.BlockNumber.Uint64()}.String())
+	require.Contains(t, received, block)
 
 	// Verify that everything that was received was published
 	require.GreaterOrEqual(t, len(published), len(received))

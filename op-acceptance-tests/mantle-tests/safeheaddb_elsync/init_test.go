@@ -11,7 +11,7 @@ func TestMain(m *testing.M) {
 	presets.DoMain(m, presets.WithMantleSingleChainMultiNode(),
 		presets.WithExecutionLayerSyncOnVerifiers(),
 		presets.WithSafeDBEnabled(),
-		// Destructive test that requiring an in-memory only geth database
+		// These tests must control isolated Reth processes and their data directories.
 		presets.WithCompatibleTypes(compat.SysGo),
 	)
 }

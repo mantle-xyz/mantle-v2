@@ -70,14 +70,14 @@ func Test_ProgramAction_OperatorFeeFixTransition(gt *testing.T) {
 			}
 		}
 
-		buildL2BlockWithSingleTx := func() (unsafeL2Head eth.L2BlockRef, receipt *types.Receipt) {
+		buildL2BlockWithSingleTx := func() (unsafeL2Head eth.L2BlockRef, receipt *optypes.Receipt) {
 			env.Sequencer.ActL2StartBlock(t)
 			env.Alice.L2.ActResetTxOpts(t)
 			env.Alice.L2.ActSetTxToAddr(&env.Dp.Addresses.Bob)(t)
 			env.Alice.L2.ActMakeTx(t)
 			env.Engine.ActL2IncludeTx(env.Alice.Address())(t)
 			unsafeL2Head = env.Sequencer.ActL2EndBlock(t)
-			receipt = env.Alice.L2.LastTxReceipt(t)
+			receipt = env.Alice.L2.LastL2TxReceipt(t)
 			return unsafeL2Head, receipt
 		}
 

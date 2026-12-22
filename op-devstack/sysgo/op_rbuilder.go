@@ -284,17 +284,6 @@ func OPRBuilderWithP2PConfig(addr string, port int, nodeKeyHex string, staticPee
 	})
 }
 
-// OPRBuilderWithNodeIdentity applies an ELNodeIdentity directly to the builder EL.
-func OPRBuilderWithNodeIdentity(identity *ELNodeIdentity, addr string, staticPeers, trustedPeers []string) OPRBuilderNodeOption {
-	return OPRBuilderNodeOptionFn(func(p devtest.P, id stack.OPRBuilderNodeID, cfg *OPRBuilderNodeConfig) {
-		cfg.P2PAddr = addr
-		cfg.P2PPort = identity.Port
-		cfg.P2PNodeKeyHex = identity.KeyHex()
-		cfg.StaticPeers = staticPeers
-		cfg.TrustedPeers = trustedPeers
-	})
-}
-
 func OPRBuilderNodeWithExtraArgs(args ...string) OPRBuilderNodeOption {
 	return OPRBuilderNodeOptionFn(func(p devtest.P, id stack.OPRBuilderNodeID, cfg *OPRBuilderNodeConfig) {
 		cfg.ExtraArgs = append(cfg.ExtraArgs, args...)

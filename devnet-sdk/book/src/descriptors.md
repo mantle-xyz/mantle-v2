@@ -57,17 +57,9 @@ A devnet descriptor provides a complete view of a running devnet:
 }
 ```
 
-## Enabling Devnet-Agnostic Tooling
+## Using Descriptors
 
-The power of the descriptor format lies in its ability to make any compliant devnet implementation immediately accessible to the entire devnet-sdk toolset:
-
-1. **Universal Interface**: Any devnet that can emit this descriptor format can be managed through devnet-sdk's tools
-2. **Automatic Integration**: New devnet implementations only need to implement the descriptor format to gain access to:
-   - System interface for chain interaction
-   - Testing framework
-   - Shell integration tools
-   - Wallet management
-   - Transaction processing
+The [devnet shell](./shell.md) uses the descriptor to select a chain and configure RPC endpoints. A tool that produces this format can also use the shell with a different deployment backend.
 
 ## Benefits
 
@@ -119,24 +111,19 @@ Until these specifications are finalized, devnet implementations should:
 
 ## Example Usage
 
-Here's how a tool might use the descriptor to interact with any compliant devnet:
+Read the environment from a JSON file and print the names of the L2 chains.
 
 ```go
-// Load descriptor from any compliant devnet
-descriptor, err := descriptors.Load("devnet.json")
+data, err := os.ReadFile("devnet.json")
 if err != nil {
     log.Fatal(err)
 }
 
-// Use the descriptor with devnet-sdk tools
-system, err := system.FromDescriptor(descriptor)
-if err != nil {
+var env descriptors.DevnetEnvironment
+if err := json.Unmarshal(data, &env); err != nil {
     log.Fatal(err)
 }
-
-// Now you can use all devnet-sdk features
-l1 := system.L1()
-l2 := system.L2(descriptor.L2[0].ID)
+for _, chain := range env.L2 {
+    fmt.Println(chain.Name)
+}
 ```
-
-This standardization enables a rich ecosystem of tools that work consistently across different devnet implementations, making development and testing more efficient and reliable.

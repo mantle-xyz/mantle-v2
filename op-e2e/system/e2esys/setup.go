@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
 	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	gameTypes "github.com/ethereum-optimism/optimism/op-service/gametypes"
 	"github.com/stretchr/testify/require"
@@ -35,7 +36,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/ethconfig"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/node"
@@ -56,6 +56,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/fakebeacon"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/geth"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/opnode"
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/reth"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/services"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/setuputils"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
@@ -116,8 +117,6 @@ func DefaultSystemConfig(t testing.TB, opts ...SystemConfigOpt) SystemConfig {
 
 	secrets := secrets.DefaultSecrets
 	deployConfig := config.DeployConfig(sco.AllocType)
-	// Temporarily allow Jovian in opgeth e2e to inspect failures.
-	// require.Nil(t, deployConfig.L2GenesisJovianTimeOffset, "jovian not supported yet")
 	deployConfig.L1GenesisBlockTimestamp = hexutil.Uint64(time.Now().Unix())
 	e2eutils.ApplyDeployConfigForks(deployConfig)
 	require.NoError(t, deployConfig.Check(testlog.Logger(t, log.LevelInfo)),
@@ -330,7 +329,7 @@ type SystemConfig struct {
 	// Explicitly disable batcher, for tests that rely on unsafe L2 payloads
 	DisableBatcher bool
 
-	// Explicitly disable setting `RollupSequencerHTTP` to forward txs from sentry nodes
+	// Disable forwarding transactions from sentry nodes to the sequencer.
 	DisableTxForwarder bool
 
 	// Configure data-availability type that is used by the batcher.
@@ -372,7 +371,7 @@ type System struct {
 
 	RollupConfig *rollup.Config
 	L1GenesisCfg *core.Genesis
-	L2GenesisCfg *core.Genesis
+	L2GenesisCfg *opgenesis.Genesis
 
 	// Connections to running nodes
 	EthInstances      map[string]services.EthInstance
@@ -481,12 +480,12 @@ func (sys *System) L1Genesis() *core.Genesis {
 	return sys.L1GenesisCfg
 }
 
-func (sys *System) L2Genesis() *core.Genesis {
+func (sys *System) L2Genesis() *opgenesis.Genesis {
 	return sys.L2GenesisCfg
 }
 
-func (sys *System) L2Geneses() []*core.Genesis {
-	return []*core.Genesis{sys.L2GenesisCfg}
+func (sys *System) L2Geneses() []*opgenesis.Genesis {
+	return []*opgenesis.Genesis{sys.L2GenesisCfg}
 }
 
 func (sys *System) AllocType() config.AllocType {
@@ -612,6 +611,7 @@ func (cfg SystemConfig) Start(t *testing.T, startOpts ...StartOption) (*System, 
 		rollupClients: make(map[string]*sources.RollupClient),
 	}
 	// Automatically stop the system at the end of the test
+	l2DataDir := t.TempDir()
 	t.Cleanup(sys.Close)
 
 	clk := clock.SystemClock
@@ -633,6 +633,8 @@ func (cfg SystemConfig) Start(t *testing.T, startOpts ...StartOption) (*System, 
 		return nil, err
 	}
 
+	// The system test allocs predate the L1 request queues required by geth from Prague.
+	genesis.InstallL1RequestQueues(l1Genesis.Config, l1Genesis.Alloc)
 	sys.L1GenesisCfg = l1Genesis
 
 	for addr, amount := range cfg.Premine {
@@ -656,11 +658,7 @@ func (cfg SystemConfig) Start(t *testing.T, startOpts ...StartOption) (*System, 
 
 	t.Log("Generating L2 genesis", "l2_allocs_mode", string(allocsMode))
 	l2Allocs := config.L2Allocs(cfg.AllocType, allocsMode)
-	spec, err := genesis.BuildMantleGenesis(cfg.DeployConfig, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
-	if err != nil {
-		return nil, err
-	}
-	l2Genesis, err := spec.ToOpGeth()
+	l2Genesis, err := genesis.BuildMantleGenesis(cfg.DeployConfig, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
 	if err != nil {
 		return nil, err
 	}
@@ -725,6 +723,12 @@ func (cfg SystemConfig) Start(t *testing.T, startOpts ...StartOption) (*System, 
 			IsthmusTime:             cfg.DeployConfig.IsthmusTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
 			JovianTime:              cfg.DeployConfig.JovianTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
 			InteropTime:             cfg.DeployConfig.InteropTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
+			MantleBaseFeeTime:       cfg.DeployConfig.MantleBaseFeeTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
+			MantleEverestTime:       cfg.DeployConfig.MantleEverestTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
+			MantleEuboeaTime:        cfg.DeployConfig.MantleEuboeaTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
+			MantleSkadiTime:         cfg.DeployConfig.MantleSkadiTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
+			MantleLimbTime:          cfg.DeployConfig.MantleLimbTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
+			MantleArsiaTime:         cfg.DeployConfig.MantleArsiaTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
 			ProtocolVersionsAddress: cfg.L1Deployments.ProtocolVersionsProxy,
 			AltDAConfig:             rollupAltDAConfig,
 			ChainOpConfig: &opparams.OptimismConfig{
@@ -772,36 +776,8 @@ func (cfg SystemConfig) Start(t *testing.T, startOpts ...StartOption) (*System, 
 		return nil, fmt.Errorf("l1 never came up: %w", err)
 	}
 
-	// Ordered such that the Sequencer is initialized first. Setup this way so that
-	// the `RollupSequencerHTTP` GethOption can be supplied to any sentry nodes.
-	l2Nodes := []string{RoleSeq}
-	for name := range cfg.Nodes {
-		if name == RoleSeq {
-			continue
-		}
-		l2Nodes = append(l2Nodes, name)
-	}
-
-	for _, name := range l2Nodes {
-		var ethClient services.EthInstance
-		if name != RoleSeq && !cfg.DisableTxForwarder {
-			cfg.GethOptions[name] = append(cfg.GethOptions[name], func(ethCfg *ethconfig.Config, nodeCfg *node.Config) error {
-				ethCfg.RollupSequencerHTTP = sys.EthInstances[RoleSeq].UserRPC().RPC()
-				return nil
-			})
-		}
-
-		l2Geth, err := geth.InitL2(name, l2Genesis, cfg.JWTFilePath, cfg.GethOptions[name]...)
-		if err != nil {
-			return nil, err
-		}
-		if err := l2Geth.Node.Start(); err != nil {
-			return nil, err
-		}
-
-		ethClient = l2Geth
-
-		sys.EthInstances[name] = ethClient
+	if err := sys.startL2Nodes(sysLogger, l2DataDir); err != nil {
+		return nil, err
 	}
 
 	// Configure connections to L1 and L2 for rollup nodes.
@@ -1016,6 +992,16 @@ func (cfg SystemConfig) Start(t *testing.T, startOpts ...StartOption) (*System, 
 		DataAvailabilityType:  sys.Cfg.DataAvailabilityType,
 		CompressionAlgo:       derive.Zlib,
 		AltDA:                 batcherAltDACLIConfig,
+	}
+
+	if osaka := l1Genesis.Config.OsakaTime; osaka != nil {
+		// A chain starting at Osaka requires cell proofs on the first batch,
+		// before the tx manager's normal fork-transition grace period elapses.
+		if *osaka <= l1Genesis.Timestamp {
+			batcherCLIConfig.TxMgrConfig.CellProofTime = 0
+		} else {
+			batcherCLIConfig.TxMgrConfig.CellProofTime = *osaka
+		}
 	}
 
 	// Apply batcher cli modifications
@@ -1151,6 +1137,41 @@ func (sys *System) RollupClient(name string) *sources.RollupClient {
 	return rollupClient
 }
 
+// startL2Nodes starts the sequencer first so sentries can forward transactions to it.
+func (sys *System) startL2Nodes(logger log.Logger, dataDir string) error {
+	names := []string{RoleSeq}
+	for name := range sys.Cfg.Nodes {
+		if name != RoleSeq {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		if len(sys.Cfg.GethOptions[name]) != 0 {
+			return fmt.Errorf("geth options only apply to L1, got options for %s", name)
+		}
+		cfg := reth.Config{DataDir: path.Join(dataDir, name)}
+		if name != RoleSeq && !sys.Cfg.DisableTxForwarder {
+			cfg.SequencerHTTP = endpoint.SelectRPC(endpoint.PreferHttpRPC, sys.EthInstances[RoleSeq].UserRPC())
+		}
+		ctx, cancel := context.WithTimeout(sys.t.Context(), 45*time.Second)
+		engine, err := reth.InitL2(ctx, logger, name, sys.L2GenesisCfg, sys.Cfg.JWTFilePath, cfg)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("start L2 %s: %w", name, err)
+		}
+		sys.EthInstances[name] = engine
+	}
+	return nil
+}
+
+// NodeSourceClient reads raw L2 payloads without decoding deposits as Ethereum transactions.
+func (sys *System) NodeSourceClient(name string) *sources.EthClient {
+	rpc := client.NewBaseRPCClient(sys.NodeClient(name).Client())
+	cl, err := sources.NewEthClient(rpc, sys.Cfg.Loggers[name], nil, sources.DefaultEthClientConfig(10))
+	require.NoError(sys.t, err)
+	return cl
+}
+
 func (sys *System) NodeClient(name string) *ethclient.Client {
 	nodeClient, ok := sys.clients[name]
 	if ok {
@@ -1187,451 +1208,7 @@ func MantleArsiaSystemConfigP2PGossip(t *testing.T, arsiaTimeOffset *hexutil.Uin
 	return cfg
 }
 
+// StartMantle is kept for callers using the original Mantle system harness.
 func (cfg SystemConfig) StartMantle(t *testing.T, startOpts ...StartOption) (*System, error) {
-	parsedStartOpts, err := parseStartOptions(startOpts)
-	if err != nil {
-		return nil, err
-	}
-
-	sys := &System{
-		t:             t,
-		Cfg:           cfg,
-		EthInstances:  make(map[string]services.EthInstance),
-		RollupNodes:   make(map[string]services.RollupNode),
-		clients:       make(map[string]*ethclient.Client),
-		rollupClients: make(map[string]*sources.RollupClient),
-	}
-	// Automatically stop the system at the end of the test
-	t.Cleanup(sys.Close)
-
-	clk := clock.SystemClock
-	if cfg.SupportL1TimeTravel {
-		sys.TimeTravelClock = clock.NewAdvancingClock(100 * time.Millisecond)
-		clk = sys.TimeTravelClock
-	}
-
-	if err := cfg.DeployConfig.Check(testlog.Logger(t, log.LevelInfo)); err != nil {
-		return nil, err
-	}
-
-	l1Genesis, err := genesis.BuildL1DeveloperGenesis(
-		cfg.DeployConfig,
-		config.L1Allocs(cfg.AllocType),
-		config.L1Deployments(cfg.AllocType),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	sys.L1GenesisCfg = l1Genesis
-
-	for addr, amount := range cfg.Premine {
-		if existing, ok := l1Genesis.Alloc[addr]; ok {
-			l1Genesis.Alloc[addr] = types.Account{
-				Code:    existing.Code,
-				Storage: existing.Storage,
-				Balance: amount,
-				Nonce:   existing.Nonce,
-			}
-		} else {
-			l1Genesis.Alloc[addr] = types.Account{
-				Balance: amount,
-				Nonce:   0,
-			}
-		}
-	}
-
-	l1Block := l1Genesis.ToBlock()
-	allocsMode := e2eutils.GetMantleL2AllocsMode(cfg.DeployConfig, l1Block.Time())
-
-	t.Log("Generating L2 genesis", "l2_allocs_mode", string(allocsMode))
-	l2Allocs := config.L2Allocs(cfg.AllocType, allocsMode)
-	spec, err := genesis.BuildMantleGenesis(cfg.DeployConfig, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
-	if err != nil {
-		return nil, err
-	}
-	l2Genesis, err := spec.ToOpGeth()
-	if err != nil {
-		return nil, err
-	}
-	sys.L2GenesisCfg = l2Genesis
-	for addr, amount := range cfg.Premine {
-		if existing, ok := l2Genesis.Alloc[addr]; ok {
-			l2Genesis.Alloc[addr] = types.Account{
-				Code:    existing.Code,
-				Storage: existing.Storage,
-				Balance: amount,
-				Nonce:   existing.Nonce,
-			}
-		} else {
-			l2Genesis.Alloc[addr] = types.Account{
-				Balance: amount,
-				Nonce:   0,
-			}
-		}
-	}
-
-	var rollupAltDAConfig *rollup.AltDAConfig
-	if cfg.DeployConfig.UseAltDA {
-		rollupAltDAConfig = &rollup.AltDAConfig{
-			DAChallengeAddress: cfg.L1Deployments.DataAvailabilityChallengeProxy,
-			DAChallengeWindow:  cfg.DeployConfig.DAChallengeWindow,
-			DAResolveWindow:    cfg.DeployConfig.DAResolveWindow,
-			CommitmentType:     altda.GenericCommitmentString,
-		}
-	}
-
-	makeRollupConfig := func() rollup.Config {
-		return rollup.Config{
-			Genesis: rollup.Genesis{
-				L1: eth.BlockID{
-					Hash:   l1Block.Hash(),
-					Number: 0,
-				},
-				L2: eth.BlockID{
-					Hash:   l2Genesis.ToBlock().Hash(),
-					Number: 0,
-				},
-				L2Time:       uint64(cfg.DeployConfig.L1GenesisBlockTimestamp),
-				SystemConfig: e2eutils.SystemConfigFromDeployConfig(cfg.DeployConfig),
-			},
-			BlockTime:               cfg.DeployConfig.L2BlockTime,
-			MaxSequencerDrift:       cfg.DeployConfig.MaxSequencerDrift,
-			SeqWindowSize:           cfg.DeployConfig.SequencerWindowSize,
-			ChannelTimeoutBedrock:   cfg.DeployConfig.ChannelTimeoutBedrock,
-			L1ChainID:               cfg.L1ChainIDBig(),
-			L2ChainID:               cfg.L2ChainIDBig(),
-			BatchInboxAddress:       cfg.DeployConfig.BatchInboxAddress,
-			DepositContractAddress:  cfg.DeployConfig.OptimismPortalProxy,
-			L1SystemConfigAddress:   cfg.DeployConfig.SystemConfigProxy,
-			RegolithTime:            cfg.DeployConfig.RegolithTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			CanyonTime:              cfg.DeployConfig.CanyonTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			DeltaTime:               cfg.DeployConfig.DeltaTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			EcotoneTime:             cfg.DeployConfig.EcotoneTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			FjordTime:               cfg.DeployConfig.FjordTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			GraniteTime:             cfg.DeployConfig.GraniteTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			HoloceneTime:            cfg.DeployConfig.HoloceneTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			PectraBlobScheduleTime:  cfg.DeployConfig.PectraBlobScheduleTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			IsthmusTime:             cfg.DeployConfig.IsthmusTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			JovianTime:              cfg.DeployConfig.JovianTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			InteropTime:             cfg.DeployConfig.InteropTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			MantleBaseFeeTime:       cfg.DeployConfig.MantleBaseFeeTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			MantleEverestTime:       cfg.DeployConfig.MantleEverestTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			MantleEuboeaTime:        cfg.DeployConfig.MantleEuboeaTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			MantleSkadiTime:         cfg.DeployConfig.MantleSkadiTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			MantleLimbTime:          cfg.DeployConfig.MantleLimbTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			MantleArsiaTime:         cfg.DeployConfig.MantleArsiaTime(uint64(cfg.DeployConfig.L1GenesisBlockTimestamp)),
-			ProtocolVersionsAddress: cfg.L1Deployments.ProtocolVersionsProxy,
-			AltDAConfig:             rollupAltDAConfig,
-			ChainOpConfig: &opparams.OptimismConfig{
-				EIP1559Elasticity:        cfg.DeployConfig.EIP1559Elasticity,
-				EIP1559Denominator:       cfg.DeployConfig.EIP1559Denominator,
-				EIP1559DenominatorCanyon: &cfg.DeployConfig.EIP1559DenominatorCanyon,
-			},
-		}
-	}
-	defaultConfig := makeRollupConfig()
-	if err := defaultConfig.Check(); err != nil {
-		return nil, err
-	}
-	sys.RollupConfig = &defaultConfig
-
-	// Create a fake Beacon node to hold on to blobs created by the L1 miner, and to serve them to L2
-	bcn := fakebeacon.NewBeacon(testlog.Logger(t, log.LevelInfo).New("role", "l1_cl"),
-		blobstore.New(), l1Genesis.Timestamp, cfg.DeployConfig.L1BlockTime, l1Genesis.Config.OsakaTime)
-	t.Cleanup(func() {
-		_ = bcn.Close()
-	})
-	require.NoError(t, bcn.Start("127.0.0.1:0"))
-	beaconApiAddr := bcn.BeaconAddr()
-	require.NotEmpty(t, beaconApiAddr, "beacon API listener must be up")
-	sys.L1BeaconAPIAddr = endpoint.RestHTTPURL(beaconApiAddr)
-
-	// Initialize nodes
-	l1Geth, _, err := geth.InitL1(
-		cfg.DeployConfig.L1BlockTime, cfg.L1FinalizedDistance, l1Genesis, clk,
-		path.Join(cfg.BlobsPath, "l1_el"), bcn, cfg.GethOptions[RoleL1]...)
-	if err != nil {
-		return nil, err
-	}
-	sys.EthInstances[RoleL1] = l1Geth
-	err = l1Geth.Node.Start()
-	if err != nil {
-		return nil, err
-	}
-
-	sysLogger := testlog.Logger(t, log.LevelInfo).New("role", "system")
-
-	l1UpCtx, l1UpCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer l1UpCancel()
-	if err := wait.ForNodeUp(l1UpCtx, sys.NodeClient(RoleL1), sysLogger); err != nil {
-		return nil, fmt.Errorf("l1 never came up: %w", err)
-	}
-
-	// Ordered such that the Sequencer is initialized first. Setup this way so that
-	// the `RollupSequencerHTTP` GethOption can be supplied to any sentry nodes.
-	l2Nodes := []string{RoleSeq}
-	for name := range cfg.Nodes {
-		if name == RoleSeq {
-			continue
-		}
-		l2Nodes = append(l2Nodes, name)
-	}
-
-	for _, name := range l2Nodes {
-		var ethClient services.EthInstance
-		if name != RoleSeq && !cfg.DisableTxForwarder {
-			cfg.GethOptions[name] = append(cfg.GethOptions[name], func(ethCfg *ethconfig.Config, nodeCfg *node.Config) error {
-				ethCfg.RollupSequencerHTTP = sys.EthInstances[RoleSeq].UserRPC().RPC()
-				return nil
-			})
-		}
-
-		l2Geth, err := geth.InitL2(name, l2Genesis, cfg.JWTFilePath, cfg.GethOptions[name]...)
-		if err != nil {
-			return nil, err
-		}
-		if err := l2Geth.Node.Start(); err != nil {
-			return nil, err
-		}
-
-		ethClient = l2Geth
-
-		sys.EthInstances[name] = ethClient
-	}
-
-	// Configure connections to L1 and L2 for rollup nodes.
-	// TODO: refactor testing to allow use of in-process rpc connections instead
-	// of only websockets (which are required for external eth client tests).
-	for name, nodeCfg := range cfg.Nodes {
-		ConfigureL1(nodeCfg, sys.EthInstances[RoleL1], sys.L1BeaconEndpoint())
-		ConfigureL2(nodeCfg, sys.EthInstances[name], cfg.JWTSecret)
-
-		nodeCfg.L2Sync = &config2.PreparedL2SyncEndpoint{
-			Client:   nil,
-			TrustRPC: false,
-		}
-	}
-
-	l1Client := sys.NodeClient(RoleL1)
-	_, err = geth.WaitForBlock(big.NewInt(2), l1Client)
-	if err != nil {
-		return nil, fmt.Errorf("waiting for blocks: %w", err)
-	}
-
-	sys.Mocknet = mocknet.New()
-
-	p2pNodes := make(map[string]*p2p.Prepared)
-	if cfg.P2PTopology != nil {
-		// create the peer if it doesn't exist yet.
-		initHostMaybe := func(name string) (*p2p.Prepared, error) {
-			if p, ok := p2pNodes[name]; ok {
-				return p, nil
-			}
-			h, err := sys.NewMockNetPeer()
-			if err != nil {
-				return nil, fmt.Errorf("failed to init p2p host for node %s", name)
-			}
-			h.Network()
-			_, ok := cfg.Nodes[name]
-			if !ok {
-				return nil, fmt.Errorf("node %s from p2p topology not found in actual nodes map", name)
-			}
-			// TODO we can enable discv5 in the testnodes to test discovery of new peers.
-			// Would need to mock though, and the discv5 implementation does not provide nice mocks here.
-			p := &p2p.Prepared{
-				HostP2P:           h,
-				LocalNode:         nil,
-				UDPv5:             nil,
-				EnableReqRespSync: cfg.P2PReqRespSync,
-			}
-			p2pNodes[name] = p
-			return p, nil
-		}
-		for k, vs := range cfg.P2PTopology {
-			peerA, err := initHostMaybe(k)
-			if err != nil {
-				return nil, fmt.Errorf("failed to setup mocknet peer %s", k)
-			}
-			for _, v := range vs {
-				v = strings.TrimPrefix(v, "~")
-				peerB, err := initHostMaybe(v)
-				if err != nil {
-					return nil, fmt.Errorf("failed to setup mocknet peer %s (peer of %s)", v, k)
-				}
-				if _, err := sys.Mocknet.LinkPeers(peerA.HostP2P.ID(), peerB.HostP2P.ID()); err != nil {
-					return nil, fmt.Errorf("failed to setup mocknet link between %s and %s", k, v)
-				}
-				// connect the peers after starting the full rollup node
-			}
-		}
-	}
-
-	// Rollup nodes
-
-	// Ensure we are looping through the nodes in alphabetical order
-	ks := maps.Keys(cfg.Nodes)
-	// Sort strings in ascending alphabetical order
-	sort.Strings(ks)
-
-	for _, name := range ks {
-		nodeConfig := cfg.Nodes[name]
-		c := *nodeConfig // copy
-		c.Rollup = makeRollupConfig()
-		if err := c.LoadPersisted(cfg.Loggers[name]); err != nil {
-			return nil, err
-		}
-		c.L1ChainConfig = l1Genesis.Config
-
-		if p, ok := p2pNodes[name]; ok {
-			c.P2P = p
-
-			if c.Driver.SequencerEnabled && c.P2PSigner == nil {
-				c.P2PSigner = &p2p.PreparedSigner{Signer: opsigner.NewLocalSigner(cfg.Secrets.SequencerP2P)}
-			}
-		}
-
-		c.Rollup.LogDescription(cfg.Loggers[name], chaincfg.L2ChainIDToNetworkDisplayName)
-		l := cfg.Loggers[name]
-
-		n, err := opnode.NewOpnode(l, &c, clk, func(err error) {
-			t.Error(err)
-		})
-		require.NoError(t, err)
-
-		sys.RollupNodes[name] = n
-
-		if action, ok := parsedStartOpts.Get("afterRollupNodeStart", name); ok {
-			action(&cfg, sys)
-		}
-	}
-
-	if cfg.P2PTopology != nil {
-		// We only set up the connections after starting the actual nodes,
-		// so GossipSub and other p2p protocols can be started before the connections go live.
-		// This way protocol negotiation happens correctly.
-		for k, vs := range cfg.P2PTopology {
-			peerA := p2pNodes[k]
-			for _, v := range vs {
-				unconnected := strings.HasPrefix(v, "~")
-				if unconnected {
-					v = v[1:]
-				}
-				if !unconnected {
-					peerB := p2pNodes[v]
-					if _, err := sys.Mocknet.ConnectPeers(peerA.HostP2P.ID(), peerB.HostP2P.ID()); err != nil {
-						return nil, fmt.Errorf("failed to setup mocknet connection between %s and %s", k, v)
-					}
-				}
-			}
-		}
-	}
-
-	// Don't start batch submitter and proposer if there's no sequencer.
-	if sys.RollupNodes[RoleSeq] == nil {
-		return sys, nil
-	}
-
-	cfg.DisableProposer = true
-	if !cfg.DisableProposer {
-		// L2Output Submitter
-		respectedGameType := gameTypes.PermissionedGameType
-		if cfg.AllocType == config.AllocTypeFastGame {
-			respectedGameType = gameTypes.FastGameType
-		}
-		proposerCLIConfig := &l2os.CLIConfig{
-			L1EthRpc:          sys.EthInstances[RoleL1].UserRPC().RPC(),
-			RollupRpc:         sys.RollupNodes[RoleSeq].UserRPC().RPC(),
-			DGFAddress:        config.L1Deployments(cfg.AllocType).DisputeGameFactoryProxy.Hex(),
-			ProposalInterval:  6 * time.Second,
-			DisputeGameType:   uint32(respectedGameType),
-			PollInterval:      500 * time.Millisecond,
-			TxMgrConfig:       setuputils.NewTxMgrConfig(sys.EthInstances[RoleL1].UserRPC(), cfg.Secrets.Proposer),
-			AllowNonFinalized: cfg.NonFinalizedProposals,
-			LogConfig: oplog.CLIConfig{
-				Level:  log.LvlInfo,
-				Format: oplog.FormatText,
-			},
-		}
-		proposer, err := l2os.ProposerServiceFromCLIConfig(context.Background(), "0.0.1", proposerCLIConfig, sys.Cfg.Loggers["proposer"])
-		if err != nil {
-			return nil, fmt.Errorf("unable to setup l2 output submitter: %w", err)
-		}
-		if err := proposer.Start(context.Background()); err != nil {
-			return nil, fmt.Errorf("unable to start l2 output submitter: %w", err)
-		}
-		sys.L2OutputSubmitter = proposer
-	}
-
-	// batcher defaults if unset
-	batcherMaxL1TxSizeBytes := cfg.BatcherMaxL1TxSizeBytes
-	if batcherMaxL1TxSizeBytes == 0 {
-		batcherMaxL1TxSizeBytes = 120_000
-	}
-	batcherTargetNumFrames := cfg.BatcherTargetNumFrames
-	if batcherTargetNumFrames == 0 {
-		batcherTargetNumFrames = 1
-	}
-
-	var batcherAltDACLIConfig altda.CLIConfig
-	if cfg.DeployConfig.UseAltDA {
-		fakeAltDAServer := altda.NewFakeDAServer("127.0.0.1", 0, sys.Cfg.Loggers["da-server"])
-		if err := fakeAltDAServer.Start(); err != nil {
-			return nil, fmt.Errorf("failed to start fake altDA server: %w", err)
-		}
-		sys.FakeAltDAServer = fakeAltDAServer
-
-		batcherAltDACLIConfig = altda.CLIConfig{
-			Enabled:               cfg.DeployConfig.UseAltDA,
-			DAServerURL:           fakeAltDAServer.HttpEndpoint(),
-			VerifyOnRead:          true,
-			GenericDA:             true,
-			MaxConcurrentRequests: cfg.BatcherMaxConcurrentDARequest,
-		}
-	}
-	batcherCLIConfig := &bss.CLIConfig{
-		L1EthRpc:                 sys.EthInstances[RoleL1].UserRPC().RPC(),
-		L2EthRpc:                 []string{sys.EthInstances[RoleSeq].UserRPC().RPC()},
-		RollupRpc:                []string{sys.RollupNodes[RoleSeq].UserRPC().RPC()},
-		MaxPendingTransactions:   cfg.BatcherMaxPendingTransactions,
-		MaxChannelDuration:       1,
-		MaxL1TxSize:              batcherMaxL1TxSizeBytes,
-		TestUseMaxTxSizeForBlobs: cfg.BatcherUseMaxTxSizeForBlobs,
-		TargetNumFrames:          int(batcherTargetNumFrames),
-		ApproxComprRatio:         0.4,
-		SubSafetyMargin:          4,
-		PollInterval:             50 * time.Millisecond,
-		TxMgrConfig:              setuputils.NewTxMgrConfig(sys.EthInstances[RoleL1].UserRPC(), cfg.Secrets.Batcher),
-		LogConfig: oplog.CLIConfig{
-			Level:  log.LevelInfo,
-			Format: oplog.FormatText,
-		},
-		Stopped:               sys.Cfg.DisableBatcher, // Batch submitter may be enabled later
-		BatchType:             cfg.BatcherBatchType,
-		MaxBlocksPerSpanBatch: cfg.BatcherMaxBlocksPerSpanBatch,
-		DataAvailabilityType:  sys.Cfg.DataAvailabilityType,
-		CompressionAlgo:       derive.Zlib,
-		AltDA:                 batcherAltDACLIConfig,
-	}
-
-	// Apply batcher cli modifications
-	for _, opt := range startOpts {
-		if opt.BatcherMod != nil {
-			opt.BatcherMod(batcherCLIConfig)
-		}
-	}
-
-	// Batch Submitter
-	batcher, err := bss.BatcherServiceFromCLIConfig(context.Background(), "0.0.1", batcherCLIConfig, sys.Cfg.Loggers["batcher"])
-	if err != nil {
-		return nil, fmt.Errorf("failed to setup batch submitter: %w", err)
-	}
-	sys.BatchSubmitter = batcher
-	if action, ok := parsedStartOpts.Get("beforeBatcherStart", ""); ok {
-		action(&cfg, sys)
-	}
-	if err := batcher.Start(context.Background()); err != nil {
-		return nil, errors.Join(fmt.Errorf("failed to start batch submitter: %w", err), batcher.Stop(context.Background()))
-	}
-	return sys, nil
+	return cfg.Start(t, startOpts...)
 }

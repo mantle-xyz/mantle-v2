@@ -1,13 +1,12 @@
 package batcher
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/queue"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/require"
 )
@@ -35,9 +34,9 @@ func (tcs testChannelStatuser) isTimedOut() bool {
 
 func TestBatchSubmitter_computeSyncActions(t *testing.T) {
 
-	block101 := ToSizedBlock(types.NewBlockWithHeader(&types.Header{Number: big.NewInt(101)}))
-	block102 := ToSizedBlock(types.NewBlockWithHeader(&types.Header{Number: big.NewInt(102)}))
-	block103 := ToSizedBlock(types.NewBlockWithHeader(&types.Header{Number: big.NewInt(103)}))
+	block101 := newSizedPayload(newMiniL2Payload(0, 101, common.Hash{}, 100, 0))
+	block102 := newSizedPayload(newMiniL2Payload(0, 102, common.Hash{}, 100, 0))
+	block103 := newSizedPayload(newMiniL2Payload(0, 103, common.Hash{}, 100, 0))
 
 	channel103 := testChannelStatuser{
 		latestL2:       eth.ToBlockID(block103),
@@ -46,7 +45,7 @@ func TestBatchSubmitter_computeSyncActions(t *testing.T) {
 		timedOut:       false,
 	}
 
-	block104 := ToSizedBlock(types.NewBlockWithHeader(&types.Header{Number: big.NewInt(104)}))
+	block104 := newSizedPayload(newMiniL2Payload(0, 104, common.Hash{}, 100, 0))
 
 	channel104 := testChannelStatuser{
 		latestL2:       eth.ToBlockID(block104),

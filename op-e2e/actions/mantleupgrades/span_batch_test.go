@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/ethereum-optimism/optimism/op-core/fees"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-e2e/config"
 
 	"math/big"
@@ -21,7 +22,6 @@ import (
 	"github.com/ethereum/go-ethereum/accounts"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
@@ -65,7 +65,7 @@ func TestDropSpanBatchBeforeHardfork(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.BlobsType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build and finalize an empty L1 block first
 	// This is required for blob transactions to work properly with the blob pool
@@ -77,7 +77,7 @@ func TestDropSpanBatchBeforeHardfork(gt *testing.T) {
 	cl := seqEngine.EthClient()
 	n, err := cl.PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 	require.NoError(t, err)
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 	tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 		ChainID:   sd.L2Cfg.Config.ChainID,
 		Nonce:     n,
@@ -127,11 +127,12 @@ func TestDropSpanBatchBeforeHardfork(gt *testing.T) {
 
 	verifCl := verifEngine.EthClient()
 	for i := int64(1); i < int64(verifier.L2Safe().Number); i++ {
-		block, _ := verifCl.BlockByNumber(t.Ctx(), big.NewInt(i))
+		envelope, err := verifEngine.SourceClient().PayloadByNumber(t.Ctx(), uint64(i))
 		require.NoError(t, err)
+		block := envelope.ExecutionPayload
 		// because verifier drops every span batch, it should generate empty blocks.
 		// so every block has only L1 attribute deposit transaction.
-		require.Equal(t, block.Transactions().Len(), 1)
+		require.Len(t, block.Transactions, 1)
 	}
 	// check that the tx from alice is not included in verifier's chain
 	_, _, err = verifCl.TransactionByHash(t.Ctx(), tx.Hash())
@@ -172,13 +173,13 @@ func TestHardforkMiddleOfArsiaSpanBatch(gt *testing.T) {
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.CalldataType,
 		EnableCellProofs:     true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Alice makes a L2 tx
 	cl := seqEngine.EthClient()
 	n, err := cl.PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 	require.NoError(t, err)
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 	tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 		ChainID:   sd.L2Cfg.Config.ChainID,
 		Nonce:     n,
@@ -215,12 +216,12 @@ func TestHardforkMiddleOfArsiaSpanBatch(gt *testing.T) {
 	t.Logf("   Gas used: %d", seqReceipt.GasUsed)
 
 	//  Verify that the block was indeed activated before Arsia.
-	seqBlock, err := seqCl.BlockByNumber(t.Ctx(), seqReceipt.BlockNumber)
+	seqBlock, err := seqCl.HeaderByNumber(t.Ctx(), seqReceipt.BlockNumber)
 	require.NoError(t, err)
-	require.False(t, sd.RollupCfg.IsMantleArsia(seqBlock.Time()),
+	require.False(t, sd.RollupCfg.IsMantleArsia(seqBlock.Time),
 		"Alice's transaction should be in a block before Arsia activation")
 
-	t.Logf("The block #%d time %d < Arsia activation time %d", seqReceipt.BlockNumber.Uint64(), seqBlock.Time(), *sd.RollupCfg.MantleArsiaTime)
+	t.Logf("The block #%d time %d < Arsia activation time %d", seqReceipt.BlockNumber.Uint64(), seqBlock.Time, *sd.RollupCfg.MantleArsiaTime)
 
 	// HF is not activated yet
 	unsafeOriginNum := new(big.Int).SetUint64(sequencer.L2Unsafe().L1Origin.Number)
@@ -309,27 +310,27 @@ func TestHardforkMiddleOfArsiaSpanBatch(gt *testing.T) {
 	arsiaActivationBlockCount := 0
 
 	for i := int64(1); i < int64(verifier.L2Safe().Number); i++ {
-		block, _ := verifCl.BlockByNumber(t.Ctx(), big.NewInt(i))
+		envelope, err := verifEngine.SourceClient().PayloadByNumber(t.Ctx(), uint64(i))
 		require.NoError(t, err)
+		block := envelope.ExecutionPayload
 
 		// Check if this block is the Arsia activation block
 		// Arsia activation block contains 8 transactions:
 		// 1 L1 attribute deposit + 7 upgrade transactions (3 deployments + 3 proxy upgrades + 1 setArsia)
-		isArsiaActivation := sd.RollupCfg.IsMantleArsiaActivationBlock(block.Time())
+		isArsiaActivation := sd.RollupCfg.IsMantleArsiaActivationBlock(uint64(block.Timestamp))
 
 		if isArsiaActivation {
 			arsiaActivationBlockCount++
 			// Arsia activation block should have 8 transactions (1 deposit + 7 upgrade txs)
-			require.Equal(t, 8, block.Transactions().Len(), "Arsia activation block should have 8 transactions")
+			require.Equal(t, 8, len(block.Transactions), "Arsia activation block should have 8 transactions")
 			t.Logf("Block #%d: Arsia activation block, containing 8 transactions (1 deposit + 7 upgrade)", i)
 		} else {
 			depositOnlyBlockCount++
 			// Because verifier drops every span batch, it should generate empty blocks.
 			// So every block has only L1 attribute deposit transaction.
-			require.Equal(t, 1, block.Transactions().Len(), "Non-activation block should have only 1 transaction")
+			require.Equal(t, 1, len(block.Transactions), "Non-activation block should have only 1 transaction")
 
-			tx := block.Transactions()[0]
-			require.Equal(t, uint8(types.DepositTxType), tx.Type(), "The only transaction should be a deposit transaction")
+			require.True(t, optypes.IsDepositTxBytes(block.Transactions[0]), "The only transaction should be a deposit transaction")
 			t.Logf("Block #%d: Deposit-only block, containing 1 transaction (1 deposit)", i)
 
 		}
@@ -373,13 +374,13 @@ func TestAcceptSingularBatchAfterHardfork(gt *testing.T) {
 		BatcherKey:               dp.Secrets.Batcher,
 		ForceSubmitSingularBatch: true,
 		DataAvailabilityType:     batcherFlags.CalldataType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Alice makes a L2 tx
 	cl := seqEngine.EthClient()
 	n, err := cl.PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 	require.NoError(t, err)
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 	tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 		ChainID:   sd.L2Cfg.Config.ChainID,
 		Nonce:     n,
@@ -463,7 +464,7 @@ func TestMixOfBatchesAfterHardfork(gt *testing.T) {
 		// Alice makes a L2 tx
 		n, err := seqEngCl.PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 		require.NoError(t, err)
-		signer := types.LatestSigner(sd.L2Cfg.Config)
+		signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 		tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 			ChainID:   sd.L2Cfg.Config.ChainID,
 			Nonce:     n,
@@ -492,7 +493,7 @@ func TestMixOfBatchesAfterHardfork(gt *testing.T) {
 			ForceSubmitSingularBatch: i%2 == 1, // Submit SingularBatch for even numbered batches
 			DataAvailabilityType:     batcherFlags.CalldataType,
 		}
-		batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &batcherCfg, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &batcherCfg, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 		// Submit all new blocks
 		batcher.ActSubmitAll(t)
 
@@ -545,7 +546,7 @@ func TestSpanBatchEmptyChain(gt *testing.T) {
 
 	rollupSeqCl := sequencer.RollupClient()
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleDefaultBatcherCfg(dp),
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -609,7 +610,7 @@ func TestSpanBatchLowThroughputChain(gt *testing.T) {
 
 	rollupSeqCl := sequencer.RollupClient()
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleDefaultBatcherCfg(dp),
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	cl := seqEngine.EthClient()
 
 	const numTestUsers = 5
@@ -644,22 +645,14 @@ func TestSpanBatchLowThroughputChain(gt *testing.T) {
 			// fill the block with random number of L2 txs
 			for j := 0; j < rand.Intn(3); j++ {
 				userIdx := totalTxCount % numTestUsers
-				signer := types.LatestSigner(sd.L2Cfg.Config)
+				signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 				data := make([]byte, rand.Intn(100))
 				_, err := crand.Read(data[:]) // fill with random bytes
 				require.NoError(t, err)
-				// calculate intrinsicGas
-				intrinsicGasCosts, err := core.IntrinsicGas(data, nil, nil, false, true, true, false, false)
+				// With no access list, the calldata floor already covers intrinsic gas.
+				gas, err := fees.FloorDataGas(true, data, nil)
 				require.NoError(t, err)
-				intrinsicGas := intrinsicGasCosts.Sum()
-				//calculate Floor data gas
-				floorDataGas, err := fees.FloorDataGas(true, data, nil)
-				require.NoError(t, err)
-				gas := intrinsicGas
-				if floorDataGas > gas {
-					gas = floorDataGas
-				}
-				baseFee := seqEngine.L2Chain().CurrentBlock().BaseFee
+				baseFee := seqEngine.LatestHeader(t).BaseFee
 				nonce, err := cl.PendingNonceAt(t.Ctx(), addrs[userIdx])
 				require.NoError(t, err)
 				tx := types.MustSignNewTx(privKeys[userIdx], signer, &types.DynamicFeeTx{
@@ -746,7 +739,7 @@ func TestSpanBatchSingularBatchEquivalence(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.CalldataType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sdArsiaActivated.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sdArsiaActivated.RollupCfg))
 
 	// Setup SingularBatcher
 	singularBatcher := actionsHelpers.NewL2Batcher(log, sdArsiaActivated.RollupCfg, &actionsHelpers.BatcherCfg{
@@ -755,7 +748,7 @@ func TestSpanBatchSingularBatchEquivalence(gt *testing.T) {
 		BatcherKey:               dp.Secrets.Batcher,
 		ForceSubmitSingularBatch: true,
 		DataAvailabilityType:     batcherFlags.CalldataType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sdArsiaActivated.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sdArsiaActivated.RollupCfg))
 
 	const numTestUsers = 5
 	var privKeys [numTestUsers]*ecdsa.PrivateKey
@@ -783,22 +776,14 @@ func TestSpanBatchSingularBatchEquivalence(gt *testing.T) {
 		// fill the block with random number of L2 txs
 		for j := 0; j < rand.Intn(3); j++ {
 			userIdx := totalTxCount % numTestUsers
-			signer := types.LatestSigner(sdArsiaActivated.L2Cfg.Config)
+			signer := types.LatestSignerForChainID(sdArsiaActivated.L2Cfg.Config.ChainID)
 			data := make([]byte, rand.Intn(100))
 			_, err := crand.Read(data[:]) // fill with random bytes
 			require.NoError(t, err)
-			// calculate intrinsicGas
-			intrinsicGasCosts, err := core.IntrinsicGas(data, nil, nil, false, true, true, false, false)
+			// With no access list, the calldata floor already covers intrinsic gas.
+			gas, err := fees.FloorDataGas(true, data, nil)
 			require.NoError(t, err)
-			intrinsicGas := intrinsicGasCosts.Sum()
-			//calculate Floor data gas
-			floorDataGas, err := fees.FloorDataGas(true, data, nil)
-			require.NoError(t, err)
-			gas := intrinsicGas
-			if floorDataGas > gas {
-				gas = floorDataGas
-			}
-			baseFee := seqEngine.L2Chain().CurrentBlock().BaseFee
+			baseFee := seqEngine.LatestHeader(t).BaseFee
 			nonce, err := seqEngCl.PendingNonceAt(t.Ctx(), addrs[userIdx])
 			require.NoError(t, err)
 			tx := types.MustSignNewTx(privKeys[userIdx], signer, &types.DynamicFeeTx{
@@ -878,7 +863,7 @@ func TestDropSpanBatchBeforeArsia(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.BlobsType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build and finalize an empty L1 block first
 	// This is required for blob transactions to work properly with the blob pool
@@ -890,7 +875,7 @@ func TestDropSpanBatchBeforeArsia(gt *testing.T) {
 	cl := seqEngine.EthClient()
 	n, err := cl.PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 	require.NoError(t, err)
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 	tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 		ChainID:   sd.L2Cfg.Config.ChainID,
 		Nonce:     n,
@@ -946,7 +931,7 @@ func TestDropSpanBatchBeforeArsia(gt *testing.T) {
 		BatcherKey:               dp.Secrets.Batcher,
 		ForceSubmitSingularBatch: true, // Force SingularBatch
 		DataAvailabilityType:     batcherFlags.BlobsType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Manually add the block containing Alice's transaction (block 1)
 	// This is necessary because the previous SpanBatcher already buffered this block,
@@ -1009,7 +994,7 @@ func TestSpanBatchMaxBlocksPerSpanBatch(gt *testing.T) {
 
 	rollupSeqCl := sequencer.RollupClient()
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSpanBatcherCfg(dp),
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build initial L1 block
 	miner.ActEmptyBlock(t)
@@ -1023,7 +1008,7 @@ func TestSpanBatchMaxBlocksPerSpanBatch(gt *testing.T) {
 
 	// Generate L2 blocks with transactions
 	cl := seqEngine.EthClient()
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 
 	for i := 0; i < totalL2Blocks; i++ {
 		sequencer.ActL2StartBlock(t)
@@ -1031,7 +1016,7 @@ func TestSpanBatchMaxBlocksPerSpanBatch(gt *testing.T) {
 		// Add a transaction to each block
 		nonce, err := cl.PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 		require.NoError(t, err)
-		baseFee := seqEngine.L2Chain().CurrentBlock().BaseFee
+		baseFee := seqEngine.LatestHeader(t).BaseFee
 		tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 			ChainID:   sd.L2Cfg.Config.ChainID,
 			Nonce:     nonce,

@@ -104,15 +104,6 @@ func (m *MockEthClient) ExpectInfoAndFirstDepositByHash(hash common.Hash, info e
 	m.Mock.On("InfoAndFirstDepositByHash", hash).Once().Return(info, deposit, err)
 }
 
-func (m *MockEthClient) InfoAndFirstDepositByNumber(ctx context.Context, number uint64) (eth.BlockInfo, *optypes.DepositTx, error) {
-	out := m.Mock.Called(number)
-	return out.Get(0).(eth.BlockInfo), out.Get(1).(*optypes.DepositTx), out.Error(2)
-}
-
-func (m *MockEthClient) ExpectInfoAndFirstDepositByNumber(number uint64, info eth.BlockInfo, deposit *optypes.DepositTx, err error) {
-	m.Mock.On("InfoAndFirstDepositByNumber", number).Once().Return(info, deposit, err)
-}
-
 func (m *MockEthClient) PayloadByHash(ctx context.Context, hash common.Hash) (*eth.ExecutionPayloadEnvelope, error) {
 	out := m.Mock.Called(hash)
 	return out.Get(0).(*eth.ExecutionPayloadEnvelope), out.Error(1)

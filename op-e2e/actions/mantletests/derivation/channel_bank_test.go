@@ -57,7 +57,7 @@ func TestChannelBankArsiaSizeIncrease(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -85,7 +85,7 @@ func TestChannelBankArsiaSizeIncrease(gt *testing.T) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	preArsiaL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	preArsiaL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, preArsiaL2Block, uint64(0), "should have created L2 blocks before Arsia")
 	t.Logf("Created %d L2 blocks before Arsia", preArsiaL2Block)
 
@@ -157,7 +157,7 @@ func TestChannelBankArsiaSizeIncrease(gt *testing.T) {
 	// Now all L2 blocks will have L1 origins after Arsia activation
 	sequencer.ActBuildToL1Head(t)
 
-	postArsiaL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	postArsiaL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, postArsiaL2Block, preArsiaL2Block,
 		"should have created more L2 blocks after Arsia")
 	t.Logf("Created L2 blocks up to %d after Arsia", postArsiaL2Block)
@@ -254,7 +254,7 @@ func TestMaxRLPBytesPerChannelArsiaIncrease(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -281,7 +281,7 @@ func TestMaxRLPBytesPerChannelArsiaIncrease(gt *testing.T) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	preArsiaL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	preArsiaL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, preArsiaL2Block, uint64(0), "should have created L2 blocks before Arsia")
 	t.Logf("Created %d L2 blocks before Arsia", preArsiaL2Block)
 
@@ -341,7 +341,7 @@ func TestMaxRLPBytesPerChannelArsiaIncrease(gt *testing.T) {
 
 	sequencer.ActBuildToL1Head(t)
 
-	postArsiaL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	postArsiaL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, postArsiaL2Block, preArsiaL2Block,
 		"should have created more L2 blocks after Arsia")
 	t.Logf("Created L2 blocks up to %d after Arsia", postArsiaL2Block)
