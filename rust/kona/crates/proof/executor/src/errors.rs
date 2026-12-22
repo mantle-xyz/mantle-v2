@@ -116,6 +116,18 @@ pub enum ExecutorError {
     /// - Zero denominator in EIP-1559 parameters
     #[error("Invalid `extraData` field in the block header: {0}")]
     InvalidExtraData(#[from] Eip1559ValidationError),
+    /// `[MANTLE]` The RLP-encoded block is larger than EIP-7934 allows.
+    ///
+    /// Mantle's execution clients enforce the limit from Limb (Osaka), where OP Stack chains are
+    /// exempt from it. op-geth builds such a block from derived attributes and then reports it
+    /// `INVALID` in `engine_newPayload`, and the rollup node replaces it with its deposits.
+    #[error("Block RLP size {size} exceeds the maximum {max}")]
+    BlockTooLarge {
+        /// The RLP length of the block.
+        size: usize,
+        /// The largest RLP length allowed.
+        max: usize,
+    },
     /// Block gas limit exceeded during execution.
     ///
     /// This error occurs when the cumulative gas consumption of all transactions
@@ -208,6 +220,7 @@ impl ExecutorError {
     pub fn is_invalid_payload(&self) -> bool {
         match self {
             Self::BlockGasLimitExceeded |
+            Self::BlockTooLarge { .. } |
             Self::InvalidPostExecPayload(_) |
             Self::Recovery(_) |
             Self::UnsupportedTransactionType(_) |
@@ -234,6 +247,7 @@ mod classification_tests {
     fn only_invalid_payload_errors_allow_deposit_only_replacement() {
         let cases = [
             ("block gas", ExecutorError::BlockGasLimitExceeded, true),
+            ("block RLP size", ExecutorError::BlockTooLarge { size: 2, max: 1 }, true),
             ("unsupported transaction type", ExecutorError::UnsupportedTransactionType(0xff), true),
             (
                 "malformed transaction RLP",

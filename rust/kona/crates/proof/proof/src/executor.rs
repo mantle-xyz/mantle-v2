@@ -116,15 +116,17 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use alloc::sync::Arc;
+    use alloc::{sync::Arc, vec};
     use alloy_consensus::Sealable;
+    use alloy_eips::{Decodable2718, Encodable2718};
     use alloy_primitives::Bytes;
     use evm2::block::{BlockExecutionError, BlockValidationError};
     use kona_executor::{
-        ExecutorError, NoopTrieDBProvider, TrieDBError,
+        ExecutorError, MAX_RLP_BLOCK_SIZE, NoopTrieDBProvider, TrieDBError,
         test_utils::{DiskTrieNodeProvider, TestTrieNodeProviderError, load_test_fixture},
     };
     use kona_mpt::{NoopTrieHinter, TrieNode, TrieProvider};
+    use op_alloy_consensus::OpTxEnvelope;
     use std::path::PathBuf;
 
     type NoopKonaExecutor<'a> = KonaExecutor<'a, NoopTrieDBProvider, NoopTrieHinter>;
@@ -234,5 +236,61 @@ mod tests {
             .await
             .expect("execution on the real parent succeeds");
         assert_eq!(outcome.header.hash(), fixture.expected_block_hash);
+    }
+
+    /// `[MANTLE]` The driver's sequence for a block above EIP-7934's size limit, on the production
+    /// executor: the block is rejected as an invalid payload, the safe head is reset, and the
+    /// deposits-only block builds. The rejection comes after the block's changes are applied to the
+    /// trie, so the deposits-only block must equal the one a fresh executor builds.
+    #[tokio::test]
+    async fn oversized_block_is_replaced_with_its_deposits() {
+        let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../executor/testdata/block-2300046.tar.gz");
+        let loaded = load_test_fixture(fixture_path).await;
+        let fixture = loaded.fixture;
+        let provider = SharedDiskProvider(Arc::new(loaded.provider));
+        let parent = fixture.parent_header.clone().seal_slow();
+        let new_executor = || {
+            let mut executor = KonaExecutor::new(
+                &fixture.rollup_config,
+                provider.clone(),
+                NoopTrieHinter,
+                op_evm2::op_precompiles as DefaultOpPrecompiles,
+                None,
+            );
+            executor.update_safe_head(parent.clone());
+            executor
+        };
+
+        let l1_info = fixture.executing_payload.transactions.as_ref().unwrap()[0].clone();
+        let mut deposits_only = fixture.executing_payload.clone();
+        deposits_only.transactions = Some(vec![l1_info.clone()]);
+        // What makes the block oversized stands for the batch's transactions, which the driver
+        // strips. It is a deposit here, failing for its gas limit, as that needs no funded sender.
+        let OpTxEnvelope::Deposit(deposit) = OpTxEnvelope::decode_2718_exact(&l1_info).unwrap()
+        else {
+            panic!("the first transaction is the L1 info deposit")
+        };
+        let mut large = deposit.into_inner();
+        large.input = vec![0u8; MAX_RLP_BLOCK_SIZE].into();
+        large.gas_limit = 21_000;
+        let mut oversized = fixture.executing_payload.clone();
+        oversized
+            .transactions
+            .as_mut()
+            .unwrap()
+            .push(OpTxEnvelope::Deposit(large.seal_slow()).encoded_2718().into());
+
+        let mut executor = new_executor();
+        let err = executor.execute_payload(oversized).await.unwrap_err();
+        assert!(matches!(err, ExecutorError::BlockTooLarge { .. }), "{err}");
+        assert!(<NoopKonaExecutor<'_> as Executor>::is_invalid_payload_error(&err));
+
+        executor.update_safe_head(parent.clone());
+        let retried = executor.execute_payload(deposits_only.clone()).await.unwrap();
+        let mut fresh = new_executor();
+        let expected = fresh.execute_payload(deposits_only).await.unwrap();
+        assert_eq!(retried.header, expected.header);
+        assert_eq!(executor.compute_output_root().unwrap(), fresh.compute_output_root().unwrap());
     }
 }

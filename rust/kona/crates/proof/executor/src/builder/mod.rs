@@ -6,6 +6,6 @@ pub use core::{
 };
 
 mod assemble;
-pub use assemble::compute_receipts_root;
+pub use assemble::{MAX_RLP_BLOCK_SIZE, compute_receipts_root};
 
 mod env;
