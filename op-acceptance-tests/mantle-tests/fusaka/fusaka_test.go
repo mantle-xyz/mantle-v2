@@ -164,7 +164,8 @@ func waitForL1BlobBaseFee(t devtest.T, sys *presets.MantleMinimal) (common.Hash,
 		}
 		t.Require().NoError(err)
 
-		l1BlobBaseFee := l1Info.BlobBaseFee(l1ChainConfig)
+		l1BlobBaseFee, err := l1Info.BlobBaseFee(l1ChainConfig)
+		t.Require().NoError(err)
 		if l1BlobBaseFee != nil {
 			return l2UnsafeRef.Hash, l1BlobBaseFee
 		}

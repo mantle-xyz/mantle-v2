@@ -5,7 +5,6 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/consensus/misc/eip4844"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/assert"
@@ -298,8 +297,77 @@ func TestExtraneousData(t *testing.T) {
 }
 
 func TestCalcBlobFeeCancun(t *testing.T) {
-	cancunBlobFee := CalcBlobFeeCancun(uint64(20 * params.DefaultCancunBlobConfig.UpdateFraction))
+	cancunBlobFee, err := CalcBlobFeeCancun(uint64(20 * params.DefaultCancunBlobConfig.UpdateFraction))
+	require.NoError(t, err)
 	require.Equal(t, big.NewInt(485165195), cancunBlobFee)
+	_, err = CalcBlobFeeCancun(178 * params.DefaultCancunBlobConfig.UpdateFraction)
+	require.ErrorContains(t, err, "too large")
+}
+
+func TestBlockInfoBlobBaseFee(t *testing.T) {
+	cfg := params.MainnetChainConfig
+	cancun := *cfg.CancunTime
+	for name, fromHeader := range map[string]func(*types.Header) BlockInfo{
+		"header": HeaderBlockInfo,
+		"block":  func(h *types.Header) BlockInfo { return BlockToInfo(types.NewBlockWithHeader(h)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &types.Header{Number: big.NewInt(1), Time: cancun - 1}
+			fee, err := fromHeader(h).BlobBaseFee(cfg)
+			require.NoError(t, err)
+			require.Nil(t, fee)
+
+			h.ExcessBlobGas = new(uint64)
+			_, err = fromHeader(h).BlobBaseFee(cfg)
+			require.ErrorContains(t, err, "no active blob schedule")
+			h.Time = cancun
+			fee, err = fromHeader(h).BlobBaseFee(cfg)
+			require.NoError(t, err)
+			require.Equal(t, big.NewInt(1), fee)
+
+			missing := *cfg
+			missing.BlobScheduleConfig = nil
+			_, err = fromHeader(h).BlobBaseFee(&missing)
+			require.ErrorContains(t, err, "no active blob schedule")
+			missing.BlobScheduleConfig = &params.BlobScheduleConfig{Cancun: &params.BlobConfig{Max: 6}}
+			_, err = fromHeader(h).BlobBaseFee(&missing)
+			require.ErrorContains(t, err, "zero blob fee update fraction")
+
+			fraction := params.DefaultCancunBlobConfig.UpdateFraction
+			limited := *cfg
+			limited.BlobScheduleConfig = &params.BlobScheduleConfig{Cancun: &params.BlobConfig{UpdateFraction: fraction}}
+			*h.ExcessBlobGas = fraction
+			fee, err = fromHeader(h).BlobBaseFee(&limited)
+			require.NoError(t, err)
+			require.Equal(t, big.NewInt(2), fee)
+			limited.BlobScheduleConfig.Cancun.Max = -1
+			_, err = fromHeader(h).BlobBaseFee(&limited)
+			require.ErrorContains(t, err, "negative blob limit")
+
+			*h.ExcessBlobGas = 178 * fraction
+			_, err = fromHeader(h).BlobBaseFee(cfg)
+			require.ErrorContains(t, err, "too large")
+			*h.ExcessBlobGas = 178*fraction - 1
+			_, err = fromHeader(h).BlobBaseFee(cfg)
+			require.ErrorContains(t, err, "exceeds 256 bits")
+		})
+	}
+}
+
+func TestBlobFeeUsesActiveBPO(t *testing.T) {
+	cfg := *params.SepoliaChainConfig
+	schedule := *cfg.BlobScheduleConfig
+	schedule.BPO3 = params.DefaultBPO3BlobConfig
+	cfg.BlobScheduleConfig = &schedule
+	cfg.BPO3Time = ptr(*cfg.AmsterdamTime + 100)
+	excess := 178 * schedule.BPO2.UpdateFraction
+	h := &types.Header{Time: *cfg.BPO3Time - 1, ExcessBlobGas: &excess}
+	_, err := HeaderBlobBaseFee(&cfg, h)
+	require.ErrorContains(t, err, "too large")
+	h.Time++
+	fee, err := HeaderBlobBaseFee(&cfg, h)
+	require.NoError(t, err)
+	require.Positive(t, fee.Sign())
 }
 
 // TestCalcBlobFeeAcrossForksWithFixedExcess tests the blob base fee calculation for different forks.
@@ -342,7 +410,8 @@ func TestCalcBlobFeeAcrossForksWithFixedExcess(t *testing.T) {
 
 	for _, tt := range tests {
 		header.Time = tt.blockTime
-		bf := eip4844.CalcBlobFee(cfg, header)
+		bf, err := HeaderBlobBaseFee(cfg, header)
+		require.NoError(t, err)
 		assert.Equal(t, tt.wantBF, bf.Int64())
 	}
 }

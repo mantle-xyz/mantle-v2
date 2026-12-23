@@ -425,7 +425,14 @@ func WithBlobs(blobs []*eth.Blob, config *params.ChainConfig) Option {
 		tx.Type.Set(types.BlobTxType)
 		tx.BlobFeeCap.DependOn(&tx.AgainstBlock)
 		tx.BlobFeeCap.Fn(func(_ context.Context) (*uint256.Int, error) {
-			return uint256.MustFromBig(tx.AgainstBlock.Value().BlobBaseFee(config)), nil
+			fee, err := tx.AgainstBlock.Value().BlobBaseFee(config)
+			if err != nil {
+				return nil, err
+			}
+			if fee == nil {
+				return nil, errors.New("cannot price blob transaction before Cancun")
+			}
+			return uint256.MustFromBig(fee), nil
 		})
 		var blobHashes []common.Hash
 		tx.Sidecar.DependOn(&tx.AgainstBlock)

@@ -515,7 +515,10 @@ func checkBlobTxDenial(ctx context.Context, env *actionEnv) error {
 		return fmt.Errorf("the L1 block %s (time %d) is not ecotone yet", latestHeader.Hash(), latestHeader.Time)
 	}
 
-	blobBaseFee := eth.CalcBlobFeeCancun(*latestHeader.ExcessBlobGas)
+	blobBaseFee, err := eth.CalcBlobFeeCancun(*latestHeader.ExcessBlobGas)
+	if err != nil {
+		return fmt.Errorf("failed to calculate Cancun blob base fee: %w", err)
+	}
 	blobFeeCap := new(uint256.Int).Mul(uint256.NewInt(2), uint256.MustFromBig(blobBaseFee))
 	if blobFeeCap.Lt(uint256.NewInt(params.GWei)) { // ensure we meet 1 gwei geth tx-pool minimum
 		blobFeeCap = uint256.NewInt(params.GWei)

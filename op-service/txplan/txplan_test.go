@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 
 	optypes "github.com/ethereum-optimism/optimism/op-core/types"
@@ -51,6 +52,21 @@ func TestPlannedTx_Defaults(t *testing.T) {
 		require.Equal(t, expectedAddr, sender)
 
 		require.Equal(t, big.NewInt(42), tx.Value())
+	}
+}
+
+func TestBlobFeeCapRejectsInvalidHeader(t *testing.T) {
+	for _, tc := range []struct {
+		excess  *uint64
+		wantErr string
+	}{
+		{nil, "before Cancun"},
+		{new(uint64), "no active blob schedule"},
+	} {
+		tx := NewPlannedTx(WithBlobs(nil, params.MainnetChainConfig))
+		tx.AgainstBlock.Set(eth.HeaderBlockInfo(&types.Header{ExcessBlobGas: tc.excess}))
+		_, err := tx.BlobFeeCap.Eval(t.Context())
+		require.ErrorContains(t, err, tc.wantErr)
 	}
 }
 

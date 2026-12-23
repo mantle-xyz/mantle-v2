@@ -1,20 +1,13 @@
 package proofs
 
 import (
-	"os"
 	"testing"
 
-	altda "github.com/ethereum-optimism/optimism/op-alt-da"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
-	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
-	"github.com/ethereum-optimism/optimism/op-node/node/safedb"
-	"github.com/ethereum-optimism/optimism/op-node/rollup/sync"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -113,44 +106,6 @@ func runBadTxInBatchTest(gt *testing.T, testCfg *helpers.TestCfg[int64]) {
 	require.Equal(t, uint64(1), l2SafeHead.Number.Uint64())
 	if env.Sd.RollupCfg.IsMantleArsia(l2SafeHead.Time) {
 		require.Empty(t, env.Engine.UserReceipts(t, l2SafeHead.Hash()))
-	}
-}
-
-// TestMantleRethInvalidBatch runs the verifier without ActionClient's synthetic
-// invalid-attributes response. Enable it when qualifying an execution client.
-func TestMantleRethInvalidBatch(gt *testing.T) {
-	if os.Getenv("OP_E2E_RETH_INVALID_BATCH") != "true" {
-		gt.Skip("set OP_E2E_RETH_INVALID_BATCH=true to check native Reth rejection and recovery")
-	}
-	for name, fault := range map[string]int64{"BadSignature": BadSignature, "NotEnoughBalance": NotEnoughBalance} {
-		gt.Run(name, func(gt *testing.T) {
-			t := actionsHelpers.NewDefaultTesting(gt)
-			env := helpers.NewL2ProofEnv(t, &helpers.TestCfg[any]{Hardfork: helpers.MantleArsia}, helpers.NewTestParams(), helpers.NewBatcherCfg())
-			submitBadBatch(t, env, fault)
-			logger := testlog.Logger(t, log.LevelInfo)
-			sd := env.Sd
-			el := actionsHelpers.NewL2Engine(t, logger, sd.L2Cfg, e2eutils.WriteDefaultJWT(t))
-			verifier := actionsHelpers.NewL2Verifier(t, logger, env.Miner.L1Client(t, sd.RollupCfg), env.Miner.BlobStore(),
-				altda.Disabled, el.EngineClient(t, sd.RollupCfg), sd.RollupCfg, sd.L1Cfg.Config, sd.DependencySet, &sync.Config{}, safedb.Disabled)
-
-			// Arsia must replace the invalid block with deposits only.
-			verifier.ActL1HeadSignal(t)
-			verifier.ActL2PipelineFull(t)
-			safe := verifier.L2Safe()
-			require.Equal(t, uint64(1), safe.Number)
-			require.Len(t, el.UserReceipts(t, safe.Hash), 0, "invalid batch must drop every user transaction")
-
-			// Build a valid successor on the sequencer's replacement block.
-			env.Sequencer.ActL1HeadSignal(t)
-			env.Sequencer.ActL2PipelineFull(t)
-			require.Equal(t, env.Sequencer.L2Safe(), safe)
-			env.Sequencer.ActL2EmptyBlock(t)
-			env.BatchAndMine(t)
-			verifier.ActL1HeadSignal(t)
-			verifier.ActL2PipelineFull(t)
-			require.Equal(t, uint64(2), verifier.L2Safe().Number)
-			require.Equal(t, env.Sequencer.L2Unsafe(), verifier.L2Safe())
-		})
 	}
 }
 

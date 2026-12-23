@@ -110,9 +110,7 @@ func runBlobBaseFeeChainIDFreezeTest(networkName string, l1ChainID uint64) func(
 		//      env.Sd.L1Cfg.Config) for the standard EIP-4844 compute path
 		//      used by sepolia / devnet.
 		//
-		// Computed via eth.HeaderBlockInfo(...).BlobBaseFee(cfg) so the
-		// invocation path matches the production sequencer call site
-		// `block.BlobBaseFee(arsiaL1ChainConfig)` in l1_block_info.go.
+		// Use the same header fee calculation as the sequencer.
 		expectedBlobBaseFee := func(l1Origin *types.Header) *big.Int {
 			cfg := eth.MantleArsiaL1ChainConfigByChainID(
 				eth.ChainIDFromBig(new(big.Int).SetUint64(l1ChainID)),
@@ -120,7 +118,9 @@ func runBlobBaseFeeChainIDFreezeTest(networkName string, l1ChainID uint64) func(
 			if cfg == nil {
 				cfg = env.Sd.L1Cfg.Config
 			}
-			return eth.HeaderBlockInfo(l1Origin).BlobBaseFee(cfg)
+			fee, err := eth.HeaderBlobBaseFee(cfg, l1Origin)
+			require.NoError(t, err)
+			return fee
 		}
 
 		cfg := env.Sd.L1Cfg.Config

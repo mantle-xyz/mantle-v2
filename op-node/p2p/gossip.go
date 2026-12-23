@@ -148,6 +148,13 @@ func BuildMsgIdFn(cfg *rollup.Config) pubsub.MsgIdFunction {
 }
 
 func (p *Config) ConfigureGossip(rollupCfg *rollup.Config) []pubsub.Option {
+	return []pubsub.Option{
+		pubsub.WithGossipSubParams(p.gossipParams(rollupCfg)),
+		pubsub.WithFloodPublish(p.FloodPublish),
+	}
+}
+
+func (p *Config) gossipParams(rollupCfg *rollup.Config) pubsub.GossipSubParams {
 	params := BuildGlobalGossipParams(rollupCfg)
 
 	// Override the mesh defaults only where explicitly configured. A zero value means
@@ -166,11 +173,7 @@ func (p *Config) ConfigureGossip(rollupCfg *rollup.Config) []pubsub.Option {
 		params.Dlazy = p.MeshDLazy
 	}
 
-	// in the future we may add more advanced options like scoring and PX / direct-mesh / episub
-	return []pubsub.Option{
-		pubsub.WithGossipSubParams(params),
-		pubsub.WithFloodPublish(p.FloodPublish),
-	}
+	return params
 }
 
 func BuildGlobalGossipParams(cfg *rollup.Config) pubsub.GossipSubParams {

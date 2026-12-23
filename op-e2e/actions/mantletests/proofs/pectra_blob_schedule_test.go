@@ -82,7 +82,8 @@ func testPectraBlobSchedule(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1HeadUnsafe(t)
 
-	cancunBBF1 := eth.CalcBlobFeeCancun(*l1_1.ExcessBlobGas)
+	cancunBBF1, err := eth.CalcBlobFeeCancun(*l1_1.ExcessBlobGas)
+	require.NoError(t, err)
 	pragueBBF1 := eip4844.CalcBlobFee(env.Sd.L1Cfg.Config, l1_1)
 	// Make sure they differ.
 	require.Less(t, pragueBBF1.Uint64(), cancunBBF1.Uint64())
@@ -113,7 +114,8 @@ func testPectraBlobSchedule(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1HeadUnsafe(t)
 
-	cancunBBF2 := eth.CalcBlobFeeCancun(*l1_2.ExcessBlobGas)
+	cancunBBF2, err := eth.CalcBlobFeeCancun(*l1_2.ExcessBlobGas)
+	require.NoError(t, err)
 	pragueBBF2 := eip4844.CalcBlobFee(env.Sd.L1Cfg.Config, l1_2)
 	require.Less(t, pragueBBF2.Uint64(), cancunBBF2.Uint64())
 	bbf2, err := l1Block.BlobBaseFee(opts)

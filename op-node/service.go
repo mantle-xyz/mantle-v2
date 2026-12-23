@@ -15,7 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
-	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-node/chaincfg"
 	"github.com/ethereum-optimism/optimism/op-node/config"
 	"github.com/ethereum-optimism/optimism/op-node/flags"
@@ -298,7 +297,7 @@ func NewL1ChainConfig(chainId *big.Int, ctx cliiface.Context, log log.Logger) (*
 	}
 
 	// if the chain id is not known, we fallback to the CLI config
-	cf, isOptimism, err := loadParentChainConfig(ctx)
+	cf, err := NewL1ChainConfigFromCLI(log, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -308,24 +307,16 @@ func NewL1ChainConfig(chainId *big.Int, ctx cliiface.Context, log log.Logger) (*
 	if cf.ChainID.Cmp(chainId) != 0 {
 		return nil, fmt.Errorf("l1 chain config chain ID mismatch: %v != %v", cf.ChainID, chainId)
 	}
-	if !isOptimism && cf.BlobScheduleConfig == nil {
-		// No error if the chain config is an OP-Stack chain and doesn't have a blob schedule config
+	if cf.BlobScheduleConfig == nil {
 		return nil, fmt.Errorf("L1 chain config does not have a blob schedule config")
 	}
 	return cf, nil
 }
 
-func NewL1ChainConfigFromCLI(log log.Logger, ctx cliiface.Context) (*params.ChainConfig, error) {
-	cfg, _, err := loadParentChainConfig(ctx)
-	return cfg, err
-}
-
-// An L3 may use an OP chain as its parent. Keep the OP marker separately
-// because upstream geth does not retain it in params.ChainConfig.
-func loadParentChainConfig(ctx cliiface.Context) (*params.ChainConfig, bool, error) {
+func NewL1ChainConfigFromCLI(_ log.Logger, ctx cliiface.Context) (*params.ChainConfig, error) {
 	raw, err := jsonutil.LoadJSON[json.RawMessage](ctx.String(flags.L1ChainConfig.Name))
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to read chain spec: %w", err)
+		return nil, fmt.Errorf("failed to read chain spec: %w", err)
 	}
 
 	// Accept both a bare chain config and the config field of a genesis file.
@@ -333,7 +324,7 @@ func loadParentChainConfig(ctx cliiface.Context) (*params.ChainConfig, bool, err
 		Config json.RawMessage `json:"config"`
 	}
 	if err := json.Unmarshal(*raw, &genesis); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	data := *raw
 	if genesis.Config != nil {
@@ -341,31 +332,48 @@ func loadParentChainConfig(ctx cliiface.Context) (*params.ChainConfig, bool, err
 	}
 
 	var marker struct {
-		Optimism *opparams.OptimismConfig `json:"optimism"`
+		Optimism json.RawMessage `json:"optimism"`
 	}
 	if err := json.Unmarshal(data, &marker); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	decodeStrict := func(out any) error {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		return dec.Decode(out)
+	if marker.Optimism != nil {
+		return nil, errors.New("an OP Stack chain is not supported as L1")
 	}
-	var cfg params.ChainConfig
-	if err := decodeStrict(&cfg); err != nil {
-		if marker.Optimism == nil {
-			return nil, false, err
-		}
-		// Validate OP-specific fields before projecting onto upstream geth.
-		var op opparams.ChainConfig
-		if err := decodeStrict(&op); err != nil {
-			return nil, false, err
-		}
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return nil, false, err
-		}
+
+	// Keep strict decoding for both geth fields and the legacy op-geth entries.
+	// The legacy UBT fields and Amsterdam/UBT schedule entries did not
+	// participate in op-geth's EIP-4844 fee calculation.
+	var spec struct {
+		params.ChainConfig
+		UBTTime            *uint64 `json:"ubtTime"`
+		EnableUBTAtGenesis bool    `json:"enableUBTAtGenesis"`
+		Schedule           *struct {
+			params.BlobScheduleConfig
+			Osaka     *params.BlobConfig `json:"osaka"`
+			Amsterdam *params.BlobConfig `json:"amsterdam"`
+			UBT       *params.BlobConfig `json:"ubt"`
+		} `json:"blobSchedule"`
 	}
-	return &cfg, marker.Optimism != nil, nil
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		return nil, fmt.Errorf("invalid L1 chain config: %w", err)
+	}
+	if s := spec.Schedule; s != nil {
+		// Geth inherits Prague's parameters at Osaka. Dropping a different
+		// schedule could change the L1-info deposit derived from a header.
+		if s.Osaka != nil {
+			if s.Prague == nil || *s.Osaka != *s.Prague {
+				return nil, errors.New("blobSchedule.osaka must match blobSchedule.prague")
+			}
+			if spec.OsakaTime != nil && (spec.PragueTime == nil || *spec.PragueTime > *spec.OsakaTime) {
+				return nil, errors.New("blobSchedule.osaka requires Prague to be active at Osaka")
+			}
+		}
+		spec.BlobScheduleConfig = &s.BlobScheduleConfig
+	}
+	return &spec.ChainConfig, nil
 }
 
 func NewDependencySetFromCLI(cli cliiface.Context) (depset.DependencySet, error) {

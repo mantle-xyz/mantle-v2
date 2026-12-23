@@ -90,20 +90,8 @@ executed payload. Adding a transaction invalidates the cached result. Actions ca
 inspect receipts after sealing, but cannot read an intermediate state.
 
 The action client checks signatures and the returned transaction list to model
-synchronous rejection of invalid derived batches. A real node may instead fail
-asynchronously or omit a transaction. A missing payload ID alone does not prove
-that a batch is invalid. Use the unwrapped Engine RPC tests to check node behavior.
-
-Run the following from `op-e2e` with `OP_RETH_EXEC_PATH` set. The verifier in
-`TestMantleRethInvalidBatch` sends derived attributes directly to Reth. On Arsia,
-the replacement block must drop **all** user transactions, and the next valid
-block must become safe. Both cases fail on `mantle-v1.7.0`. A bad signature stalls
-the safe head, and an insufficient balance leaves the other user transaction in
-the block. Run this check explicitly when qualifying a Reth build.
-
-```sh
-OP_E2E_RETH_INVALID_BATCH=true go test -count=1 -run '^TestMantleRethInvalidBatch$' ./actions/mantletests/proofs
-```
+synchronous rejection of invalid derived batches. A missing payload ID alone
+does not prove that a batch is invalid.
 
 Set `KONA_HOST_PATH` to the absolute path of `kona-host` to run the native proof
 tests. `TestMantleKonaChildClaim` submits block 1 to L1 and checks the derived

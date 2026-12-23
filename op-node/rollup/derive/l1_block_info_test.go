@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
@@ -320,6 +321,70 @@ func TestParseL1InfoDepositTxData(t *testing.T) {
 		assert.Equal(t, res.Number, info.NumberU64())
 		assert.Equal(t, res.Time, info.Time())
 	})
+}
+
+func TestL1InfoBlobFeeAcrossElysium(t *testing.T) {
+	l1 := params.MainnetChainConfig
+	excess := uint64(20_000_000)
+	h := &types.Header{Number: big.NewInt(1), Time: *l1.BPO2Time, BaseFee: big.NewInt(1), ExcessBlobGas: &excess}
+	cfg := &rollup.Config{BlockTime: 2, L1ChainID: l1.ChainID}
+	elysium := h.Time + 4
+	cfg.MantleActivateAt(forks.MantleElysium, elysium)
+	require.NoError(t, cfg.AlignOpWithMantle())
+
+	// Use a real header to exercise the frozen Prague and active BPO2 fractions.
+	for _, tc := range []struct {
+		time uint64
+		want int64
+	}{
+		{elysium - 2, 54},
+		{elysium, 54},
+		{elysium + 2, 5},
+	} {
+		tx, err := L1InfoDeposit(cfg, l1, eth.SystemConfig{}, 0, eth.HeaderBlockInfo(h), tc.time)
+		require.NoError(t, err)
+		info, err := L1BlockInfoFromBytes(cfg, tc.time, tx.Data)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(tc.want), info.BlobBaseFee)
+	}
+
+	data, err := L1InfoDepositBytes(cfg, &params.ChainConfig{}, eth.SystemConfig{}, 0, eth.HeaderBlockInfo(h), elysium+2)
+	require.ErrorContains(t, err, "no active blob schedule")
+	require.Nil(t, data)
+}
+
+func TestPectraOverrideChecksBothBlobSchedules(t *testing.T) {
+	l1 := params.SepoliaChainConfig
+	fix := *l1.PragueTime + 12
+	cfg := &rollup.Config{BlockTime: 2, L1ChainID: l1.ChainID, PectraBlobScheduleTime: &fix}
+	cfg.MantleActivateAt(forks.MantleArsia, 0)
+	require.NoError(t, cfg.AlignOpWithMantle())
+	excess := uint64(40_000_000)
+	h := &types.Header{Number: big.NewInt(1), Time: fix - 1, BaseFee: big.NewInt(1), ExcessBlobGas: &excess}
+	deposit := func(chain *params.ChainConfig) (*optypes.DepositTx, error) {
+		return L1InfoDeposit(cfg, chain, eth.SystemConfig{}, 0, eth.HeaderBlockInfo(h), fix+2)
+	}
+	_, err := deposit(&params.ChainConfig{})
+	require.ErrorContains(t, err, "no active blob schedule")
+
+	// The L2 timestamp is already past the fix. Only the L1 timestamp matters.
+	for _, tc := range []struct {
+		time uint64
+		want int64
+	}{{fix - 1, 159773}, {fix, 2944}} {
+		h.Time = tc.time
+		tx, err := deposit(l1)
+		require.NoError(t, err)
+		info, err := L1BlockInfoFromBytes(cfg, fix+2, tx.Data)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(tc.want), info.BlobBaseFee)
+	}
+
+	// This value fits Prague's fee but exceeds the Cancun limit.
+	h.Time = fix - 1
+	excess = 178 * params.DefaultCancunBlobConfig.UpdateFraction
+	_, err = deposit(l1)
+	require.ErrorContains(t, err, "calculate Cancun blob base fee")
 }
 
 func TestPayloadL1Info(t *testing.T) {

@@ -509,32 +509,33 @@ func L1InfoDeposit(rollupCfg *rollup.Config, l1ChainConfig *params.ChainConfig, 
 
 	// 1. Set all fields according to active forks
 	if isEcotoneActivated {
+		feeConfig := l1ChainConfig
 		if isMantleArsiaActivated && !isMantleElysiumActivated {
-			arsiaL1ChainConfig := eth.MantleArsiaL1ChainConfigByChainID(eth.ChainIDFromBig(rollupCfg.L1ChainID))
-			if arsiaL1ChainConfig == nil {
-				arsiaL1ChainConfig = l1ChainConfig
+			if frozen := eth.MantleArsiaL1ChainConfigByChainID(eth.ChainIDFromBig(rollupCfg.L1ChainID)); frozen != nil {
+				feeConfig = frozen
 			}
-			l1BlockInfo.BlobBaseFee = block.BlobBaseFee(arsiaL1ChainConfig)
-		} else {
-			l1BlockInfo.BlobBaseFee = block.BlobBaseFee(l1ChainConfig)
 		}
-
-		// Apply Cancun blob base fee calculation if this chain needs the L1 Pectra
-		// blob schedule fix (mostly Holesky and Sepolia OP-Stack chains).
+		fee, err := block.BlobBaseFee(feeConfig)
+		if err != nil {
+			return nil, fmt.Errorf("calculate L1 blob base fee for block %s: %w", eth.ToBlockID(block), err)
+		}
+		// Apply the historical Cancun override only after checking the L1 schedule.
 		if t := rollupCfg.PectraBlobScheduleTime; t != nil && block.Time() < *t {
 			if ebg := block.ExcessBlobGas(); ebg != nil {
-				l1BlockInfo.BlobBaseFee = eth.CalcBlobFeeCancun(*ebg)
+				fee, err = eth.CalcBlobFeeCancun(*ebg)
+				if err != nil {
+					return nil, fmt.Errorf("calculate Cancun blob base fee for block %s: %w", eth.ToBlockID(block), err)
+				}
 			} else {
-				// If L1 isn't on Cancun yet. It should already have been set
-				// to nil above in this case anyways.
-				l1BlockInfo.BlobBaseFee = nil
+				fee = nil
 			}
 		}
 
-		if l1BlockInfo.BlobBaseFee == nil {
+		if fee == nil {
 			// The L2 spec states to use the MIN_BLOB_GASPRICE from EIP-4844 if not yet active on L1.
-			l1BlockInfo.BlobBaseFee = big.NewInt(1)
+			fee = big.NewInt(1)
 		}
+		l1BlockInfo.BlobBaseFee = fee
 		scalars, err := sysCfg.EcotoneScalars()
 		if err != nil {
 			return nil, err
