@@ -124,7 +124,7 @@ func (n *L2Network) PrintChain() {
 				return err
 			}
 
-			_, l2Txs, err := l2_el.EthClient().InfoAndTxsByHash(n.ctx, ref.Hash)
+			payload, err := l2_el.L2EthClient().PayloadByHash(n.ctx, ref.Hash)
 			if err != nil {
 				return err
 			}
@@ -145,8 +145,8 @@ func (n *L2Network) PrintChain() {
 				}
 			}
 
-			entries = append(entries, fmt.Sprintf("Time: %d Block: %s Parent: %s L1 Origin: %s Txs (L2: %d; Batch: %d; DGF: %d)", ref.Time, ref, ref.ParentID(), ref.L1Origin, len(l2Txs), batchTxs, dgfTxs))
-			totalL2Txs += len(l2Txs)
+			entries = append(entries, fmt.Sprintf("Time: %d Block: %s Parent: %s L1 Origin: %s Txs (L2: %d; Batch: %d; DGF: %d)", ref.Time, ref, ref.ParentID(), ref.L1Origin, len(payload.ExecutionPayload.Transactions), batchTxs, dgfTxs))
+			totalL2Txs += len(payload.ExecutionPayload.Transactions)
 		}
 
 		return nil

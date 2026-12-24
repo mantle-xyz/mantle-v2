@@ -116,7 +116,7 @@ func TestDerivation_AcrossL1Upgrade(gt *testing.T) {
 			if lg.Address == portalAddr {
 				if dep, err := derive.UnmarshalDepositLogEvent(lg); err == nil {
 					depositLogs++
-					l2DepositHash = types.NewTx(dep).Hash() // the L2 deposit tx op-node must derive
+					l2DepositHash = dep.Hash() // the L2 deposit tx op-node must derive
 				}
 			}
 			if lg.Address == params.SystemAddress && len(lg.Topics) > 0 && lg.Topics[0] == params.EthTransferLogEvent {
@@ -174,15 +174,11 @@ func TestDerivation_AcrossL1Upgrade(gt *testing.T) {
 		}
 		require.Truef(found, "%s: must find the L2 epoch-opening block for L1 origin %d", name, l1BlockNum)
 
-		_, txs, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(ctx, epochHash)
+		_, txs, err := sys.L2EL.Escape().EthClient().InfoAndDepositsByHash(ctx, epochHash)
 		require.NoErrorf(err, "%s: must read the L2 epoch block transactions", name)
 
-		depositTxs, ourFound := 0, false
+		depositTxs, ourFound := len(txs), false
 		for _, tx := range txs {
-			if tx.Type() != types.DepositTxType {
-				continue
-			}
-			depositTxs++
 			if tx.Hash() == wantL2DepositHash {
 				ourFound = true
 			}

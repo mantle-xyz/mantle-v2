@@ -348,6 +348,5 @@ sequenceDiagram
 
 ## Testing
 
-- `op-e2e/interop`: Go interop system-tests, focused on offchain aspects of services to run end to end.
-- `op-e2e/actions/interop`: Go interop action-tests, focused on onchain aspects such as safety and state-transition.
+- [Interop acceptance tests](../op-acceptance-tests/tests/interop/) cover cross-chain messages and supervisor behavior.
 - `kurtosis-devnet/interop.yaml`: Kurtosis configuration to run interoperable chains locally.

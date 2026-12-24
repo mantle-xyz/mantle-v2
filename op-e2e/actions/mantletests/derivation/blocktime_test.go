@@ -64,7 +64,7 @@ func BatchInLastPossibleBlocks(gt *testing.T, isSpanBatch bool) {
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.CalldataType,
-	}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
 
 	if !isSpanBatch {
 		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &actionsHelpers.BatcherCfg{
@@ -73,11 +73,11 @@ func BatchInLastPossibleBlocks(gt *testing.T, isSpanBatch bool) {
 			BatcherKey:               dp.Secrets.Batcher,
 			ForceSubmitSingularBatch: true,
 			DataAvailabilityType:     batcherFlags.CalldataType,
-		}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
+		}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
 
 	}
 
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 	cl := sequencerEngine.EthClient()
 	aliceNonce := uint64(0) // manual nonce management to avoid geth pending-tx nonce non-determinism flakiness
 	aliceTx := func() {
@@ -203,7 +203,7 @@ func LargeL1Gaps_Arsia(gt *testing.T, isSpanBatch bool) {
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true,
 		DataAvailabilityType: batcherFlags.CalldataType,
-	}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
 
 	if !isSpanBatch {
 		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, &actionsHelpers.BatcherCfg{
@@ -212,10 +212,10 @@ func LargeL1Gaps_Arsia(gt *testing.T, isSpanBatch bool) {
 			BatcherKey:               dp.Secrets.Batcher,
 			ForceSubmitSingularBatch: true,
 			DataAvailabilityType:     batcherFlags.CalldataType,
-		}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
+		}, sequencer.RollupClient(), miner.EthClient(), sequencerEngine.EngineClient(t, sd.RollupCfg))
 
 	}
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 	cl := sequencerEngine.EthClient()
 
 	aliceNonce := uint64(0) // manual nonce, avoid pending-tx nonce management, that causes flakes

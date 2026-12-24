@@ -152,7 +152,7 @@ func TestBatchSubmitter_sendTx_FloorDataGas(t *testing.T) {
 	txData := txData{
 		frames: []frameData{
 			{
-				data: []byte{0x01, 0x02, 0x03}, // 3 nonzero bytes = 12 tokens https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7623.md
+				data: []byte{0x01, 0x02, 0x03},
 			},
 		},
 	}
@@ -169,8 +169,9 @@ func TestBatchSubmitter_sendTx_FloorDataGas(t *testing.T) {
 
 	candidateOut := q.Load(txData.ID().String())
 
-	expectedFloorDataGas := uint64(21_000 + 12*10)
-	require.GreaterOrEqual(t, candidateOut.GasLimit, expectedFloorDataGas)
+	// Include the batch version byte. Amsterdam charges 64 gas for every byte.
+	expectedFloorDataGas := uint64(21_000 + len(candidate.TxData)*64)
+	require.Equal(t, expectedFloorDataGas, candidateOut.GasLimit)
 }
 
 // createHTTPHandler creates a mock HTTP handler for testing, it accepts a callback which

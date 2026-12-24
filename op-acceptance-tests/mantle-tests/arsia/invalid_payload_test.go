@@ -9,12 +9,10 @@ import (
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	supervisortypes "github.com/ethereum-optimism/optimism/op-supervisor/supervisor/types"
-	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
-	"github.com/holiman/uint256"
 )
 
 const oversizedBlockRLPSize = uint64(params.MaxBlockSize) + 1
@@ -39,8 +37,8 @@ func TestRejectsOversizedBlockPayload(gt *testing.T) {
 	require := t.Require()
 
 	payload := canonicalPayload(t, sys)
-	block := resizePayloadBlock(t, sys.L2Chain.ChainID().ToBig(), payload, oversizedBlockRLPSize)
-	require.Equal(oversizedBlockRLPSize, block.Size(), "must test the first byte above the EIP-7934 limit")
+	size := resizePayloadBlock(t, sys.L2Chain.ChainID().ToBig(), payload, oversizedBlockRLPSize)
+	require.Equal(oversizedBlockRLPSize, size, "must test the first byte above the EIP-7934 limit")
 
 	result := sys.L2EL.NewPayloadRaw(payload).IsInvalid()
 	require.NotNil(result.Status.ValidationError, "oversized payload must include a validation error")
@@ -56,7 +54,12 @@ func canonicalPayload(t devtest.T, sys *presets.Minimal) *eth.ExecutionPayloadEn
 	sys.L2CL.Advanced(supervisortypes.LocalUnsafe, 2, 30)
 	head := sys.L2EL.BlockRefByLabel(eth.Unsafe)
 	t.Require().Greater(head.Number, uint64(0), "payload parent must be available to the EL")
-	return sys.L2EL.PayloadByNumber(head.Number)
+	// PayloadByNumber also populates the EL client's cache. Mutate only
+	// the local copy and replace slices instead of writing through them.
+	env := *sys.L2EL.PayloadByNumber(head.Number)
+	payload := *env.ExecutionPayload
+	env.ExecutionPayload = &payload
+	return &env
 }
 
 func resizePayloadBlock(
@@ -64,12 +67,12 @@ func resizePayloadBlock(
 	chainID *big.Int,
 	payload *eth.ExecutionPayloadEnvelope,
 	targetSize uint64,
-) *gethtypes.Block {
+) uint64 {
 	require := t.Require()
 	privateKey, err := crypto.HexToECDSA("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
 	require.NoError(err)
 
-	originalTransactions := append([]eth.Data(nil), payload.ExecutionPayload.Transactions...)
+	originalTransactions := payload.ExecutionPayload.Transactions
 	dataLen := int(targetSize) - 1_024
 	seenLengths := make(map[int]struct{})
 
@@ -102,16 +105,17 @@ func resizePayloadBlock(
 			rawTx,
 		)
 		rehashPayload(t, payload)
-		block := blockFromPayload(t, payload)
-		if block.Size() == targetSize {
-			return block
+		size, err := payload.BlockRLPSize()
+		require.NoError(err)
+		if size == targetSize {
+			return size
 		}
 
-		dataLen += int(int64(targetSize) - int64(block.Size()))
+		dataLen += int(int64(targetSize) - int64(size))
 	}
 
 	require.FailNow("failed to construct exact-size payload", "target RLP size: %d", targetSize)
-	return nil
+	return 0
 }
 
 func rehashPayload(t devtest.T, payload *eth.ExecutionPayloadEnvelope) {
@@ -120,40 +124,4 @@ func rehashPayload(t devtest.T, payload *eth.ExecutionPayloadEnvelope) {
 	payload.ExecutionPayload.BlockHash = newHash
 	_, matches = payload.CheckBlockHash()
 	t.Require().True(matches, "mutated payload block hash must be self-consistent")
-}
-
-func blockFromPayload(t devtest.T, payload *eth.ExecutionPayloadEnvelope) *gethtypes.Block {
-	p := payload.ExecutionPayload
-	txs := make([][]byte, len(p.Transactions))
-	for i := range p.Transactions {
-		txs[i] = p.Transactions[i]
-	}
-
-	var withdrawals []*gethtypes.Withdrawal
-	if p.Withdrawals != nil {
-		withdrawals = []*gethtypes.Withdrawal(*p.Withdrawals)
-	}
-
-	block, err := engine.ExecutableDataToBlock(engine.ExecutableData{
-		ParentHash:      p.ParentHash,
-		FeeRecipient:    p.FeeRecipient,
-		StateRoot:       common.Hash(p.StateRoot),
-		ReceiptsRoot:    common.Hash(p.ReceiptsRoot),
-		LogsBloom:       p.LogsBloom[:],
-		Random:          common.Hash(p.PrevRandao),
-		Number:          uint64(p.BlockNumber),
-		GasLimit:        uint64(p.GasLimit),
-		GasUsed:         uint64(p.GasUsed),
-		Timestamp:       uint64(p.Timestamp),
-		ExtraData:       p.ExtraData,
-		BaseFeePerGas:   (*uint256.Int)(&p.BaseFeePerGas).ToBig(),
-		BlockHash:       p.BlockHash,
-		Transactions:    txs,
-		Withdrawals:     withdrawals,
-		ExcessBlobGas:   (*uint64)(p.ExcessBlobGas),
-		WithdrawalsRoot: p.WithdrawalsRoot,
-		BlobGasUsed:     (*uint64)(p.BlobGasUsed),
-	}, nil, payload.ParentBeaconBlockRoot, [][]byte{}, gethtypes.MantleSkadiBlockConfig)
-	t.Require().NoError(err)
-	return block
 }

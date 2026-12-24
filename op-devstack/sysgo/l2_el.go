@@ -1,11 +1,13 @@
 package sysgo
 
 import (
-	"os"
-
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
+	"github.com/ethereum-optimism/optimism/op-node/rollup/engine"
 )
+
+// Both the local execution engine and sync-tester support EL sync past finalization.
+const l2EngineKind = engine.Reth
 
 type L2ELNode interface {
 	hydrate(system stack.ExtensibleSystem)
@@ -16,40 +18,13 @@ type L2ELNode interface {
 }
 
 type L2ELConfig struct {
-	SupervisorID  *stack.SupervisorID
-	P2PAddr       string
-	P2PPort       int
-	P2PNodeKeyHex string
-	StaticPeers   []string
-	TrustedPeers  []string
+	SupervisorID *stack.SupervisorID
 }
 
 func L2ELWithSupervisor(supervisorID stack.SupervisorID) L2ELOption {
 	return L2ELOptionFn(func(p devtest.P, id stack.L2ELNodeID, cfg *L2ELConfig) {
 		cfg.SupervisorID = &supervisorID
 	})
-}
-
-// L2ELWithP2PConfig sets deterministic P2P identity and static peers for the L2 EL.
-func L2ELWithP2PConfig(addr string, port int, nodeKeyHex string, staticPeers, trustedPeers []string) L2ELOption {
-	return L2ELOptionFn(func(p devtest.P, id stack.L2ELNodeID, cfg *L2ELConfig) {
-		cfg.P2PAddr = addr
-		cfg.P2PPort = port
-		cfg.P2PNodeKeyHex = nodeKeyHex
-		cfg.StaticPeers = staticPeers
-		cfg.TrustedPeers = trustedPeers
-	})
-}
-
-func DefaultL2ELConfig() *L2ELConfig {
-	return &L2ELConfig{
-		SupervisorID:  nil,
-		P2PAddr:       "127.0.0.1",
-		P2PPort:       0,
-		P2PNodeKeyHex: "",
-		StaticPeers:   nil,
-		TrustedPeers:  nil,
-	}
 }
 
 type L2ELOption interface {
@@ -83,28 +58,25 @@ func (l L2ELOptionBundle) Apply(p devtest.P, id stack.L2ELNodeID, cfg *L2ELConfi
 	}
 }
 
-// WithL2ELNode adds the default type of L2 CL node.
-// The default can be configured with DEVSTACK_L2EL_KIND.
-// Tests that depend on specific types can use options like WithKonaNode and WithOpNode directly.
-func WithL2ELNode(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestrator] {
-	switch os.Getenv("DEVSTACK_L2EL_KIND") {
-	case "op-reth":
-		return WithOpReth(id, opts...)
-	default:
-		return WithOpGeth(id, opts...)
-	}
+// externalL2EL exposes a read-only RPC endpoint to sync-tester. The
+// orchestrator neither controls its lifecycle nor has its Engine API credentials.
+type externalL2EL struct {
+	id       stack.L2ELNodeID
+	endpoint string
+}
+
+func (n *externalL2EL) Start()            {}
+func (n *externalL2EL) Stop()             {}
+func (n *externalL2EL) UserRPC() string   { return n.endpoint }
+func (n *externalL2EL) EngineRPC() string { return "" }
+func (n *externalL2EL) JWTPath() string   { return "" }
+func (n *externalL2EL) hydrate(system stack.ExtensibleSystem) {
+	hydrateL2EL(system, n.id, n.endpoint, nil, "")
 }
 
 func WithExtL2Node(id stack.L2ELNodeID, elRPCEndpoint string) stack.Option[*Orchestrator] {
 	return stack.AfterDeploy(func(orch *Orchestrator) {
-		require := orch.P().Require()
-
-		// Create L2 EL node with external RPC
-		l2ELNode := &OpGeth{
-			id:       id,
-			userRPC:  elRPCEndpoint,
-			readOnly: true,
-		}
-		require.True(orch.l2ELs.SetIfMissing(id, l2ELNode), "must not already exist")
+		node := &externalL2EL{id: id, endpoint: elRPCEndpoint}
+		orch.P().Require().True(orch.l2ELs.SetIfMissing(id, node), "must not already exist")
 	})
 }

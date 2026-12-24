@@ -185,6 +185,20 @@ func (tc *ReceiptsTestCase) Run(t *testing.T) {
 	m.AssertExpectations(t)
 }
 
+// mustRawTransactions encodes go-ethereum transactions into their canonical
+// binary form for RPCBlock fixtures.
+func mustRawTransactions(txs types.Transactions) RawTransactions {
+	out := make(RawTransactions, len(txs))
+	for i, tx := range txs {
+		raw, err := tx.MarshalBinary()
+		if err != nil {
+			panic(err)
+		}
+		out[i] = raw
+	}
+	return out
+}
+
 func randomRpcBlockAndReceipts(rng *rand.Rand, txCount uint64) (*RPCBlock, []*types.Receipt) {
 	block, receipts := testutils.RandomBlock(rng, txCount)
 	return &RPCBlock{
@@ -207,7 +221,7 @@ func randomRpcBlockAndReceipts(rng *rand.Rand, txCount uint64) (*RPCBlock, []*ty
 			BaseFee:     (*hexutil.Big)(block.BaseFee()),
 			Hash:        block.Hash(),
 		},
-		Transactions: block.Transactions(),
+		Transactions: mustRawTransactions(block.Transactions()),
 	}, receipts
 }
 

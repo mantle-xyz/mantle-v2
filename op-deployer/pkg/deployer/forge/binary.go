@@ -43,9 +43,8 @@ func init() {
 	checksums = versionConfig.Checksums
 }
 
-// maxDownloadSize is the maximum size of the Foundry tarball that will be downloaded. It's typically ~60MB so
-// this should be more than enough.
-const maxDownloadSize = 100 * 1024 * 1024
+// maxDownloadSize bounds downloads while accommodating the supported Foundry release archives.
+const maxDownloadSize = 150 * 1024 * 1024
 
 func getOS() string {
 	if os.Getenv("FORGE_ENV") == "alpine" {
@@ -227,7 +226,10 @@ func (b *StandardBin) Path() string {
 }
 
 func (b *StandardBin) downloadBinary(ctx context.Context, dest string) error {
-	tmpDir, err := os.MkdirTemp("", "op-deployer-forge-*")
+	if err := os.MkdirAll(dest, 0o700); err != nil {
+		return fmt.Errorf("create forge cache: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp(dest, "op-deployer-forge-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
@@ -254,11 +256,12 @@ func (b *StandardBin) downloadBinary(ctx context.Context, dest string) error {
 	if err := ioutil.Untar(tmpDir, tr); err != nil {
 		return fmt.Errorf("failed to untar: %w", err)
 	}
-	if err := os.Rename(path.Join(tmpDir, "forge"), path.Join(dest, "forge")); err != nil {
-		return fmt.Errorf("failed to move binary: %w", err)
-	}
-	if err := os.Chmod(path.Join(dest, "forge"), 0o755); err != nil {
+	binary := path.Join(tmpDir, "forge")
+	if err := os.Chmod(binary, 0o755); err != nil {
 		return fmt.Errorf("failed to set executable bit: %w", err)
+	}
+	if err := os.Rename(binary, path.Join(dest, "forge")); err != nil {
+		return fmt.Errorf("failed to move binary: %w", err)
 	}
 	return nil
 }

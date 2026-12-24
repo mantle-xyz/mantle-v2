@@ -66,11 +66,7 @@ type Config struct {
 	SyncMode        Mode `json:"syncmode"`
 	SyncModeReqResp bool `json:"syncmode_reqresp"`
 
-	// SkipSyncStartCheck skip the sanity check of consistency of L1 origins of the unsafe L2 blocks when determining the sync-starting point.
-	// This defers the L1-origin verification, and is recommended to use in when utilizing --syncmode=execution-layer on op-node and --syncmode=snap on op-geth
-	// Warning: This will be removed when we implement proper checkpoints.
-	// Note: We probably need to detect the condition that snap sync has not complete when we do a restart prior to running sync-start if we are doing
-	// snap sync with a genesis finalization data.
+	// SkipSyncStartCheck defers L1 origin checks for unsafe blocks during execution-layer sync.
 	SkipSyncStartCheck bool `json:"skip_sync_start_check"`
 
 	SupportsPostFinalizationELSync bool `json:"supports_post_finalization_elsync"`

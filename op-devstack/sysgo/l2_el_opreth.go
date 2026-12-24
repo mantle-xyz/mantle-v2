@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -49,31 +50,31 @@ type OpReth struct {
 var _ L2ELNode = (*OpReth)(nil)
 
 func (n *OpReth) hydrate(system stack.ExtensibleSystem) {
-	require := system.T().Require()
-	rpcCl, err := client.NewRPC(system.T().Ctx(), system.Logger(), n.userRPC, client.WithLazyDial())
-	require.NoError(err)
-	system.T().Cleanup(rpcCl.Close)
-
-	// Do not have to check whether client is readOnly because
-	// all external L2 Clients will be wrapped with the sysgo devstack shim, supporting readOnly
-	var engineCl client.RPC
 	auth := rpc.WithHTTPAuth(gn.NewJWTAuth(n.jwtSecret))
-	engineCl, err = client.NewRPC(system.T().Ctx(), system.Logger(), n.authRPC, client.WithGethRPCOptions(auth))
-	require.NoError(err)
+	engineCl, err := client.NewRPC(system.T().Ctx(), system.Logger(), n.authRPC, client.WithGethRPCOptions(auth))
+	system.T().Require().NoError(err)
 	system.T().Cleanup(engineCl.Close)
+	hydrateL2EL(system, n.id, n.userRPC, engineCl, match.OpReth)
+}
 
-	l2Net := system.L2Network(stack.L2NetworkID(n.id.ChainID()))
+func hydrateL2EL(system stack.ExtensibleSystem, id stack.L2ELNodeID, endpoint string, engineCl client.RPC, vendor match.Vendor) {
+	rpcCl, err := client.NewRPC(system.T().Ctx(), system.Logger(), endpoint, client.WithLazyDial())
+	system.T().Require().NoError(err)
+	system.T().Cleanup(rpcCl.Close)
+	l2Net := system.L2Network(stack.L2NetworkID(id.ChainID()))
 	sysL2EL := shim.NewL2ELNode(shim.L2ELNodeConfig{
 		RollupCfg: l2Net.RollupConfig(),
 		ELNodeConfig: shim.ELNodeConfig{
 			CommonConfig: shim.NewCommonConfig(system.T()),
 			Client:       rpcCl,
-			ChainID:      n.id.ChainID(),
+			ChainID:      id.ChainID(),
 		},
 		EngineClient: engineCl,
-		ID:           n.id,
+		ID:           id,
 	})
-	sysL2EL.SetLabel(match.LabelVendor, string(match.OpReth))
+	if vendor != "" {
+		sysL2EL.SetLabel(match.LabelVendor, string(vendor))
+	}
 	l2Net.(stack.ExtensibleL2Network).AddL2ELNode(sysL2EL)
 }
 
@@ -199,7 +200,8 @@ func (n *OpReth) JWTPath() string {
 	return n.jwtPath
 }
 
-func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestrator] {
+// WithL2ELNode starts a local Mantle Reth process.
+func WithL2ELNode(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestrator] {
 	return stack.AfterDeploy(func(orch *Orchestrator) {
 		p := orch.P().WithCtx(stack.ContextWithID(orch.P().Ctx(), id))
 		require := p.Require()
@@ -207,13 +209,13 @@ func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestra
 		l2Net, ok := orch.l2Nets.Get(id.ChainID())
 		require.True(ok, "L2 network required")
 
-		cfg := DefaultL2ELConfig()
+		cfg := new(L2ELConfig)
 		orch.l2ELOptions.Apply(p, id, cfg)       // apply global options
 		L2ELOptionBundle(opts).Apply(p, id, cfg) // apply specific options
 
 		jwtPath, jwtSecret := orch.writeDefaultJWT()
 
-		useInterop := l2Net.genesis.Config.InteropTime != nil
+		useInterop := l2Net.rollupCfg.InteropTime != nil
 
 		supervisorRPC := ""
 		if useInterop {
@@ -240,10 +242,8 @@ func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestra
 
 		tempP2PPath := filepath.Join(tempDir, "p2pkey.txt")
 
-		execPath := os.Getenv("OP_RETH_EXEC_PATH")
-		p.Require().NotEmpty(execPath, "OP_RETH_EXEC_PATH environment variable must be set")
-		_, err = os.Stat(execPath)
-		p.Require().NotErrorIs(err, os.ErrNotExist, "executable must exist")
+		execPath, err := exec.LookPath(getEnvVarOrDefault("OP_RETH_EXEC_PATH", "op-reth"))
+		require.NoError(err, "install Mantle op-reth on PATH or set OP_RETH_EXEC_PATH")
 
 		// reth does not support env-var configuration like the Go services,
 		// so we use the CLI flags instead.
@@ -285,7 +285,7 @@ func WithOpReth(id stack.L2ELNodeID, opts ...L2ELOption) stack.Option[*Orchestra
 			// own port, but that is not currently logged properly so we cannot parse it.
 			// See: https://github.com/op-rs/op-reth/issues/333
 			metricsPort, err := getAvailableLocalPort()
-			p.Require().NoError(err, "WithOpReth: getting metrics port")
+			p.Require().NoError(err, "WithL2ELNode: getting metrics port")
 			args = append(args, "--metrics="+metricsPort)
 		}
 

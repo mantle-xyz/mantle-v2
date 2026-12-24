@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis/beacondeposit"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
@@ -94,5 +95,32 @@ func SetPrecompileBalances(gen *core.Genesis) {
 		}
 		acc.Balance = acc.Balance.Add(acc.Balance, big.NewInt(1))
 		gen.Alloc[addr] = acc
+	}
+}
+
+// InstallL1RequestQueues adds the L1-only queues before computing the start
+// block hash. Keep the balance, storage and nonce of any prefunded account.
+func InstallL1RequestQueues(cfg *params.ChainConfig, alloc types.GenesisAlloc) {
+	if cfg.PragueTime == nil {
+		return
+	}
+	queues := map[common.Address][]byte{
+		params.WithdrawalQueueAddress:    params.WithdrawalQueueCode,
+		params.ConsolidationQueueAddress: params.ConsolidationQueueCode,
+	}
+	if cfg.AmsterdamTime != nil && cfg.LondonBlock != nil {
+		queues[params.BuilderDepositAddress] = params.BuilderDepositCode
+		queues[params.BuilderExitAddress] = params.BuilderExitCode
+	}
+	for addr, code := range queues {
+		account := alloc[addr]
+		account.Code = code
+		if account.Balance == nil {
+			account.Balance = new(big.Int)
+		}
+		if account.Nonce == 0 {
+			account.Nonce = 1
+		}
+		alloc[addr] = account
 	}
 }

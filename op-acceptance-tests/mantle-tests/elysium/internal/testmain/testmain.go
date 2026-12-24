@@ -150,16 +150,8 @@ func runTestSeq(m *testing.M, amsterdamOffset uint64, timeTravel bool, opts ...O
 	}, common...)
 }
 
-// runSysGo selects the L1 EL and only THEN builds the system option.
-//
-// The order matters and is easy to get wrong: sysgo.WithL1Nodes reads
-// DEVSTACK_L1EL_KIND with os.Getenv at option-CONSTRUCTION time (l1_nodes.go) to choose
-// between the subprocess geth and the in-process op-geth. Passing the already-built
-// option as an argument to this function would evaluate it before devstackenv.Configure
-// ever runs — Go evaluates arguments first — so the env var would always be unset and
-// every suite would silently come up on the in-process op-geth. That EL does not enforce
-// the Amsterdam header rules, so the whole suite would pass without ever consuming a real
-// Glamsterdam L1. Taking a builder func defers construction until after Configure.
+// WithL1Nodes reads DEVSTACK_L1EL_KIND when constructing the system option.
+// Defer construction until Configure has selected the L1 engine.
 func runSysGo(m *testing.M, build func() stack.Option[*sysgo.Orchestrator], common ...stack.CommonOption) {
 	resetEnvVars := devstackenv.Configure()
 	defer resetEnvVars()

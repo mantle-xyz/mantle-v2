@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/inspect"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
@@ -15,7 +16,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 )
 
 var DefaultL1MNT = common.HexToAddress("0x8000000000000000000000000000000000000000")
@@ -264,7 +264,7 @@ func (wb *worldBuilder) BuildMantle() {
 }
 
 func (wb *worldBuilder) buildMantleL2Genesis() {
-	wb.outL2Genesis = make(map[eth.ChainID]*core.Genesis)
+	wb.outL2Genesis = make(map[eth.ChainID]*opgenesis.Genesis)
 	wb.outL2RollupCfg = make(map[eth.ChainID]*rollup.Config)
 	for _, ch := range wb.output.Chains {
 		l2Genesis, l2RollupCfg, err := inspect.MantleGenesisAndRollup(wb.output, ch.ID)

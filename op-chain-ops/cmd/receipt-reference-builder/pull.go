@@ -3,14 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/dial"
-	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/sources/batching"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -285,49 +287,68 @@ func processBlockRange(
 	}
 	log.Info("Got Blocks", "NumBlocks", len(blocks))
 
-	results := []result{}
-	// process each block for user deposits
-	for i := 0; i < len(blocks); i++ {
-		b := blocks[i]
-		matches := 0
-		blockNumber := b.BlockID().Number
-		res := result{
-			BlockNumber: blockNumber,
-			Nonces:      []uint64{},
+	results := make([]result, len(blocks))
+	for i, block := range blocks {
+		res, err := block.userDeposits(uint64(nums[i]))
+		if err != nil {
+			return nil, err
 		}
-		// process each transaction in the block
-		for j := 0; j < len(b.Transactions); j++ {
-			tx := b.Transactions[j]
-			ok, err := checkTransaction(ctx, c, tx, log)
-			if err != nil {
-				log.Error("Failed to Check Tx", "Err", err)
-				return []result{}, err
-			}
-			// if the transaction matches the criteria, add it to the results
-			if ok {
-				matches += 1
-				res.Nonces = append(res.Nonces, *tx.EffectiveNonce())
-			}
-		}
-		log.Info("Processed Block", "Block", blockNumber, "TxCount", len(b.Transactions), "UserDeposits", matches)
-		results = append(results, res)
+		log.Info("Processed Block", "Block", res.BlockNumber, "TxCount", len(block.Transactions), "UserDeposits", len(res.Nonces))
+		results[i] = res
 	}
 	return results, nil
+}
+
+// The effective nonce is RPC metadata. The canonical deposit encoding used by
+// sources.RPCBlock does not include it, so read just the fields needed here.
+type depositBlock struct {
+	Number       *hexutil.Uint64 `json:"number"`
+	Transactions []*struct {
+		Type  hexutil.Uint64  `json:"type"`
+		From  *common.Address `json:"from"`
+		Nonce *hexutil.Uint64 `json:"nonce"`
+	} `json:"transactions"`
+}
+
+func (b *depositBlock) userDeposits(number uint64) (result, error) {
+	if b == nil || b.Number == nil || uint64(*b.Number) != number || b.Transactions == nil {
+		return result{}, fmt.Errorf("missing or invalid block at height %d", number)
+	}
+	res := result{BlockNumber: number, Nonces: []uint64{}}
+	for i, tx := range b.Transactions {
+		if tx == nil || tx.Type > 0x7f {
+			return result{}, fmt.Errorf("invalid transaction in block %d at index %d", number, i)
+		}
+		if tx.Type != optypes.DepositTxType {
+			continue
+		}
+		if tx.From == nil {
+			return result{}, fmt.Errorf("missing deposit sender in block %d at index %d", number, i)
+		}
+		if *tx.From == systemAddress {
+			continue
+		}
+		if tx.Nonce == nil {
+			return result{}, fmt.Errorf("missing deposit nonce in block %d at index %d", number, i)
+		}
+		res.Nonces = append(res.Nonces, uint64(*tx.Nonce))
+	}
+	return res, nil
 }
 
 // batchBlockByNumber will batch a list of block numbers into a single batch rpc request
 // it uses the iterative batch call to make the request
 // and returns the results
-func batchBlockByNumber(ctx context.Context, c *ethclient.Client, blockNumbers []rpc.BlockNumber) ([]*sources.RPCBlock, error) {
-	makeBlockByNumberRequest := func(blockNumber rpc.BlockNumber) (*sources.RPCBlock, rpc.BatchElem) {
-		out := new(sources.RPCBlock)
+func batchBlockByNumber(ctx context.Context, c *ethclient.Client, blockNumbers []rpc.BlockNumber) ([]*depositBlock, error) {
+	makeBlockByNumberRequest := func(blockNumber rpc.BlockNumber) (*depositBlock, rpc.BatchElem) {
+		out := new(depositBlock)
 		return out, rpc.BatchElem{
 			Method: "eth_getBlockByNumber",
 			Args:   []any{blockNumber, true},
-			Result: &out,
+			Result: out,
 		}
 	}
-	batchReq := batching.NewIterativeBatchCall[rpc.BlockNumber, *sources.RPCBlock](
+	batchReq := batching.NewIterativeBatchCall[rpc.BlockNumber, *depositBlock](
 		blockNumbers,
 		makeBlockByNumberRequest,
 		c.Client().BatchCallContext,
@@ -343,20 +364,4 @@ func batchBlockByNumber(ctx context.Context, c *ethclient.Client, blockNumbers [
 		}
 	}
 	return batchReq.Result()
-}
-
-// checkTransaction will check if a transaction is a user deposit, and not initiated by the system address
-func checkTransaction(ctx context.Context, c *ethclient.Client, tx *types.Transaction, log log.Logger) (bool, error) {
-	from, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), tx)
-	if err != nil {
-		log.Error("Failed to Get Sender", "Err", err)
-		return false, err
-	}
-	// we are filtering for deposit transactions which are not system transactions
-	if tx.Type() == depositType &&
-		from != systemAddress {
-		log.Info("Got Transaction", "From", from, "Nonce", tx.EffectiveNonce(), "Type", tx.Type())
-		return true, nil
-	}
-	return false, nil
 }

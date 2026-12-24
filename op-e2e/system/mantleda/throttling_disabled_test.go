@@ -8,14 +8,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth/ethconfig"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/node"
 
 	"github.com/ethereum-optimism/optimism/op-batcher/batcher"
 	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
-	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/geth"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
@@ -31,7 +28,7 @@ const (
 
 // TestThrottlingDisabledWithBacklog tests that when OP_BATCHER_THROTTLE_UNSAFE_DA_BYTES_LOWER_THRESHOLD
 // is set to 0 (i.e., throttling disabled), even if L2 batches are backlogged in memory,
-// op-batcher will not make any throttling-related Engine API calls (miner_setMaxDASize) to op-geth.
+// op-batcher will not make any throttling-related Engine API calls (miner_setMaxDASize) to the L2 execution client.
 //
 // Test steps:
 // 1. Set LowerThreshold = 0 to disable throttling
@@ -45,32 +42,29 @@ func TestThrottlingDisabledWithBacklog(t *testing.T) {
 	// Setup test environment with LowerThreshold = 0 to disable throttling
 	cfg, rollupClient, l2Seq, _, batcher, logHandler := setupTestWithDisabledThrottling(t)
 
-	t.Log("Step 1: Send many transactions to create DA data backlog")
+	t.Log("Send many transactions to create DA data backlog")
 	// Send enough transactions to create backlog exceeding default threshold
 	// Default threshold is 3.2MB, we send 4MB of data
 	for i := 0; i < numBigTxs; i++ {
 		hash := sendTx(t, cfg.Secrets.Alice, uint64(i), bigTxSize, cfg.L2ChainIDBig(), l2Seq)
-		// Wait for transaction to be included in block
-		if i%50 == 0 { // Check every 50 transactions to avoid excessive waiting
+		// Bound the per-sender backlog to fit Reth's transaction pool.
+		if (i+1)%12 == 0 || i+1 == numBigTxs {
 			waitForReceipt(t, hash, l2Seq)
 			t.Logf("Sent %d/%d big transactions", i+1, numBigTxs)
 		}
 	}
 
-	t.Log("Step 2: Wait for all transactions to be included in blocks")
-	time.Sleep(2 * time.Second)
-
-	t.Log("Step 3: Start batcher")
+	t.Log("Start batcher")
 	err := batcher.StartBatchSubmitting()
 	require.NoError(t, err, "failed to start batcher")
 
-	t.Log("Step 4: Wait sufficient time for batcher to process backlogged data")
+	t.Log("Wait sufficient time for batcher to process backlogged data")
 	// Wait enough time for batcher to process the 4MB backlog
 	// This ensures the batcher is ready to process new transactions
 	// If throttling were enabled, miner_setMaxDASize would be called during this period
 	time.Sleep(30 * time.Second)
 
-	t.Log("Step 5: Verify that large transactions can still be included normally without throttling")
+	t.Log("Verify that large transactions can still be included normally without throttling")
 	// Send a new large transaction and verify it can be included quickly
 	// If throttling were enabled, this transaction would be delayed
 	startTime := time.Now()
@@ -90,7 +84,7 @@ func TestThrottlingDisabledWithBacklog(t *testing.T) {
 	// Wait for transaction to be submitted to L1 and confirmed on verifier
 	waitForSafeBlock(t, receipt.BlockNumber, rollupClient)
 
-	t.Log("Step 6: Verify throttling loop was not started via log messages")
+	t.Log("Verify throttling loop was not started via log messages")
 	// Verify that the "Throttling loop is DISABLED" warning was logged
 	logHandler.RequireMessageContained(t, "Throttling loop is DISABLED due to 0 throttle-threshold")
 
@@ -122,12 +116,6 @@ func setupTestWithDisabledThrottling(t *testing.T) (e2esys.SystemConfig, *source
 	// Replace the default batcher logger with our capturing logger
 	cfg.Loggers["batcher"] = batcherLog.New("role", "batcher")
 
-	cfg.GethOptions["sequencer"] = append(cfg.GethOptions["sequencer"], []geth.GethOption{
-		func(ethCfg *ethconfig.Config, nodeCfg *node.Config) error {
-			ethCfg.Miner.GasCeil = 30_000_000
-			return nil
-		},
-	}...)
 	// Disable automatic batcher, we will start it manually
 	cfg.DisableBatcher = true
 

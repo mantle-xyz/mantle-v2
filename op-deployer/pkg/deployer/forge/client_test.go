@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 )
 
 type ioStruct struct {
@@ -27,8 +30,8 @@ func TestMinimalSources(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cl := NewClient(PathBinary())
-	cl.Wd = projDir(t)
+	cl, err := NewStandardClient(projDir(t))
+	require.NoError(t, err)
 
 	// Build artifacts
 	require.NoError(t, cl.Build(ctx))
@@ -56,9 +59,9 @@ func TestMinimalSources(t *testing.T) {
 		Slice: []uint32{0x01, 0x02, 0x03, 0x04},
 		Array: [3]uint64{0x01, 0x02, 0x03},
 	}
-	out, changed, err := caller(ctx, in)
+	out, txs, err := caller(ctx, in)
 	require.NoError(t, err)
-	require.False(t, changed)
+	require.Empty(t, txs)
 	require.EqualValues(t, ioStruct{
 		ID:    2,
 		Data:  in.Data,
@@ -69,21 +72,22 @@ func TestMinimalSources(t *testing.T) {
 
 // TestClient_Smoke smoke tests the Client by running the Version command on it.
 func TestClient_Smoke(t *testing.T) {
-	bin := PathBinary()
-	cl := NewClient(bin)
+	cl, err := NewStandardClient(projDir(t))
+	require.NoError(t, err)
 
 	version, err := cl.Version(context.Background())
 	require.NoError(t, err)
-	require.Regexp(t, regexp.MustCompile(`\d+\.\d+\.\d+`), version.Semver)
+	semver, _, _ := strings.Cut(version.Semver, "-")
+	require.Equal(t, strings.TrimPrefix(StandardVersion, "v"), semver)
 	require.Regexp(t, regexp.MustCompile(`^[a-f0-9]+$`), version.SHA)
 }
 
 func TestClient_OutputRedirection(t *testing.T) {
-	bin := PathBinary()
-	cl := NewClient(bin)
+	cl, err := NewStandardClient(projDir(t))
+	require.NoError(t, err)
 	cl.Stdout = new(bytes.Buffer)
 
-	_, err := cl.Version(context.Background())
+	_, err = cl.Version(context.Background())
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(cl.Stdout.(*bytes.Buffer).String(), "forge Version"))
 }
@@ -92,11 +96,11 @@ func TestScriptCaller(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	bin := PathBinary()
-	cl := NewClient(bin)
-	cl.Wd = projDir(t)
+	cl, err := NewStandardClient(projDir(t))
+	require.NoError(t, err)
 
 	require.NoError(t, cl.Clean(ctx))
+	require.NoError(t, cl.Build(ctx))
 	caller := NewScriptCaller(
 		cl,
 		"script/Test.s.sol:TestScript",
@@ -111,18 +115,18 @@ func TestScriptCaller(t *testing.T) {
 		Slice: []uint32{0x01, 0x02, 0x03, 0x04},
 		Array: [3]uint64{0x01, 0x02, 0x03},
 	}
-	out, recompiled, err := caller(context.Background(), in)
+	out, txs, err := caller(context.Background(), in)
 	require.NoError(t, err)
-	require.True(t, recompiled)
+	require.Empty(t, txs)
 	require.EqualValues(t, ioStruct{
 		ID:    2,
 		Data:  in.Data,
 		Slice: in.Slice,
 		Array: in.Array,
 	}, out)
-	out, recompiled, err = caller(context.Background(), in)
+	out, txs, err = caller(context.Background(), in)
 	require.NoError(t, err)
-	require.False(t, recompiled)
+	require.Empty(t, txs)
 	require.EqualValues(t, ioStruct{
 		ID:    2,
 		Data:  in.Data,
@@ -175,4 +179,12 @@ func projDir(t *testing.T) string {
 	absProjDir, err := filepath.Abs(dir)
 	require.NoError(t, err)
 	return absProjDir
+}
+
+func TestProtocolVersionABI(t *testing.T) {
+	for _, v := range []any{opparams.OPStackSupport, &opparams.OPStackSupport} {
+		typ, err := GoTypeToABIType(reflect.TypeOf(v))
+		require.NoError(t, err)
+		require.Equal(t, "bytes32", typ)
+	}
 }

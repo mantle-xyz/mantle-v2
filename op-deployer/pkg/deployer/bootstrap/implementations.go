@@ -12,21 +12,16 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/verify"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
 	"github.com/ethereum-optimism/optimism/op-service/cliutil"
-	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
 	"github.com/ethereum-optimism/optimism/op-service/ctxinterrupt"
 	"github.com/ethereum-optimism/optimism/op-service/ioutil"
 	"github.com/ethereum-optimism/optimism/op-service/jsonutil"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/urfave/cli/v2"
 )
 
@@ -208,53 +203,16 @@ func Implementations(ctx context.Context, cfg ImplementationsConfig) (opcm.Deplo
 		return dio, fmt.Errorf("failed to download artifacts: %w", err)
 	}
 
-	l1Client, err := ethclient.Dial(cfg.L1RPCUrl)
+	live, err := opcm.NewForgeLive(ctx, artifactsFS, cfg.L1RPCUrl, cfg.privateKeyECDSA, lgr)
 	if err != nil {
-		return dio, fmt.Errorf("failed to connect to L1 RPC: %w", err)
+		return dio, fmt.Errorf("prepare live Forge deployment: %w", err)
 	}
-
-	chainID, err := l1Client.ChainID(ctx)
+	defer live.Close()
+	deploy, err := opcm.NewLiveDeployScript[opcm.DeployImplementationsInput, opcm.DeployImplementationsOutput](ctx, live, "DeployImplementations", false)
 	if err != nil {
-		return dio, fmt.Errorf("failed to get chain ID: %w", err)
+		return dio, fmt.Errorf("load DeployImplementations: %w", err)
 	}
-
-	signer := opcrypto.SignerFnFromBind(opcrypto.PrivateKeySignerFn(cfg.privateKeyECDSA, chainID))
-	chainDeployer := crypto.PubkeyToAddress(cfg.privateKeyECDSA.PublicKey)
-
-	bcaster, err := broadcaster.NewKeyedBroadcaster(broadcaster.KeyedBroadcasterOpts{
-		Logger:  lgr,
-		ChainID: chainID,
-		Client:  l1Client,
-		Signer:  signer,
-		From:    chainDeployer,
-	})
-	if err != nil {
-		return dio, fmt.Errorf("failed to create broadcaster: %w", err)
-	}
-
-	l1RPC, err := rpc.Dial(cfg.L1RPCUrl)
-	if err != nil {
-		return dio, fmt.Errorf("failed to connect to L1 RPC: %w", err)
-	}
-
-	l1Host, err := env.DefaultForkedScriptHost(
-		ctx,
-		bcaster,
-		lgr,
-		chainDeployer,
-		artifactsFS,
-		l1RPC,
-	)
-	if err != nil {
-		return dio, fmt.Errorf("failed to create script host: %w", err)
-	}
-
-	opcmScripts, err := opcm.NewScripts(l1Host)
-	if err != nil {
-		return dio, fmt.Errorf("failed to load OPCM scripts: %w", err)
-	}
-
-	if dio, err = opcmScripts.DeployImplementations.Run(
+	if dio, err = deploy.Run(
 		opcm.DeployImplementationsInput{
 			WithdrawalDelaySeconds:          new(big.Int).SetUint64(cfg.WithdrawalDelaySeconds),
 			MinProposalSizeBytes:            new(big.Int).SetUint64(cfg.MinProposalSizeBytes),
@@ -275,10 +233,6 @@ func Implementations(ctx context.Context, cfg ImplementationsConfig) (opcm.Deplo
 		},
 	); err != nil {
 		return dio, fmt.Errorf("error deploying implementations: %w", err)
-	}
-
-	if _, err := bcaster.Broadcast(ctx); err != nil {
-		return dio, fmt.Errorf("failed to broadcast: %w", err)
 	}
 
 	lgr.Info("deployed implementations")

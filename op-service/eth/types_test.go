@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/stretchr/testify/require"
+
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 )
 
 func TestInputError(t *testing.T) {
@@ -191,4 +196,36 @@ func testBytesN(t *testing.T, n int, x BytesN, alloc func() BytesN) {
 		require.NoError(t, z.UnmarshalJSON([]byte(fmt.Sprintf("%q", xStr))))
 		require.Equal(t, x, z)
 	})
+}
+
+func TestBlockRLPSize(t *testing.T) {
+	legacy := types.NewTx(&types.LegacyTx{Nonce: 1})
+	user := types.NewTx(&types.DynamicFeeTx{Data: make([]byte, 256)})
+	deposit := &optypes.DepositTx{From: common.Address{1}, Value: big.NewInt(7), EthTxValue: big.NewInt(3)}
+	raw, err := deposit.MarshalBinary()
+	require.NoError(t, err)
+	header := &types.Header{Number: big.NewInt(1), Difficulty: new(big.Int), BaseFee: big.NewInt(10), UncleHash: types.EmptyUncleHash}
+	block := types.NewBlockWithHeader(header).WithBody(types.Body{Transactions: types.Transactions{legacy, user}})
+	legacyRaw, err := legacy.MarshalBinary()
+	require.NoError(t, err)
+	userRaw, err := user.MarshalBinary()
+	require.NoError(t, err)
+	env := &ExecutionPayloadEnvelope{ExecutionPayload: &ExecutionPayload{
+		BlockNumber: 1, BaseFeePerGas: Uint256Quantity{10}, Transactions: []Data{legacyRaw, userRaw},
+	}}
+	size, err := env.BlockRLPSize()
+	require.NoError(t, err)
+	require.Equal(t, block.Size(), size)
+
+	// Encode the full post-Skadi block independently, including its empty
+	// withdrawals list. The deposit is a typed byte string on the wire.
+	p := env.ExecutionPayload
+	p.Withdrawals = &types.Withdrawals{}
+	p.WithdrawalsRoot = &common.Hash{1}
+	p.Transactions = append([]Data{raw}, p.Transactions...)
+	encoded, err := rlp.EncodeToBytes([]any{env.blockHeader(), []any{raw, legacy, user}, []*types.Header{}, *p.Withdrawals})
+	require.NoError(t, err)
+	size, err = env.BlockRLPSize()
+	require.NoError(t, err)
+	require.Equal(t, uint64(len(encoded)), size)
 }

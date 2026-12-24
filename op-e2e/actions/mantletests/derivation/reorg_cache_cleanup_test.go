@@ -85,13 +85,13 @@ func ReorgCacheCleanup(gt *testing.T, isSpanBatch bool, useBlobs bool) {
 		}
 	}
 	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, batcherCfg,
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Setup Alice for L2 transactions
 	alice := actionsHelpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&actionsHelpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 
 	sequencer.ActL2PipelineFull(t)
@@ -217,9 +217,12 @@ func ReorgCacheCleanup(gt *testing.T, isSpanBatch bool, useBlobs bool) {
 	// to catch up with the new L1 head after reorg. The key verification is that the verifier
 	// derives to the correct NEW L2 head (not the old one), proving cache was cleaned.
 
-	// Submit the NEW batch (different data than original)
+	// geth may reinsert the orphaned batch into the L1 pool. This test
+	// replaces that batch, so start at the canonical nonce on each branch.
+	miner.Eth.TxPool().Clear()
 	batcher.ActSubmitAll(t)
 	newBatchTx := batcher.LastSubmitted
+	require.Equal(t, batchTx.Nonce(), newBatchTx.Nonce(), "replacement must reuse the orphaned nonce")
 	require.NotEqual(t, batchTx.Hash(), newBatchTx.Hash(), "New batch should be different")
 
 	miner.ActL1SetFeeRecipient(common.Address{'B', 3})
@@ -312,9 +315,11 @@ func ReorgCacheCleanup(gt *testing.T, isSpanBatch bool, useBlobs bool) {
 	t.Logf("Built THIRD L2 chain up to: %d", thirdL2Head.Number)
 	// Note: Similar to above, we don't assert chain length. The key verification is correct derivation.
 
-	// Submit the third batch
+	// Discard the orphaned chain B batch before selecting the nonce.
+	miner.Eth.TxPool().Clear()
 	batcher.ActSubmitAll(t)
 	thirdBatchTx := batcher.LastSubmitted
+	require.Equal(t, batchTx.Nonce(), thirdBatchTx.Nonce(), "replacement must reuse the orphaned nonce")
 
 	miner.ActL1SetFeeRecipient(common.Address{'C', 2})
 	miner.ActL1StartBlock(12)(t)

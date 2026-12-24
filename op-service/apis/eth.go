@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -26,11 +27,26 @@ type EthBlockInfo interface {
 
 	InfoByLabel(ctx context.Context, label eth.BlockLabel) (eth.BlockInfo, error)
 
+	// InfoAndTxsBy* are for L1. Use EthL2BlockTxs or EthPayload on L2.
 	InfoAndTxsByHash(ctx context.Context, hash common.Hash) (eth.BlockInfo, types.Transactions, error)
 
 	InfoAndTxsByNumber(ctx context.Context, number uint64) (eth.BlockInfo, types.Transactions, error)
+}
 
-	InfoAndTxsByLabel(ctx context.Context, label eth.BlockLabel) (eth.BlockInfo, types.Transactions, error)
+// EthL2BlockTxs reads deposits and standard transactions separately on L2.
+type EthL2BlockTxs interface {
+	// InfoAndUserTxsByHash returns a block's standard Ethereum transactions,
+	// excluding deposits.
+	InfoAndUserTxsByHash(ctx context.Context, hash common.Hash) (eth.BlockInfo, types.Transactions, error)
+
+	InfoAndUserTxsByNumber(ctx context.Context, number uint64) (eth.BlockInfo, types.Transactions, error)
+
+	// InfoAndDepositsByHash returns a block's deposit (0x7E) transactions.
+	InfoAndDepositsByHash(ctx context.Context, hash common.Hash) (eth.BlockInfo, []*optypes.DepositTx, error)
+
+	// InfoAndFirstDepositByHash returns a block's first transaction decoded as
+	// a deposit — the L1-info deposit of an L2 block.
+	InfoAndFirstDepositByHash(ctx context.Context, hash common.Hash) (eth.BlockInfo, *optypes.DepositTx, error)
 }
 
 type EthPayload interface {
@@ -137,6 +153,7 @@ type RPCCaller interface {
 type EthClient interface {
 	ChainID
 	EthBlockInfo
+	EthL2BlockTxs
 	ReceiptFetcher
 	ExecutionWitness
 	EthProof

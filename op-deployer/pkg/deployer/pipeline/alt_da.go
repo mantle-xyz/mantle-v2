@@ -29,12 +29,7 @@ func DeployAltDA(env *Env, intent *state.Intent, st *state.State, chainID common
 	}
 
 	lgr.Info("deploying alt-da contracts")
-	deployAltDAScript, err := opcm.NewDeployAltDAScript(env.L1ScriptHost)
-	if err != nil {
-		return fmt.Errorf("failed to load DeployAltDA script: %w", err)
-	}
-
-	output, err := deployAltDAScript.Run(opcm.DeployAltDAInput{
+	output, err := env.Scripts.DeployAltDA.Run(opcm.DeployAltDAInput{
 		Salt:                     st.Create2Salt,
 		ProxyAdmin:               chainState.OpChainContracts.OpChainProxyAdminImpl,
 		ChallengeContractOwner:   chainIntent.Roles.L1ProxyAdminOwner,

@@ -22,9 +22,12 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-e2e/bindings"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 )
 
 type CheckFjordConfig struct {
@@ -36,7 +39,7 @@ type CheckFjordConfig struct {
 	L1GasUsed uint64
 }
 
-func (ae *CheckFjordConfig) RecordGasUsed(rec *types.Receipt) {
+func (ae *CheckFjordConfig) RecordGasUsed(rec *optypes.Receipt) {
 	ae.GasUsed += rec.GasUsed
 	ae.L1GasUsed += rec.L1GasUsed.Uint64()
 	ae.Log.Debug("Recorded tx receipt gas", "gas_used", rec.GasUsed, "l1_gas_used", rec.L1GasUsed)
@@ -191,7 +194,7 @@ func sendTxAndCheckFees(ctx context.Context, env *CheckFjordConfig, to *common.A
 		return fmt.Errorf("calling GasPriceOracle.GetL1Fee: %w", err)
 	}
 
-	gethGPOFee, err := fjordL1Cost(gasPriceOracle, blockHash, uint64(types.FlzCompressLen(txUnsigned)+68))
+	gethGPOFee, err := fjordL1Cost(gasPriceOracle, blockHash, uint64(fees.FlzCompressLen(txUnsigned)+68))
 	if err != nil {
 		return fmt.Errorf("calculating GPO fjordL1Cost: %w", err)
 	}
@@ -200,9 +203,12 @@ func sendTxAndCheckFees(ctx context.Context, env *CheckFjordConfig, to *common.A
 	}
 	env.Log.Info("gethGPOFee matches gpoFee")
 
-	gethFee, err := fjordL1Cost(gasPriceOracle, blockHash, uint64(types.FlzCompressLen(txSigned)))
+	gethFee, err := fjordL1Cost(gasPriceOracle, blockHash, uint64(fees.FlzCompressLen(txSigned)))
 	if err != nil {
 		return fmt.Errorf("calculating receipt fjordL1Cost: %w", err)
+	}
+	if tx.receipt.L1Fee == nil {
+		return fmt.Errorf("missing l1Fee for %s", tx.receipt.TxHash)
 	}
 	if gethFee.Uint64() != tx.receipt.L1Fee.Uint64() {
 		return fmt.Errorf("gethFee (%s) does not match receipt L1Fee (%s)", gethFee, tx.receipt.L1Fee)
@@ -279,20 +285,20 @@ func fjordL1Cost(gasPriceOracle *bindings.GasPriceOracleCaller, block common.Has
 		return nil, err
 	}
 
-	costFunc := types.NewL1CostFuncFjord(
+	costFunc := fees.NewL1CostFuncFjord(
 		l1BaseFee,
 		blobBaseFee,
 		new(big.Int).SetUint64(uint64(baseFeeScalar)),
 		new(big.Int).SetUint64(uint64(blobBaseFeeScalar)))
 
-	fee, _ := costFunc(types.RollupCostData{FastLzSize: fastLzSize})
+	fee, _ := costFunc(fees.RollupCostData{FastLzSize: fastLzSize})
 	return fee, nil
 }
 
 type txExecution struct {
 	unsigned *types.Transaction
 	signed   *types.Transaction
-	receipt  *types.Receipt
+	receipt  *optypes.Receipt
 }
 
 func execTx(ctx context.Context, to *common.Address, data []byte, expectRevert bool, env *CheckFjordConfig) (*txExecution, error) {
@@ -336,7 +342,7 @@ func execTx(ctx context.Context, to *common.Address, data []byte, expectRevert b
 	}
 	for i := 0; i < 30; i++ {
 		env.Log.Info("checking confirmation...", "txhash", signedTx.Hash())
-		receipt, err := env.L2.TransactionReceipt(context.Background(), signedTx.Hash())
+		receipt, err := sources.FetchL2Receipt(context.Background(), env.L2.Client(), signedTx.Hash())
 		if err != nil {
 			if strings.Contains(err.Error(), "not found") {
 				env.Log.Info("not found yet, waiting...")
@@ -345,6 +351,9 @@ func execTx(ctx context.Context, to *common.Address, data []byte, expectRevert b
 			} else {
 				return nil, fmt.Errorf("error while checking tx receipt: %w", err)
 			}
+		}
+		if receipt.L1GasUsed == nil {
+			return nil, fmt.Errorf("missing l1GasUsed for %s", signedTx.Hash())
 		}
 		env.RecordGasUsed(receipt)
 		if expectRevert {

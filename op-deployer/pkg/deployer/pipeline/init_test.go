@@ -1,28 +1,29 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/testutil"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
-	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/stretchr/testify/require"
 
+	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/standard"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum-optimism/optimism/op-service/testutils/devnet"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/ethclient"
-	"github.com/stretchr/testify/require"
 )
 
 func TestInitLiveStrategy_OPCMReuseLogicSepolia(t *testing.T) {
@@ -44,6 +45,7 @@ func TestInitLiveStrategy_OPCMReuseLogicSepolia(t *testing.T) {
 	rpcClient, err := rpc.Dial(retryProxy.Endpoint())
 	require.NoError(t, err)
 	client := ethclient.NewClient(rpcClient)
+	defer client.Close()
 
 	l1ChainID := uint64(11155111)
 	t.Run("untagged L1 locator", func(t *testing.T) {
@@ -71,17 +73,6 @@ func TestInitLiveStrategy_OPCMReuseLogicSepolia(t *testing.T) {
 
 	t.Run("embedded L1 locator with standard intent types and standard roles", func(t *testing.T) {
 		runTest := func(configType state.IntentType) {
-			_, afacts := testutil.LocalArtifacts(t)
-			host, err := env.DefaultForkedScriptHost(
-				ctx,
-				broadcaster.NoopBroadcaster(),
-				testlog.Logger(t, log.LevelInfo),
-				common.Address{'D'},
-				afacts,
-				rpcClient,
-			)
-			require.NoError(t, err)
-
 			stdSuperchainRoles, err := state.GetStandardSuperchainRoles(l1ChainID)
 			require.NoError(t, err)
 
@@ -101,15 +92,14 @@ func TestInitLiveStrategy_OPCMReuseLogicSepolia(t *testing.T) {
 			require.NoError(t, InitLiveStrategy(
 				ctx,
 				&Env{
-					L1Client:     client,
-					Logger:       lgr,
-					L1ScriptHost: host,
+					L1Client: client,
+					Logger:   lgr,
 				},
 				intent,
 				st,
 			))
 
-			// Defining a file locator will always deploy a new superchain and OPCM
+			// An explicit OPCM reuses the existing superchain.
 			superCfg, err := standard.SuperchainFor(l1ChainID)
 			require.NoError(t, err)
 			proxyAdmin, err := standard.SuperchainProxyAdminAddrFor(l1ChainID)
@@ -199,7 +189,7 @@ func TestInitLiveStrategy_OPCMReuseLogicSepolia(t *testing.T) {
 }
 
 // TestPopulateSuperchainState validates that the ReadSuperchainDeployment script successfully returns data about the
-// given Superchain. For testing purposes, we use a forked script host that points to a pinned block on Sepolia. Pinning
+// given Superchain. For testing purposes, we read a pinned block on Sepolia. Pinning
 // the block lets us use constant values in the test without worrying about changes on chain. We use values from the SR
 // whenever possible, however some (like the Superchain PAO) are not included in the SR and are therefore hardcoded.
 func TestPopulateSuperchainState(t *testing.T) {
@@ -218,25 +208,13 @@ func TestPopulateSuperchainState(t *testing.T) {
 	rpcClient, err := rpc.Dial(retryProxy.Endpoint())
 	require.NoError(t, err)
 
-	_, afacts := testutil.LocalArtifacts(t)
-	host, err := env.ForkedScriptHost(
-		broadcaster.NoopBroadcaster(),
-		testlog.Logger(t, log.LevelInfo),
-		common.Address{'D'},
-		afacts,
-		rpcClient,
-		// corresponds to the latest block on sepolia as of 04/30/2025. used to prevent config drift on sepolia
-		// from failing this test
-		big.NewInt(8227159),
-	)
-	require.NoError(t, err)
-
+	defer rpcClient.Close()
 	l1Versions, err := standard.L1VersionsFor(11155111)
 	require.NoError(t, err)
 	superchain, err := standard.SuperchainFor(11155111)
 	require.NoError(t, err)
 	opcmAddr := l1Versions["op-contracts/v2.0.0-rc.1"].OPContractsManager.Address
-	dep, roles, err := PopulateSuperchainState(host, common.Address(*opcmAddr))
+	dep, roles, err := PopulateSuperchainState(t.Context(), ethclient.NewClient(rpcClient), common.Address(*opcmAddr), big.NewInt(8227159))
 	require.NoError(t, err)
 	require.Equal(t, addresses.SuperchainContracts{
 		SuperchainProxyAdminImpl: common.HexToAddress("0x189aBAAaa82DfC015A588A7dbaD6F13b1D3485Bc"),
@@ -250,4 +228,62 @@ func TestPopulateSuperchainState(t *testing.T) {
 		ProtocolVersionsOwner:     common.HexToAddress("0xfd1D2e729aE8eEe2E146c033bf4400fE75284301"),
 		SuperchainGuardian:        common.HexToAddress("0x7a50f00e8D05b95F98fE38d8BeE366a7324dCf7E"),
 	}, *roles)
+}
+
+// superchainRPC serves the legacy OPCM getters at a single L1 snapshot.
+type superchainRPC struct {
+	header *types.Header
+}
+
+func (r superchainRPC) GetBlockByNumber(n rpc.BlockNumber, full bool) (*types.Header, error) {
+	if full || (n != rpc.LatestBlockNumber && n != rpc.BlockNumber(r.header.Number.Int64())) {
+		return nil, fmt.Errorf("unexpected header request %s", n)
+	}
+	return r.header, nil
+}
+func (r superchainRPC) Call(msg struct {
+	From, To common.Address
+	Input    hexutil.Bytes
+}, block rpc.BlockNumberOrHash) (hexutil.Bytes, error) {
+	if msg.From != (common.Address{}) || block.BlockHash == nil || *block.BlockHash != r.header.Hash() {
+		return nil, fmt.Errorf("unexpected caller or block")
+	}
+	for _, call := range []struct {
+		to     byte
+		method string
+		result byte
+	}{
+		{1, "superchainConfig()", 2}, {1, "protocolVersions()", 3},
+		{2, "admin()", 4}, {2, "implementation()", 5}, {3, "implementation()", 6},
+		{2, "guardian()", 7}, {4, "owner()", 8}, {3, "owner()", 9},
+	} {
+		if msg.To == (common.Address{call.to}) && bytes.Equal(msg.Input, crypto.Keccak256([]byte(call.method))[:4]) {
+			return common.LeftPadBytes(common.Address{call.result}.Bytes(), 32), nil
+		}
+	}
+	return nil, fmt.Errorf("unexpected call to %s", msg.To)
+}
+
+func TestPopulateSuperchainStateAtHash(t *testing.T) {
+	server := rpc.NewServer()
+	defer server.Stop()
+	number := big.NewInt(137)
+	require.NoError(t, server.RegisterName("eth", superchainRPC{&types.Header{Number: number, Difficulty: big.NewInt(0)}}))
+	client := ethclient.NewClient(rpc.DialInProc(server))
+	defer client.Close()
+	for _, n := range []*big.Int{nil, number} {
+		dep, roles, err := PopulateSuperchainState(t.Context(), client, common.Address{1}, n)
+		require.NoError(t, err)
+		require.Equal(t, addresses.SuperchainContracts{
+			SuperchainConfigProxy: common.Address{2}, ProtocolVersionsProxy: common.Address{3},
+			SuperchainProxyAdminImpl: common.Address{4}, SuperchainConfigImpl: common.Address{5}, ProtocolVersionsImpl: common.Address{6},
+		}, *dep)
+		require.Equal(t, addresses.SuperchainRoles{
+			SuperchainGuardian: common.Address{7}, SuperchainProxyAdminOwner: common.Address{8}, ProtocolVersionsOwner: common.Address{9},
+		}, *roles)
+	}
+	dep, roles, err := PopulateSuperchainState(t.Context(), client, common.Address{10}, nil)
+	require.ErrorContains(t, err, "superchainConfig")
+	require.Nil(t, dep)
+	require.Nil(t, roles)
 }

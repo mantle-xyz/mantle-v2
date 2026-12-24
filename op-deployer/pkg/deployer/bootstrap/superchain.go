@@ -7,23 +7,18 @@ import (
 	"os"
 	"strings"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/verify"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
-	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
 	"github.com/ethereum-optimism/optimism/op-service/ctxinterrupt"
 	"github.com/ethereum-optimism/optimism/op-service/ioutil"
 	"github.com/ethereum-optimism/optimism/op-service/jsonutil"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/urfave/cli/v2"
 )
 
@@ -40,8 +35,8 @@ type SuperchainConfig struct {
 	ProtocolVersionsOwner      common.Address
 	Guardian                   common.Address
 	Paused                     bool
-	RequiredProtocolVersion    params.ProtocolVersion
-	RecommendedProtocolVersion params.ProtocolVersion
+	RequiredProtocolVersion    opparams.ProtocolVersion
+	RecommendedProtocolVersion opparams.ProtocolVersion
 }
 
 func (c *SuperchainConfig) Check() error {
@@ -115,13 +110,13 @@ func SuperchainCLI(cliCtx *cli.Context) error {
 		Paused:                    paused,
 	}
 
-	// Default to op-geth params.OPStackSupport if not specified for required and recommended protocolversions
+	// Use the node version for unspecified required and recommended versions.
 	if requiredVersionStr != "" {
 		if err := cfg.RequiredProtocolVersion.UnmarshalText([]byte(requiredVersionStr)); err != nil {
 			return fmt.Errorf("failed to parse required protocol version: %w", err)
 		}
 	} else {
-		cfg.RequiredProtocolVersion = params.OPStackSupport
+		cfg.RequiredProtocolVersion = opparams.OPStackSupport
 	}
 
 	if recommendedVersionStr != "" {
@@ -129,7 +124,7 @@ func SuperchainCLI(cliCtx *cli.Context) error {
 			return fmt.Errorf("failed to parse recommended protocol version: %w", err)
 		}
 	} else {
-		cfg.RecommendedProtocolVersion = params.OPStackSupport
+		cfg.RecommendedProtocolVersion = opparams.OPStackSupport
 	}
 
 	ctx := ctxinterrupt.WithCancelOnInterrupt(cliCtx.Context)
@@ -193,53 +188,16 @@ func Superchain(ctx context.Context, cfg SuperchainConfig) (opcm.DeploySuperchai
 		return dso, fmt.Errorf("failed to download artifacts: %w", err)
 	}
 
-	l1Client, err := ethclient.Dial(cfg.L1RPCUrl)
+	live, err := opcm.NewForgeLive(ctx, artifactsFS, cfg.L1RPCUrl, cfg.privateKeyECDSA, lgr)
 	if err != nil {
-		return dso, fmt.Errorf("failed to connect to L1 RPC: %w", err)
+		return dso, fmt.Errorf("prepare live Forge deployment: %w", err)
 	}
-
-	chainID, err := l1Client.ChainID(ctx)
+	defer live.Close()
+	deploy, err := opcm.NewLiveDeployScript[opcm.DeploySuperchainInput, opcm.DeploySuperchainOutput](ctx, live, "DeploySuperchain", false)
 	if err != nil {
-		return dso, fmt.Errorf("failed to get chain ID: %w", err)
+		return dso, fmt.Errorf("load DeploySuperchain: %w", err)
 	}
-
-	signer := opcrypto.SignerFnFromBind(opcrypto.PrivateKeySignerFn(cfg.privateKeyECDSA, chainID))
-	chainDeployer := crypto.PubkeyToAddress(cfg.privateKeyECDSA.PublicKey)
-
-	bcaster, err := broadcaster.NewKeyedBroadcaster(broadcaster.KeyedBroadcasterOpts{
-		Logger:  lgr,
-		ChainID: chainID,
-		Client:  l1Client,
-		Signer:  signer,
-		From:    chainDeployer,
-	})
-	if err != nil {
-		return dso, fmt.Errorf("failed to create broadcaster: %w", err)
-	}
-
-	l1RPC, err := rpc.Dial(cfg.L1RPCUrl)
-	if err != nil {
-		return dso, fmt.Errorf("failed to connect to L1 RPC: %w", err)
-	}
-
-	l1Host, err := env.DefaultForkedScriptHost(
-		ctx,
-		bcaster,
-		lgr,
-		chainDeployer,
-		artifactsFS,
-		l1RPC,
-	)
-	if err != nil {
-		return dso, fmt.Errorf("failed to create script host: %w", err)
-	}
-
-	opcmScripts, err := opcm.NewScripts(l1Host)
-	if err != nil {
-		return dso, fmt.Errorf("failed to load OPCM scripts: %w", err)
-	}
-
-	dso, err = opcmScripts.DeploySuperchain.Run(
+	dso, err = deploy.Run(
 		opcm.DeploySuperchainInput{
 			SuperchainProxyAdminOwner:  cfg.SuperchainProxyAdminOwner,
 			ProtocolVersionsOwner:      cfg.ProtocolVersionsOwner,
@@ -251,10 +209,6 @@ func Superchain(ctx context.Context, cfg SuperchainConfig) (opcm.DeploySuperchai
 	)
 	if err != nil {
 		return dso, fmt.Errorf("error deploying superchain: %w", err)
-	}
-
-	if _, err := bcaster.Broadcast(ctx); err != nil {
-		return dso, fmt.Errorf("failed to broadcast: %w", err)
 	}
 
 	lgr.Info("deployed superchain configuration")

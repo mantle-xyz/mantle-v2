@@ -10,12 +10,12 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/addresses"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/integration_test/shared"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/standard"
 	"github.com/ethereum-optimism/optimism/op-service/testutils/devnet"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 )
 
@@ -71,7 +71,7 @@ func TestCLIBootstrap(t *testing.T) {
 		superchainOutputFile := filepath.Join(workDir, "bootstrap_superchain_custom.json")
 
 		// Use a custom protocol version - create v1.0.0 with custom build
-		customVersion := params.ProtocolVersionV0{
+		customVersion := opparams.ProtocolVersionV0{
 			Build:      [8]byte{0, 0, 0, 0, 0, 0, 0, 1},
 			Major:      1,
 			Minor:      0,

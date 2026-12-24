@@ -29,10 +29,6 @@ import "testing"
 //   - 8024: DUPN / SWAPN / EXCHANGE remain undefined opcodes and abort the call.
 //   - 8037: creating an account still costs nothing extra, so a transfer to a fresh address
 //     costs the same as one to an existing address.
-//
-// 8037 note: unlike the others, Mantle op-geth has no compiled-in branch for it (neither
-// AccountCreationSize nor CostPerStateByte defined), so this sub-case is a regression guard
-// against 8037 ARRIVING via a rebase rather than a check on an already-gated behavior.
 func TestL2EVM_NoSFIBehavior(gt *testing.T) {
 	gt.Run("7976_CalldataGasStaysArsia", runCalldataGasStaysArsia)
 	gt.Run("7981_AccessListGasStaysArsia", runAccessListGasStaysArsia)

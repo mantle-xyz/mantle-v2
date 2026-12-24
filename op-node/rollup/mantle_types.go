@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
-	"github.com/ethereum/go-ethereum/params"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 )
 
 // IsMantleBaseFee returns true if the MantleBaseFee hardfork is active at or past the given timestamp.
@@ -200,7 +200,7 @@ func (c *Config) AlignOpWithMantle() error {
 
 	if c.ChainOpConfig == nil {
 		dCanyon := uint64(8)
-		c.ChainOpConfig = &params.OptimismConfig{
+		c.ChainOpConfig = &opparams.OptimismConfig{
 			EIP1559Elasticity:  2,
 			EIP1559Denominator: 8,
 			// EIP1559DenominatorCanyon is used to translate a zero post-arsia 1559 param

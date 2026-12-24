@@ -4,11 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/eth/catalyst"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/client"
@@ -138,9 +137,14 @@ func (s *EngineAPIClient) GetPayload(ctx context.Context, payloadInfo eth.Payloa
 	return &result, nil
 }
 
-func (s *EngineAPIClient) SignalSuperchainV1(ctx context.Context, recommended, required params.ProtocolVersion) (params.ProtocolVersion, error) {
-	var result params.ProtocolVersion
-	err := s.RPC.CallContext(ctx, &result, "engine_signalSuperchainV1", &catalyst.SuperchainSignal{
+type superchainSignal struct {
+	Recommended opparams.ProtocolVersion `json:"recommended"`
+	Required    opparams.ProtocolVersion `json:"required"`
+}
+
+func (s *EngineAPIClient) SignalSuperchainV1(ctx context.Context, recommended, required opparams.ProtocolVersion) (opparams.ProtocolVersion, error) {
+	var result opparams.ProtocolVersion
+	err := s.RPC.CallContext(ctx, &result, "engine_signalSuperchainV1", &superchainSignal{
 		Recommended: recommended,
 		Required:    required,
 	})

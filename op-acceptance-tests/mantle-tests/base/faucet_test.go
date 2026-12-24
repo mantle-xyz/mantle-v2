@@ -6,6 +6,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 )
 
 // Smoke: verify the devnet faucets can fund L1/L2 EOAs.
@@ -29,7 +30,7 @@ func TestFaucetFund(gt *testing.T) {
 	span.End()
 
 	_, span = tracer.Start(ctx, "wait for balance")
-	t.Logger().InfoContext(ctx, "funds transferred", "amount", fundAmount)
+	oplog.WithContext(t.Logger(), ctx).Info("funds transferred", "amount", fundAmount)
 	alice.WaitForBalance(eth.WeiBig(l1Balance.ToBig().Add(l1Balance.ToBig(), fundAmount.ToBig())))
 	bob.WaitForBalance(eth.WeiBig(l2Balance.ToBig().Add(l2Balance.ToBig(), fundAmount.ToBig())))
 	span.End()

@@ -242,7 +242,7 @@ func WithSharedSupernodeCLs(cls []L2CLs, l1CLID stack.L1CLNodeID, l1ELID stack.L
 				P2P:                             nil,
 				L1EpochPollInterval:             2 * time.Second,
 				RuntimeConfigReloadInterval:     0,
-				Sync:                            nodeSync.Config{SyncMode: nodeSync.CLSync},
+				Sync:                            nodeSync.Config{SyncMode: nodeSync.CLSync, SupportsPostFinalizationELSync: l2EngineKind.SupportsPostFinalizationELSync()},
 				ConfigPersistence:               config.DisabledConfigPersistence{},
 				Metrics:                         opmetrics.CLIConfig{},
 				Pprof:                           oppprof.CLIConfig{},

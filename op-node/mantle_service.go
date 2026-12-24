@@ -1,8 +1,7 @@
 package opnode
 
 import (
-	"github.com/ethereum/go-ethereum/params"
-
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-node/config"
 	"github.com/ethereum-optimism/optimism/op-node/flags"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
@@ -13,7 +12,7 @@ import (
 // applyMantleOverrides applies the mantle overrides to the rollup config.
 // Mantle overrides come from either the hardcoded config or the CLI flags.
 func applyMantleOverrides(ctx cliiface.Context, rollupConfig *rollup.Config) {
-	hardCodedConfig := params.GetUpgradeConfigForMantle(rollupConfig.L2ChainID)
+	hardCodedConfig := opparams.GetUpgradeConfigForMantle(rollupConfig.L2ChainID)
 	if hardCodedConfig != nil {
 		rollupConfig.MantleBaseFeeTime = hardCodedConfig.BaseFeeTime
 		rollupConfig.MantleEverestTime = hardCodedConfig.MantleEverestTime

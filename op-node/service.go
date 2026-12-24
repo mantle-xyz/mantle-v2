@@ -1,6 +1,7 @@
 package opnode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -300,35 +301,79 @@ func NewL1ChainConfig(chainId *big.Int, ctx cliiface.Context, log log.Logger) (*
 	if err != nil {
 		return nil, err
 	}
+	if cf.ChainID == nil {
+		return nil, errors.New("missing L1 chain ID in chain config")
+	}
 	if cf.ChainID.Cmp(chainId) != 0 {
 		return nil, fmt.Errorf("l1 chain config chain ID mismatch: %v != %v", cf.ChainID, chainId)
 	}
-	if !cf.IsOptimism() && cf.BlobScheduleConfig == nil {
-		// No error if the chain config is an OP-Stack chain and doesn't have a blob schedule config
+	if cf.BlobScheduleConfig == nil {
 		return nil, fmt.Errorf("L1 chain config does not have a blob schedule config")
 	}
 	return cf, nil
 }
 
-func NewL1ChainConfigFromCLI(log log.Logger, ctx cliiface.Context) (*params.ChainConfig, error) {
-	l1ChainConfigPath := ctx.String(flags.L1ChainConfig.Name)
-	file, err := os.Open(l1ChainConfigPath)
+func NewL1ChainConfigFromCLI(_ log.Logger, ctx cliiface.Context) (*params.ChainConfig, error) {
+	raw, err := jsonutil.LoadJSON[json.RawMessage](ctx.String(flags.L1ChainConfig.Name))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read chain spec: %w", err)
 	}
-	defer file.Close()
 
-	// Attempt to decode directly as a ChainConfig
-	var chainConfig params.ChainConfig
-	dec := json.NewDecoder(file)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&chainConfig); err == nil {
-		return &chainConfig, nil
+	// Accept both a bare chain config and the config field of a genesis file.
+	var genesis struct {
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(*raw, &genesis); err != nil {
+		return nil, err
+	}
+	data := *raw
+	if genesis.Config != nil {
+		data = genesis.Config
 	}
 
-	// If that fails, try to load the config from the .config property.
-	// This should work if the provided file is a genesis file / chainspec
-	return jsonutil.LoadJSONFieldStrict[params.ChainConfig](l1ChainConfigPath, "config")
+	var marker struct {
+		Optimism json.RawMessage `json:"optimism"`
+	}
+	if err := json.Unmarshal(data, &marker); err != nil {
+		return nil, err
+	}
+	if marker.Optimism != nil {
+		return nil, errors.New("an OP Stack chain is not supported as L1")
+	}
+
+	// Keep strict decoding for both geth fields and the legacy op-geth entries.
+	// The legacy UBT fields and Amsterdam/UBT schedule entries did not
+	// participate in op-geth's EIP-4844 fee calculation.
+	var spec struct {
+		params.ChainConfig
+		UBTTime            *uint64 `json:"ubtTime"`
+		EnableUBTAtGenesis bool    `json:"enableUBTAtGenesis"`
+		Schedule           *struct {
+			params.BlobScheduleConfig
+			Osaka     *params.BlobConfig `json:"osaka"`
+			Amsterdam *params.BlobConfig `json:"amsterdam"`
+			UBT       *params.BlobConfig `json:"ubt"`
+		} `json:"blobSchedule"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		return nil, fmt.Errorf("invalid L1 chain config: %w", err)
+	}
+	if s := spec.Schedule; s != nil {
+		// Geth inherits Prague's parameters at Osaka. Dropping a different
+		// schedule could change the L1-info deposit derived from a header.
+		if s.Osaka != nil {
+			if s.Prague == nil || *s.Osaka != *s.Prague {
+				return nil, errors.New("blobSchedule.osaka must match blobSchedule.prague")
+			}
+			if spec.OsakaTime != nil && (spec.PragueTime == nil || *spec.PragueTime > *spec.OsakaTime) {
+				return nil, errors.New("blobSchedule.osaka requires Prague to be active at Osaka")
+			}
+		}
+		spec.BlobScheduleConfig = &s.BlobScheduleConfig
+	}
+	return &spec.ChainConfig, nil
 }
 
 func NewDependencySetFromCLI(cli cliiface.Context) (depset.DependencySet, error) {

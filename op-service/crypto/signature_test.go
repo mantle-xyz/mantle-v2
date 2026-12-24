@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 )
 
@@ -54,4 +55,12 @@ func testSigner(t *testing.T, priv, mnemonic, hdPath string, cfg signer.CLIConfi
 	sender, err := gethSigner.Sender(signedTx)
 	require.NoError(t, err)
 	require.Equal(t, expectedAddr, sender)
+}
+
+func TestEncodePrivKeyKeepsLeadingZeroes(t *testing.T) {
+	raw := make([]byte, 32)
+	raw[31] = 1
+	key, err := crypto.ToECDSA(raw)
+	require.NoError(t, err)
+	require.Equal(t, raw, []byte(EncodePrivKey(key)))
 }

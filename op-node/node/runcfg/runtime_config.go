@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sync"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-node/p2p"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
@@ -34,8 +34,8 @@ type RuntimeCfgL1Source interface {
 
 type ReadonlyRuntimeConfig interface {
 	P2PSequencerAddress() common.Address
-	RequiredProtocolVersion() params.ProtocolVersion
-	RecommendedProtocolVersion() params.ProtocolVersion
+	RequiredProtocolVersion() opparams.ProtocolVersion
+	RecommendedProtocolVersion() opparams.ProtocolVersion
 }
 
 // RuntimeConfig maintains runtime-configurable options.
@@ -62,8 +62,8 @@ type runtimeConfigData struct {
 	p2pBlockSignerAddr common.Address
 
 	// superchain protocol version signals
-	recommended params.ProtocolVersion
-	required    params.ProtocolVersion
+	recommended opparams.ProtocolVersion
+	required    opparams.ProtocolVersion
 }
 
 var _ p2p.GossipRuntimeConfig = (*RuntimeConfig)(nil)
@@ -82,13 +82,13 @@ func (r *RuntimeConfig) P2PSequencerAddress() common.Address {
 	return r.p2pBlockSignerAddr
 }
 
-func (r *RuntimeConfig) RequiredProtocolVersion() params.ProtocolVersion {
+func (r *RuntimeConfig) RequiredProtocolVersion() opparams.ProtocolVersion {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.required
 }
 
-func (r *RuntimeConfig) RecommendedProtocolVersion() params.ProtocolVersion {
+func (r *RuntimeConfig) RecommendedProtocolVersion() opparams.ProtocolVersion {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.recommended
@@ -103,18 +103,18 @@ func (r *RuntimeConfig) Load(ctx context.Context, l1Ref eth.L1BlockRef) error {
 		return fmt.Errorf("failed to fetch unsafe block signing address from system config: %w", err)
 	}
 	// The superchain protocol version data is optional; only applicable to rollup configs that specify a ProtocolVersions address.
-	var requiredProtVersion, recommendedProtoVersion params.ProtocolVersion
+	var requiredProtVersion, recommendedProtoVersion opparams.ProtocolVersion
 	if r.rollupCfg.ProtocolVersionsAddress != (common.Address{}) {
 		requiredVal, err := r.l1Client.ReadStorageAt(ctx, r.rollupCfg.ProtocolVersionsAddress, RequiredProtocolVersionStorageSlot, l1Ref.Hash)
 		if err != nil {
 			return fmt.Errorf("required-protocol-version value failed to load from L1 contract: %w", err)
 		}
-		requiredProtVersion = params.ProtocolVersion(requiredVal)
+		requiredProtVersion = opparams.ProtocolVersion(requiredVal)
 		recommendedVal, err := r.l1Client.ReadStorageAt(ctx, r.rollupCfg.ProtocolVersionsAddress, RecommendedProtocolVersionStorageSlot, l1Ref.Hash)
 		if err != nil {
 			return fmt.Errorf("recommended-protocol-version value failed to load from L1 contract: %w", err)
 		}
-		recommendedProtoVersion = params.ProtocolVersion(recommendedVal)
+		recommendedProtoVersion = opparams.ProtocolVersion(recommendedVal)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -43,10 +43,10 @@ func runProposerTest(gt *testing.T, isSpanBatch bool, allocType config.AllocType
 
 	rollupSeqCl := sequencer.RollupClient()
 	batcher := actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSpanBatcherCfg(dp),
-		rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	if !isSpanBatch {
 		batcher = actionsHelpers.NewL2Batcher(log, sd.RollupCfg, actionsHelpers.MantleSingularBatcherCfg(dp),
-			rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+			rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 	}
 
 	var proposer *actionsHelpers.MantleL2Proposer = actionsHelpers.NewMantleL2Proposer(t, log, &actionsHelpers.MantleProposerCfg{
@@ -107,11 +107,11 @@ func runProposerTest(gt *testing.T, isSpanBatch bool, allocType config.AllocType
 	blockNumber, err := outputOracleContract.LatestBlockNumber(&bind.CallOpts{})
 	require.NoError(t, err)
 	require.Greater(t, int64(blockNumber.Uint64()), int64(0), "latest block number must be greater than 0")
-	block, err := seqEngine.EthClient().BlockByNumber(t.Ctx(), blockNumber)
+	block, err := seqEngine.EthClient().HeaderByNumber(t.Ctx(), blockNumber)
 	require.NoError(t, err)
 	outputOnL1, err := outputOracleContract.GetL2OutputAfter(&bind.CallOpts{}, blockNumber)
 	require.NoError(t, err)
-	require.Less(t, block.Time(), outputOnL1.Timestamp.Uint64(), "output is registered with L1 timestamp of proposal tx, past L2 block")
+	require.Less(t, block.Time, outputOnL1.Timestamp.Uint64(), "output is registered with L1 timestamp of proposal tx, past L2 block")
 	outputComputed, err := sequencer.RollupClient().OutputAtBlock(t.Ctx(), blockNumber.Uint64())
 	require.NoError(t, err)
 	require.Equal(t, eth.Bytes32(outputOnL1.OutputRoot), outputComputed.OutputRoot, "output roots must match")

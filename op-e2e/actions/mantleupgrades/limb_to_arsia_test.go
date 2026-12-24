@@ -86,14 +86,14 @@ func TestLimbToArsiaUpgrade(gt *testing.T) {
 
 	// Create batcher
 	batcher := helpers.NewL2Batcher(logger, sd.RollupCfg, helpers.MantleDefaultBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
 
 	// Verify genesis block ExtraData
-	genesisBlock := seqEngine.L2Chain().GetBlockByNumber(0)
-	genesisExtraData := genesisBlock.Extra()
+	genesisBlock := seqEngine.HeaderByNumber(t, 0)
+	genesisExtraData := genesisBlock.Extra
 	logger.Info("Genesis block ExtraData",
 		"len", len(genesisExtraData),
 		"data", genesisExtraData)
@@ -151,8 +151,8 @@ func TestLimbToArsiaUpgrade(gt *testing.T) {
 	}
 
 	limbStatus := sequencer.SyncStatus()
-	limbBlock := seqEngine.L2Chain().GetBlockByNumber(limbStatus.UnsafeL2.Number)
-	limbExtraData := limbBlock.Extra()
+	limbBlock := seqEngine.HeaderByNumber(t, limbStatus.UnsafeL2.Number)
+	limbExtraData := limbBlock.Extra
 
 	logger.Info("Limb version block information",
 		"number", limbStatus.UnsafeL2.Number,
@@ -242,8 +242,8 @@ OuterLoop:
 
 				// Verify ExtraData changed after Arsia/Jovian activation
 				// Arsia includes Jovian, so it should use MinBaseFee ExtraData (17 bytes)
-				currentBlock := seqEngine.L2Chain().GetBlockByNumber(currentStatus.UnsafeL2.Number)
-				currentExtraData := currentBlock.Extra()
+				currentBlock := seqEngine.HeaderByNumber(t, currentStatus.UnsafeL2.Number)
+				currentExtraData := currentBlock.Extra
 
 				logger.Info("Arsia version block information",
 					"extraDataLen", len(currentExtraData))
@@ -479,7 +479,7 @@ OuterLoop:
 		BatcherKey:               dp.Secrets.Batcher,
 		ForceSubmitSingularBatch: true, // Force SingularBatch for backwards compatibility
 		DataAvailabilityType:     batcherFlags.CalldataType,
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	singularBatcher.ActSubmitAll(t)
 	miner.ActL1StartBlock(12)(t)
@@ -530,7 +530,7 @@ OuterLoop:
 		BatcherKey:           dp.Secrets.Batcher,
 		ForceSubmitSpanBatch: true, // Force SpanBatch
 		DataAvailabilityType: batcherFlags.CalldataType,
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build more L2 blocks - these will have L1 origin after Arsia activation
 	// and will be included in the SpanBatch
@@ -662,11 +662,13 @@ func TestLimbToArsiaUpgradeWithTransactions(gt *testing.T) {
 	alice := helpers.NewBasicUser[any](logger, dp.Secrets.Alice, rand.New(rand.NewSource(1234)))
 	alice.SetUserEnv(&helpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 	alice.ActResetTxOpts(t)
 	alice.ActSetTxToAddr(&dp.Addresses.Bob)(t)
-	alice.ActMakeTx(t)
+	// Limb also charges the L1 fee against the transaction gas limit.
+	alice.ActSetTxGasLimit(150_000)(t)
+	limbTx := alice.ActMakeTx(t)
 
 	sequencer.ActL2StartBlock(t)
 	seqEngine.ActL2IncludeTx(dp.Addresses.Alice)(t)
@@ -677,34 +679,29 @@ func TestLimbToArsiaUpgradeWithTransactions(gt *testing.T) {
 		"blockNumber", limbTxStatus.UnsafeL2.Number,
 		"blockTime", limbTxStatus.UnsafeL2.Time)
 
-	// Cross Arsia activation
-	for i := 0; i < 4; i++ {
+	require.False(t, sd.RollupCfg.IsMantleArsia(limbTxStatus.UnsafeL2.Time))
+	for i := uint64(0); !sd.RollupCfg.IsMantleArsia(sequencer.L2Unsafe().Time); i++ {
+		require.Less(t, i, uint64(arsiaOffset)/sd.RollupCfg.BlockTime+1)
 		sequencer.ActL2StartBlock(t)
 		sequencer.ActL2EndBlock(t)
-
-		currentTime := sequencer.SyncStatus().UnsafeL2.Time
-		if sd.RollupCfg.IsMantleArsia(currentTime) {
-			logger.Info("Arsia fork activated",
-				"blockNumber", sequencer.SyncStatus().UnsafeL2.Number)
-			break
-		}
 	}
 
 	// Send transaction in Arsia era
 	bob := helpers.NewBasicUser[any](logger, dp.Secrets.Bob, rand.New(rand.NewSource(5678)))
 	bob.SetUserEnv(&helpers.BasicUserEnv[any]{
 		EthCl:  seqEngine.EthClient(),
-		Signer: types.LatestSigner(sd.L2Cfg.Config),
+		Signer: types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID),
 	})
 	bob.ActResetTxOpts(t)
 	bob.ActSetTxToAddr(&dp.Addresses.Alice)(t)
-	bob.ActMakeTx(t)
+	arsiaTx := bob.ActMakeTx(t)
 
 	sequencer.ActL2StartBlock(t)
 	seqEngine.ActL2IncludeTx(dp.Addresses.Bob)(t)
 	sequencer.ActL2EndBlock(t)
 
 	arsiaTxStatus := sequencer.SyncStatus()
+	require.True(t, sd.RollupCfg.IsMantleArsia(arsiaTxStatus.UnsafeL2.Time))
 	logger.Info("Arsia version transaction included in block",
 		"blockNumber", arsiaTxStatus.UnsafeL2.Number,
 		"blockTime", arsiaTxStatus.UnsafeL2.Time)
@@ -735,7 +732,7 @@ func TestLimbToArsiaUpgradeWithTransactions(gt *testing.T) {
 		BatcherKey:               dp.Secrets.Batcher,
 		ForceSubmitSingularBatch: true,
 		DataAvailabilityType:     batcherFlags.CalldataType,
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	singularBatcher.ActSubmitAll(t)
 	miner.ActL1StartBlock(12)(t)
@@ -767,15 +764,19 @@ func TestLimbToArsiaUpgradeWithTransactions(gt *testing.T) {
 	require.GreaterOrEqual(t, finalVerifierSafe.Number, arsiaTxStatus.UnsafeL2.Number,
 		"Verifier safe head should include Arsia version transaction")
 
-	// Verify transactions in both Limb and Arsia blocks
-	verifCl := seqEngine.EthClient()
-	limbBlock, err := verifCl.BlockByNumber(t.Ctx(), nil)
-	require.NoError(t, err)
-	require.NotNil(t, limbBlock, "Should be able to fetch Limb version block")
-
-	arsiaBlock, err := verifCl.BlockByNumber(t.Ctx(), nil)
-	require.NoError(t, err)
-	require.NotNil(t, arsiaBlock, "Should be able to fetch Arsia version block")
+	// Check the transaction in each original block, not the moving chain tip.
+	for _, expected := range []struct {
+		number uint64
+		tx     *types.Transaction
+	}{
+		{limbTxStatus.UnsafeL2.Number, limbTx},
+		{arsiaTxStatus.UnsafeL2.Number, arsiaTx},
+	} {
+		_, txs, err := seqEngine.SourceClient().InfoAndUserTxsByNumber(t.Ctx(), expected.number)
+		require.NoError(t, err)
+		require.Len(t, txs, 1)
+		require.Equal(t, expected.tx.Hash(), txs[0].Hash())
+	}
 
 	logger.Info("Limb and Arsia version transactions processed correctly")
 	logger.Info("Upgrade test with transactions passed")
@@ -832,8 +833,7 @@ func TestArsiaTriggersHoloceneStageTransformation(gt *testing.T) {
 
 	batcher := helpers.NewL2Batcher(testlog.Logger(t, log.LevelInfo), sd.RollupCfg,
 		helpers.MantleDefaultBatcherCfg(dp),
-		sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(),
-		seqEngine.EngineClient(t, sd.RollupCfg))
+		sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Helper functions to check logs
 	seqCapture := seqLogHandler.(*testlog.CapturingHandler)

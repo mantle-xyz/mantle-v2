@@ -81,8 +81,7 @@ func WithBatcher(batcherID stack.L2BatcherID, l1ELID stack.L1ELNodeID, l2CLID st
 		batcherSecret, err := orch.keys.Secret(devkeys.BatcherRole.Key(l2ELID.ChainID().ToBig()))
 		require.NoError(err)
 
-		logger := p.Logger()
-		logger.SetContext(p.Ctx())
+		logger := oplog.WithContext(p.Logger(), p.Ctx())
 		logger.Info("Batcher key acquired", "addr", crypto.PubkeyToAddress(batcherSecret.PublicKey))
 
 		batcherCLIConfig := &bss.CLIConfig{

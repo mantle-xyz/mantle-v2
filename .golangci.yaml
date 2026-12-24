@@ -1,30 +1,52 @@
+version: "2"
 linters:
   enable:
-    - goimports
-    - sqlclosecheck
-    - bodyclose
     - asciicheck
-    - misspell
+    - bodyclose
     - errorlint
-
-    # Only enabled in specific cases. See settings and exclusions below
     - exhaustruct
-
-    # Enabled by default but be explicit so it's easy to see what we're running
-    - errcheck
-    - gosimple
-    - govet
-    - ineffassign
-    - staticcheck
-    - unused
-linters-settings:
-  # Require specifying all fields in op-deployer's OPCM input and output structs
-  exhaustruct:
-    include:
-      - '.*op-deployer/pkg/deployer/opcm\..*(Input|Output)$'
-issues:
-  exclude:
-    - 'errors.As'
-    - 'errors.Is'
-run:
-  timeout: 5m
+    - forbidigo
+    - misspell
+    - sqlclosecheck
+  settings:
+    # Full L2 block reads on ethclient fail on Mantle deposits (0x7e).
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^ethclient\.Client\.(BlockByNumber|BlockByHash|BlockReceipts|TransactionInBlock|TransactionByHash)$
+          pkg: ^github\.com/ethereum/go-ethereum/ethclient$
+          msg: Use HeaderBy* or op-service/sources for L2. Document L1 or signed user transaction exceptions.
+    # Preserve the v1 gosimple and staticcheck checks. Stylecheck and
+    # quickfix are separate optional checks in v1.
+    staticcheck:
+      checks:
+        - "S*"
+        - "SA*"
+    exhaustruct:
+      include:
+        - .*op-deployer/pkg/deployer/opcm\..*(Input|Output)$
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - path: (.+)\.go$
+        text: errors.As
+      - path: (.+)\.go$
+        text: errors.Is
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  enable:
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

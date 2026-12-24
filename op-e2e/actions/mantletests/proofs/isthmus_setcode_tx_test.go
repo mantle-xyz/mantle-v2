@@ -14,9 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 )
@@ -51,10 +53,12 @@ func runSetCodeTxTypeTest(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	alloc := *actionsHelpers.DefaultAlloc
 	alloc.L2Alloc = make(map[common.Address]types.Account)
 	alloc.L2Alloc[aa] = types.Account{
-		Code: store42Program.Bytes(),
+		Balance: new(big.Int),
+		Code:    store42Program.Bytes(),
 	}
 	alloc.L2Alloc[bb] = types.Account{
-		Code: callBobProgram.Bytes(),
+		Balance: new(big.Int),
+		Code:    callBobProgram.Bytes(),
 	}
 
 	testCfg.Allocs = &alloc
@@ -100,13 +104,13 @@ func runSetCodeTxTypeTest(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 		GasTipCap: uint256.NewInt(2),
 		AuthList:  []types.SetCodeAuthorization{auth1, auth2},
 	}
-	signer := types.NewIsthmusSigner(chainID)
+	signer := optypes.NewIsthmusSigner(chainID)
 	tx := types.MustSignNewTx(aliceSecret, signer, txdata)
 
 	err = cl.SendTransaction(t.Ctx(), tx)
 	require.NoError(gt, err, "failed to send set code tx")
 
-	_, err = env.Engine.EngineApi.IncludeTx(tx, env.Alice.Address())
+	err = env.Engine.IncludeTx(tx, env.Alice.Address())
 	require.NoError(t, err, "failed to include set code tx")
 
 	env.Sequencer.ActL2EndBlock(t)
@@ -228,20 +232,21 @@ func testSetCodeTxSupportedBeforeArsia(gt *testing.T, testCfg *helpers.TestCfg[a
 	tx1 := types.MustSignNewTx(aliceSecret, signer, txdata1)
 
 	// Include the SetCode transaction in the block
-	_, err = env.Engine.EngineApi.IncludeTx(tx1, env.Alice.Address())
+	err = env.Engine.IncludeTx(tx1, env.Alice.Address())
 	require.NoError(t, err, "SetCode tx should be accepted in Limb")
 
 	sequencer.ActL2EndBlock(t)
 
 	// Verify the block contains the SetCode transaction
 	latestBlock := sequencer.L2Unsafe()
-	block1 := env.Engine.L2Chain().GetBlockByHash(latestBlock.Hash)
-	require.GreaterOrEqual(t, len(block1.Transactions()), 2,
+	block1, err := env.Engine.SourceClient().PayloadByHash(t.Ctx(), latestBlock.Hash)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(block1.ExecutionPayload.Transactions), 2,
 		"Block should contain L1 info deposit + SetCode tx")
 
 	gt.Logf(" Phase 1 Success: SetCode transaction included in Limb")
 	gt.Logf("   Block number: %d, Tx count: %d",
-		latestBlock.Number, len(block1.Transactions()))
+		latestBlock.Number, len(block1.ExecutionPayload.Transactions))
 
 	// Time Advancement: Move to Arsia activation
 
@@ -314,20 +319,21 @@ func testSetCodeTxSupportedBeforeArsia(gt *testing.T, testCfg *helpers.TestCfg[a
 	tx2 := types.MustSignNewTx(bobSecret, signer, txdata2)
 
 	// Include the SetCode transaction in the block
-	_, err = env.Engine.EngineApi.IncludeTx(tx2, env.Bob.Address())
+	err = env.Engine.IncludeTx(tx2, env.Bob.Address())
 	require.NoError(t, err, "SetCode tx should still be accepted in Arsia")
 
 	sequencer.ActL2EndBlock(t)
 
 	// Verify the block contains the SetCode transaction
 	latestBlock = sequencer.L2Unsafe()
-	block2 := env.Engine.L2Chain().GetBlockByHash(latestBlock.Hash)
-	require.GreaterOrEqual(t, len(block2.Transactions()), 2,
+	block2, err := env.Engine.SourceClient().PayloadByHash(t.Ctx(), latestBlock.Hash)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(block2.ExecutionPayload.Transactions), 2,
 		"Block should contain L1 info deposit + SetCode tx")
 
 	gt.Logf(" Phase 2 Success: SetCode transaction still works in Arsia")
 	gt.Logf("   Block number: %d, Tx count: %d",
-		latestBlock.Number, len(block2.Transactions()))
+		latestBlock.Number, len(block2.ExecutionPayload.Transactions))
 
 	// Summary
 
@@ -368,10 +374,12 @@ func runSetCodeTxTypeWithContractCreationBitSetTest(gt *testing.T, testCfg *help
 	alloc := *actionsHelpers.DefaultAlloc
 	alloc.L2Alloc = make(map[common.Address]types.Account)
 	alloc.L2Alloc[aa] = types.Account{
-		Code: store42Program.Bytes(),
+		Balance: new(big.Int),
+		Code:    store42Program.Bytes(),
 	}
 	alloc.L2Alloc[bb] = types.Account{
-		Code: callBobProgram.Bytes(),
+		Balance: new(big.Int),
+		Code:    callBobProgram.Bytes(),
 	}
 
 	testCfg.Allocs = &alloc
@@ -389,7 +397,7 @@ func runSetCodeTxTypeWithContractCreationBitSetTest(gt *testing.T, testCfg *help
 
 	sequencer.ActL2EmptyBlock(t) // we'll inject the setcode tx in this block's batch
 
-	signer := types.NewIsthmusSigner(chainID)
+	signer := optypes.NewIsthmusSigner(chainID)
 
 	rng := rand.New(rand.NewSource(0))
 	tx := testutils.RandomSetCodeTx(rng, signer)
@@ -406,9 +414,10 @@ func runSetCodeTxTypeWithContractCreationBitSetTest(gt *testing.T, testCfg *help
 
 	batcher.ActL2BatchBuffer(
 		t,
-		actionsHelpers.WithBlockModifier(func(block *types.Block) *types.Block {
+		actionsHelpers.WithBlockModifier(func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
 			// inject user tx into upgrade batch
-			return block.WithBody(types.Body{Transactions: append(block.Transactions(), tx, tx2)})
+			block.Transactions = append(block.Transactions, actionsHelpers.EncodeTx(t, tx), actionsHelpers.EncodeTx(t, tx2))
+			return block
 		}),
 		actionsHelpers.WithChannelModifier(
 			derive.TestWithContractCreationBitsMod(func(ob *big.Int) *big.Int {
@@ -430,8 +439,9 @@ func runSetCodeTxTypeWithContractCreationBitSetTest(gt *testing.T, testCfg *help
 	sequencer.ActL2PipelineFull(t)
 
 	l2safe := sequencer.L2Safe()
-	s2block := env.Engine.L2Chain().GetBlockByHash(l2safe.Hash)
-	require.Len(t, s2block.Transactions(), 0, "safe head should not contain either tx")
+	s2block, err := env.Engine.SourceClient().PayloadByHash(t.Ctx(), l2safe.Hash)
+	require.NoError(t, err)
+	require.Len(t, s2block.ExecutionPayload.Transactions, 0, "safe head should not contain either tx")
 	require.Equal(t, u1, l2safe, "expected last block to be reorgd out due to setcode tx")
 
 	// find a log with the error message as an attr

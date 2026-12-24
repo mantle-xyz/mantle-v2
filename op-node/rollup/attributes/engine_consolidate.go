@@ -7,10 +7,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
@@ -193,20 +194,18 @@ func checkWithdrawals(rollupCfg *rollup.Config, attrs *eth.PayloadAttributes, bl
 // logL1InfoTxns reports the values from the L1 info tx when they differ to aid
 // debugging. This check is the one that has been most frequently triggered.
 func logL1InfoTxns(rollupCfg *rollup.Config, l log.Logger, l2Number, l2Timestamp uint64, safeTx, unsafeTx hexutil.Bytes) {
-	// First decode into *types.Transaction to get the tx data.
-	var safeTxValue, unsafeTxValue types.Transaction
-	errSafe := (&safeTxValue).UnmarshalBinary(safeTx)
-	errUnsafe := (&unsafeTxValue).UnmarshalBinary(unsafeTx)
+	safeTxValue, errSafe := optypes.UnmarshalDepositTx(safeTx)
+	unsafeTxValue, errUnsafe := optypes.UnmarshalDepositTx(unsafeTx)
 	if errSafe != nil || errUnsafe != nil {
-		l.Error("failed to umarshal tx", "errSafe", errSafe, "errUnsafe", errUnsafe)
+		l.Error("failed to unmarshal tx", "errSafe", errSafe, "errUnsafe", errUnsafe)
 		return
 	}
 
 	// Then decode the ABI encoded parameters
-	safeInfo, errSafe := derive.L1BlockInfoFromBytes(rollupCfg, l2Timestamp, safeTxValue.Data())
-	unsafeInfo, errUnsafe := derive.L1BlockInfoFromBytes(rollupCfg, l2Timestamp, unsafeTxValue.Data())
+	safeInfo, errSafe := derive.L1BlockInfoFromBytes(rollupCfg, l2Timestamp, safeTxValue.Data)
+	unsafeInfo, errUnsafe := derive.L1BlockInfoFromBytes(rollupCfg, l2Timestamp, unsafeTxValue.Data)
 	if errSafe != nil || errUnsafe != nil {
-		l.Error("failed to umarshal l1 info", "errSafe", errSafe, "errUnsafe", errUnsafe)
+		l.Error("failed to unmarshal l1 info", "errSafe", errSafe, "errUnsafe", errUnsafe)
 		return
 	}
 
@@ -218,7 +217,7 @@ func logL1InfoTxns(rollupCfg *rollup.Config, l log.Logger, l2Number, l2Timestamp
 		"unsafe_l1_time", unsafeInfo.Time, "unsafe_seq_num", unsafeInfo.SequenceNumber,
 		"unsafe_l1_basefee", unsafeInfo.BaseFee, "unsafe_batcher_addr", unsafeInfo.BatcherAddr,
 	)
-	if bytes.HasPrefix(safeTxValue.Data(), types.EcotoneL1AttributesSelector) {
+	if bytes.HasPrefix(safeTxValue.Data, derive.L1InfoFuncEcotoneBytes4) {
 		l.Error("L1 Info transaction differs",
 			"safe_l1_blob_basefee", safeInfo.BlobBaseFee,
 			"safe_l1_basefee_scalar", safeInfo.BaseFeeScalar,
@@ -233,34 +232,41 @@ func logL1InfoTxns(rollupCfg *rollup.Config, l log.Logger, l2Number, l2Timestamp
 	}
 }
 
-func getMissingTxnHashes(l log.Logger, safeTxns, unsafeTxns []hexutil.Bytes) ([]common.Hash, []common.Hash, error) {
-	safeTxnHashes := make(map[common.Hash]struct{}, len(safeTxns))
-	unsafeTxnHashes := make(map[common.Hash]struct{}, len(unsafeTxns))
-
-	for _, tx := range safeTxns {
-		safeTxValue := &types.Transaction{}
-		errSafe := safeTxValue.UnmarshalBinary(tx)
-		if errSafe != nil {
-			return nil, nil, fmt.Errorf("failed to unmarshal safe tx: %w", errSafe)
+// Transaction hashes are used only for diagnosing inconsistent payloads.
+// Validate each encoding so malformed data is not reported as a missing tx.
+func transactionHashes(l log.Logger, side string, txs []hexutil.Bytes) (map[common.Hash]struct{}, error) {
+	hashes := make(map[common.Hash]struct{}, len(txs))
+	for i, raw := range txs {
+		var hash common.Hash
+		if optypes.IsDepositTxBytes(raw) {
+			tx, err := optypes.UnmarshalDepositTx(raw)
+			if err != nil {
+				return nil, fmt.Errorf("failed to unmarshal %s tx %d: %w", side, i, err)
+			}
+			hash = tx.Hash()
+		} else {
+			var tx types.Transaction
+			if err := tx.UnmarshalBinary(raw); err != nil {
+				return nil, fmt.Errorf("failed to unmarshal %s tx %d: %w", side, i, err)
+			}
+			hash = tx.Hash()
 		}
-
-		if _, ok := safeTxnHashes[safeTxValue.Hash()]; ok {
-			l.Warn("duplicate safe tx value hash detected", "safeTxValueHash", safeTxValue.Hash())
+		if _, ok := hashes[hash]; ok {
+			l.Warn("duplicate transaction hash detected", "side", side, "hash", hash)
 		}
-		safeTxnHashes[safeTxValue.Hash()] = struct{}{}
+		hashes[hash] = struct{}{}
 	}
+	return hashes, nil
+}
 
-	for _, tx := range unsafeTxns {
-		unsafeTxValue := &types.Transaction{}
-		errUnsafe := unsafeTxValue.UnmarshalBinary(tx)
-		if errUnsafe != nil {
-			return nil, nil, fmt.Errorf("failed to unmarshal unsafe tx: %w", errUnsafe)
-		}
-
-		if _, ok := unsafeTxnHashes[unsafeTxValue.Hash()]; ok {
-			l.Warn("duplicate unsafe tx value hash detected", "unsafeTxValueHash", unsafeTxValue.Hash())
-		}
-		unsafeTxnHashes[unsafeTxValue.Hash()] = struct{}{}
+func getMissingTxnHashes(l log.Logger, safeTxns, unsafeTxns []hexutil.Bytes) ([]common.Hash, []common.Hash, error) {
+	safeTxnHashes, err := transactionHashes(l, "safe", safeTxns)
+	if err != nil {
+		return nil, nil, err
+	}
+	unsafeTxnHashes, err := transactionHashes(l, "unsafe", unsafeTxns)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	missingUnsafeHashes := []common.Hash{}

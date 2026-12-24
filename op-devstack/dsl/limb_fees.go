@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-service/apis"
@@ -18,7 +19,7 @@ type LimbFees struct {
 }
 
 type LimbFeesValidationResult struct {
-	TransactionReceipt *types.Receipt
+	TransactionReceipt *optypes.Receipt
 	L1Fee              *big.Int
 	L2Fee              *big.Int
 	BaseFee            *big.Int
@@ -44,7 +45,7 @@ func NewLimbFees(t devtest.T, l2Network *L2Network) *LimbFees {
 
 // ValidateReceipt validates a transaction receipt and returns the validation result.
 // It assumes the receipt is for a simple L2 ETH transfer of the given amount.
-func (lf *LimbFees) ValidateReceipt(receipt *types.Receipt, amount *big.Int) LimbFeesValidationResult {
+func (lf *LimbFees) ValidateReceipt(receipt *optypes.Receipt, amount *big.Int) LimbFeesValidationResult {
 	client := lf.l2Network.inner.L2ELNode(match.FirstL2EL).EthClient()
 	lf.require.NotNil(receipt, "receipt must not be nil")
 	lf.require.Equal(types.ReceiptStatusSuccessful, receipt.Status)
@@ -156,8 +157,8 @@ func (lf *LimbFees) ValidateTransaction(from *EOA, to *EOA, amount *big.Int) Lim
 	}
 }
 
-func (lf *LimbFees) findSignedTx(client apis.EthClient, receipt *types.Receipt) *types.Transaction {
-	_, txs, err := client.InfoAndTxsByHash(lf.ctx, receipt.BlockHash)
+func (lf *LimbFees) findSignedTx(client apis.EthClient, receipt *optypes.Receipt) *types.Transaction {
+	_, txs, err := client.InfoAndUserTxsByHash(lf.ctx, receipt.BlockHash)
 	lf.require.NoError(err)
 
 	for _, tx := range txs {
@@ -237,7 +238,7 @@ func (lf *LimbFees) validateTotalBalance(walletDiff *big.Int, totalFee *big.Int,
 	lf.require.Equal(totalVaultIncrease, totalFee, "Total vault increases must equal total fees")
 }
 
-func (lf *LimbFees) validateLimbFeatures(receipt *types.Receipt) {
+func (lf *LimbFees) validateLimbFeatures(receipt *optypes.Receipt) {
 	lf.require.NotNil(receipt.L1Fee, "L1 fee should be present in Limb")
 	lf.require.Greater(receipt.GasUsed, uint64(20000), "Gas used should be reasonable for transfer")
 	lf.require.Greater(receipt.EffectiveGasPrice.Uint64(), uint64(0), "Effective gas price should be > 0")

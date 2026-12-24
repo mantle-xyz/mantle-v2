@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/trie"
+
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
 type ReceiptsProvider interface {
@@ -15,6 +18,45 @@ type ReceiptsProvider interface {
 	// It verifies the receipt hash in the block header against the receipt hash of the fetched receipts
 	// to ensure that the execution engine did not fail to return any receipts.
 	FetchReceipts(ctx context.Context, blockInfo eth.BlockInfo, txHashes []common.Hash) (types.Receipts, error)
+}
+
+// FetchL2Receipt preserves Mantle-specific fields omitted by ethclient.TransactionReceipt.
+func FetchL2Receipt(ctx context.Context, client rpcClient, txHash common.Hash) (*optypes.Receipt, error) {
+	var receipt *optypes.Receipt
+	if err := client.CallContext(ctx, &receipt, "eth_getTransactionReceipt", txHash); err != nil {
+		return nil, err
+	}
+	if receipt == nil {
+		return nil, ethereum.NotFound
+	}
+	return receipt, nil
+}
+
+// FetchL2BlockReceipts reads the JSON-only fee fields for every transaction,
+// including deposits. Validate the complete block before filtering user receipts.
+func FetchL2BlockReceipts(ctx context.Context, client rpcClient, payload *eth.ExecutionPayload) ([]*optypes.Receipt, error) {
+	var receipts []*optypes.Receipt
+	if err := client.CallContext(ctx, &receipts, "eth_getBlockReceipts", payload.BlockHash); err != nil {
+		return nil, err
+	}
+	if receipts == nil {
+		return nil, ethereum.NotFound
+	}
+	hashes := make([]common.Hash, len(payload.Transactions))
+	for i, tx := range payload.Transactions {
+		hashes[i] = RawTransaction(tx).Hash()
+	}
+	base := make(types.Receipts, len(receipts))
+	for i, receipt := range receipts {
+		if receipt == nil {
+			return nil, fmt.Errorf("nil receipt at index %d", i)
+		}
+		base[i] = &receipt.Receipt
+	}
+	if err := validateReceipts(payload.ID(), common.Hash(payload.ReceiptsRoot), hashes, base); err != nil {
+		return nil, err
+	}
+	return receipts, nil
 }
 
 // validateReceipts validates that the receipt contents are valid.
@@ -49,10 +91,19 @@ func validateReceipts(block eth.BlockID, receiptHash common.Hash, txHashes []com
 		if r.BlockHash != block.Hash {
 			return fmt.Errorf("receipt %d has unexpected block hash %s, expected %s", i, r.BlockHash, block.Hash)
 		}
+		if r.TxHash != txHashes[i] {
+			return fmt.Errorf("receipt %d has unexpected tx hash %s, expected %s", i, r.TxHash, txHashes[i])
+		}
+		if r.CumulativeGasUsed < cumulativeGas {
+			return fmt.Errorf("receipt %d has decreasing cumulative gas used", i)
+		}
 		if expected := r.CumulativeGasUsed - cumulativeGas; r.GasUsed != expected {
 			return fmt.Errorf("receipt %d has invalid gas used metadata: %d, expected %d", i, r.GasUsed, expected)
 		}
 		for j, log := range r.Logs {
+			if log == nil {
+				return fmt.Errorf("nil log %d in receipt %d", j, i)
+			}
 			if log.Index != logIndex {
 				return fmt.Errorf("log %d (%d of tx %d) has unexpected log index %d", logIndex, j, i, log.Index)
 			}
@@ -83,7 +134,7 @@ func validateReceipts(block eth.BlockID, receiptHash common.Hash, txHashes []com
 	// Sanity-check: external L1-RPC sources are notorious for not returning all receipts,
 	// or returning them out-of-order. Verify the receipts against the expected receipt-hash.
 	hasher := trie.NewStackTrie(nil)
-	computed := types.DeriveSha(types.Receipts(receipts), hasher)
+	computed := types.DeriveSha(optypes.ReceiptTrie(receipts), hasher)
 	if receiptHash != computed {
 		return fmt.Errorf("failed to fetch list of receipts: expected receipt root %s but computed %s from retrieved receipts", receiptHash, computed)
 	}

@@ -1,7 +1,6 @@
 package genesis
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 
@@ -12,7 +11,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/pipeline"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/l2genesis"
 	"github.com/ethereum-optimism/optimism/op-service/jsonutil"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -52,6 +51,10 @@ var (
 		Name:  "outfile.l1",
 		Usage: "Path to L1 genesis output file",
 	}
+	foundryDirFlag = &cli.PathFlag{
+		Name:  "foundry-dir",
+		Usage: "Path to the built contracts-bedrock project (overrides the checkout artifacts.tzst and local build)",
+	}
 	l2AllocsFlag = &cli.StringFlag{
 		Name:  "l2-allocs",
 		Usage: "Path to L2 genesis state dump",
@@ -68,6 +71,7 @@ var (
 		l1RPCFlag,
 		deployConfigFlag,
 		l2AllocsFlag,
+		foundryDirFlag,
 		l1DeploymentsFlag,
 		outfileL2Flag,
 		outfileRollupFlag,
@@ -154,16 +158,23 @@ var Subcommands = cli.Commands{
 			}
 			config.SetDeployments(deployments)
 
-			l2Allocs, err := pipeline.DefaultMantleL2GenesisStates(logger, common.Address{0x01}, config)
+			input, err := l2genesis.FromConfig(config)
+			if err != nil {
+				return fmt.Errorf("deploy config at %s invalid: %w", deployConfig, err)
+			}
+			logger.Info("Generating L2 genesis with Forge", "id", config.L2ChainID)
+			l2Allocs, err := l2genesis.GenerateWithLogger(ctx.Context, logger, ctx.Path(foundryDirFlag.Name), common.Address{0x01}, input)
 			if err != nil {
 				return fmt.Errorf("failed to generate L2 genesis: %w", err)
 			}
 
 			// Retrieve SystemConfig.startBlock()
-			client, err := ethclient.Dial(l1RPC)
+			client, err := ethclient.DialContext(ctx.Context, l1RPC)
 			if err != nil {
 				return fmt.Errorf("cannot dial %s: %w", l1RPC, err)
 			}
+
+			defer client.Close()
 
 			// MANTLE_FEATURES
 			// SystemConfig contract has not yet upgraded to have startBlock() method,
@@ -173,9 +184,9 @@ var Subcommands = cli.Commands{
 			}
 			var l1StartBlock *types.Block
 			if config.L1StartingBlockTag.BlockHash != nil {
-				l1StartBlock, err = client.BlockByHash(context.Background(), *config.L1StartingBlockTag.BlockHash)
+				l1StartBlock, err = client.BlockByHash(ctx.Context, *config.L1StartingBlockTag.BlockHash) //nolint:forbidigo // L1: starting block for genesis.
 			} else if config.L1StartingBlockTag.BlockNumber != nil {
-				l1StartBlock, err = client.BlockByNumber(context.Background(), big.NewInt(config.L1StartingBlockTag.BlockNumber.Int64()))
+				l1StartBlock, err = client.BlockByNumber(ctx.Context, big.NewInt(config.L1StartingBlockTag.BlockNumber.Int64())) //nolint:forbidigo // L1: starting block for genesis.
 			} else {
 				return fmt.Errorf("L1StartingBlockTag must specify either a block hash or block number")
 			}
@@ -186,7 +197,7 @@ var Subcommands = cli.Commands{
 
 			// Sanity check the config. Do this after filling in the L1StartingBlockTag
 			// if it is not defined.
-			if err := config.Check(logger); err != nil {
+			if err := config.MantleCheck(logger); err != nil {
 				return err
 			}
 

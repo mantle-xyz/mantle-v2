@@ -4,11 +4,24 @@ import (
 	"context"
 	"fmt"
 
-	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
 	"github.com/stretchr/testify/assert"
 
+	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
+	"github.com/ethereum-optimism/optimism/op-e2e/config"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
 )
+
+func DefaultRollupTestParams() *e2eutils.TestParams {
+	return &e2eutils.TestParams{
+		MaxSequencerDrift:   40,
+		SequencerWindowSize: 120,
+		ChannelTimeout:      120,
+		L1BlockTime:         15,
+		AllocType:           config.DefaultAllocType,
+	}
+}
+
+var DefaultAlloc = &e2eutils.AllocParams{PrefundTestUsers: true}
 
 // Testing is an interface to Go-like testing,
 // extended with a context getter for the test runner to shut down individual actions without interrupting the test,

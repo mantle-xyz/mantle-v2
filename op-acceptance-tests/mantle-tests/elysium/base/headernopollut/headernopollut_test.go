@@ -59,10 +59,10 @@ func TestDerivation_LegalNewFieldHeader_NoAttributePollution(gt *testing.T) {
 		require.NotNilf(l1Info.Header().SlotNumber, "L1 origin of L2 block %d must be genuine Glamsterdam (SlotNumber)", n)
 
 		// Decode the L2 block's L1-info deposit (first tx).
-		l2Info, l2Txs, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(ctx, b.Hash)
+		l2Info, firstDeposit, err := sys.L2EL.Escape().EthClient().InfoAndFirstDepositByHash(ctx, b.Hash)
 		require.NoErrorf(err, "read L2 block %d", n)
-		require.NotEmptyf(l2Txs, "L2 block %d must carry an L1-info deposit tx", n)
-		info, err := derive.L1BlockInfoFromBytes(rollupCfg, l2Info.Time(), l2Txs[0].Data())
+		require.NotNilf(firstDeposit, "L2 block %d must carry an L1-info deposit tx", n)
+		info, err := derive.L1BlockInfoFromBytes(rollupCfg, l2Info.Time(), firstDeposit.Data)
 		require.NoErrorf(err, "decode L1-info of L2 block %d", n)
 
 		// Cross-source: op-node's decoded base fee must match the L1 EL header.

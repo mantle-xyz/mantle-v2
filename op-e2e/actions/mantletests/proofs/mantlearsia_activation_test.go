@@ -39,9 +39,9 @@ func Test_ProgramAction_MantleArsiaActivation(gt *testing.T) {
 		t.Logf("HoloceneTime: %v", env.Sequencer.RollupCfg.HoloceneTime)
 		// Build the L2 chain until the MantleArsia activation time,
 		// which for the Execution Engine is an L2 block timestamp
-		for env.Engine.L2Chain().CurrentBlock().Time < *env.Sequencer.RollupCfg.MantleArsiaTime {
-			b := env.Engine.L2Chain().GetBlockByHash(env.Sequencer.L2Unsafe().Hash)
-			require.Equal(t, "", string(b.Extra()), "extra data should be empty before MantleArsia activation")
+		for env.Engine.LatestHeader(t).Time < *env.Sequencer.RollupCfg.MantleArsiaTime {
+			b := env.Engine.HeaderByHash(t, env.Sequencer.L2Unsafe().Hash)
+			require.Equal(t, "", string(b.Extra), "extra data should be empty before MantleArsia activation")
 			env.Sequencer.ActL2StartBlock(t)
 			// Send an L2 tx
 			// Manually create a transaction to avoid gas estimation issues in activation block
@@ -74,8 +74,8 @@ func Test_ProgramAction_MantleArsiaActivation(gt *testing.T) {
 			env.Sequencer.ActL2EndBlock(t)
 			t.Log("Unsafe block with timestamp %d", b.Time)
 		}
-		b := env.Engine.L2Chain().GetBlockByHash(env.Sequencer.L2Unsafe().Hash)
-		require.Len(t, b.Extra(), 17, "extra data should be 17 bytes after Arsia activation")
+		b := env.Engine.HeaderByHash(t, env.Sequencer.L2Unsafe().Hash)
+		require.Len(t, b.Extra, 17, "extra data should be 17 bytes after Arsia activation")
 
 		// Calculate the expected L1 block times
 		// Each L1 block is 12 seconds apart

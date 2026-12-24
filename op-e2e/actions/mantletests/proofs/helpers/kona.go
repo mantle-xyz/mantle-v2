@@ -1,7 +1,9 @@
 package helpers
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
+	"github.com/ethereum-optimism/optimism/op-service/logpipe"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
@@ -67,10 +70,38 @@ func RunKonaNative(
 	}
 	args = append(args, "--native", "--l1-node-address", l1Rpc, "--l1-beacon-address", l1BeaconRpc,
 		"--l1-head", fixtureInputs.L1Head.Hex(), "--l1-config-path", l1Path)
+	args = append([]string{"--logs.stdout.format", "json"}, args...)
 	cmd := exec.CommandContext(t.Ctx(), host, args...)
 	cmd.Dir = workDir
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stdout
+	output, err := cmd.CombinedOutput()
+	t.Logf("kona-host output:\n%s", output)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && !fixtureInputs.InteropEnabled {
+		// Kona also exits with code 1 on configuration and execution failures.
+		// Only classify a rejection for the exact claim passed to this host.
+		for line := range bytes.Lines(output) {
+			entry := logpipe.ParseRustStructuredLogs(line)
+			computed, ok := entry.FieldValue("output_root").(string)
+			if ok && entry.LogMessage() == "Failed to validate L2 block" &&
+				entry.FieldValue("number") == json.Number(height) &&
+				entry.FieldValue("claimed_output_root") == fixtureInputs.L2Claim.Hex() {
+				return &claimMismatch{ExitError: exit, computed: computed}
+			}
+		}
+	}
+	return err
+}
 
-	return cmd.Run()
+type claimMismatch struct {
+	*exec.ExitError
+	computed string
+}
+
+func ExpectClaimMismatch(computed common.Hash) CheckResult {
+	return func(t helpers.Testing, err error) {
+		t.Helper()
+		var mismatch *claimMismatch
+		require.ErrorAs(t, err, &mismatch)
+		require.Equal(t, computed.Hex(), mismatch.computed)
+	}
 }

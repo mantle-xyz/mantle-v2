@@ -66,7 +66,7 @@ func (ep *eip1559ParamsEnv) ownerPlan(t devtest.T) txplan.Option {
 	elClient := ep.l1Client.Escape().EthClient()
 	return txplan.Combine(
 		owner.Plan(),
-		txplan.WithRetryInclusion(elClient, 10, retry.Exponential()),
+		txplan.WithRetryInclusion(txplan.FromRPC(elClient), 10, retry.Exponential()),
 	)
 }
 

@@ -71,7 +71,10 @@ func readTriageReport(path string) (*report.Report, error) {
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("trailing JSON: %v", err)
+		if err == nil {
+			return nil, fmt.Errorf("trailing JSON")
+		}
+		return nil, fmt.Errorf("trailing JSON: %w", err)
 	}
 	if value.SchemaVersion < 3 || value.Results == nil {
 		return nil, fmt.Errorf("unsupported or incomplete RPC compatibility report")

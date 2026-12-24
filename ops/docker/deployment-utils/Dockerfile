@@ -1,4 +1,4 @@
-FROM golang:1.24.13-bookworm AS go-base
+FROM golang:1.26.12-bookworm AS go-base
 
 RUN go install github.com/tomwright/dasel/v2/cmd/dasel@master
 
@@ -18,7 +18,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs > rustup.sh && \
 
 RUN source $HOME/.profile && rustup update nightly
 RUN curl -L https://foundry.paradigm.xyz | bash
-RUN foundryup --install v1.8.3
+RUN foundryup --install v1.10.1
 
 FROM debian:12.7-slim
 

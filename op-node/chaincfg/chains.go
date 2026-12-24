@@ -2,11 +2,10 @@ package chaincfg
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
-	"github.com/ethereum/go-ethereum/superchain"
-
+	"github.com/ethereum-optimism/optimism/op-core/superchain"
+	"github.com/ethereum-optimism/optimism/op-core/superchain/bundle"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 )
 
@@ -25,7 +24,7 @@ func mustLoadRollupConfig(name string) *rollup.Config {
 
 var L2ChainIDToNetworkDisplayName = func() map[string]string {
 	out := make(map[string]string)
-	for _, netCfg := range superchain.Chains {
+	for _, netCfg := range bundle.Chains {
 		cfg, err := netCfg.Config()
 		if err != nil {
 			panic(fmt.Errorf("failed to load chain config: %w", err))
@@ -37,12 +36,7 @@ var L2ChainIDToNetworkDisplayName = func() map[string]string {
 
 // AvailableNetworks returns the selection of network configurations that is available by default.
 func AvailableNetworks() []string {
-	var networks []string
-	for _, cfg := range superchain.Chains {
-		networks = append(networks, cfg.Name+"-"+cfg.Network)
-	}
-	sort.Strings(networks)
-	return networks
+	return bundle.ChainNames()
 }
 
 func handleLegacyName(name string) string {
@@ -61,7 +55,7 @@ func handleLegacyName(name string) string {
 func ChainByName(name string) *superchain.ChainConfig {
 	// Handle legacy name aliases
 	name = handleLegacyName(name)
-	for _, chainCfg := range superchain.Chains {
+	for _, chainCfg := range bundle.Chains {
 		if !strings.EqualFold(chainCfg.Name+"-"+chainCfg.Network, name) {
 			continue
 		}

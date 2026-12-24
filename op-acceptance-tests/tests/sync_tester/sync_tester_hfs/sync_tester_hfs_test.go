@@ -19,17 +19,20 @@ func TestSyncTesterHardforks(gt *testing.T) {
 	ctx := t.Ctx()
 
 	// Check the L2CL passed configured hardforks
-	jovianTime := sys.L2Chain.Escape().ChainConfig().JovianTime
+	cfg := sys.L2Chain.Escape().RollupConfig()
+	jovianTime := cfg.JovianTime
 	require.NotNil(jovianTime, "jovian must be activated")
 
-	// Hardforks will be activated from Bedrock to Jovian, 10 hardforks with 6 second time delta between.
-	// 6 * 10 = 60s, so we need at least 30 (60 / 2 + 1) L2 blocks with block time 2 to make the CL experience scheduled hardforks.
-	targetNum := 32
+	// Wait for a block strictly after activation even if the fork is at genesis.
+	forkBlock, err := cfg.TargetBlockNumber(*jovianTime)
+	require.NoError(err)
+	targetNum := forkBlock + 1
+	attempts := int(targetNum-cfg.Genesis.L2.Number) + 10
 
 	// Unsafe advancement: NewPayload -> ForkchoiceUpdated(no attr)
 	dsl.CheckAll(t,
-		sys.L2CL.AdvancedFn(types.LocalUnsafe, uint64(targetNum), targetNum+10),
-		sys.L2CL2.AdvancedFn(types.LocalUnsafe, uint64(targetNum), targetNum+10),
+		sys.L2CL.ReachedFn(types.LocalUnsafe, targetNum, attempts),
+		sys.L2CL2.ReachedFn(types.LocalUnsafe, targetNum, attempts),
 	)
 
 	current := sys.L2CL2.HeadBlockRef(types.LocalUnsafe)

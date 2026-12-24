@@ -3,12 +3,14 @@ package superutil
 import (
 	"fmt"
 
-	"github.com/ethereum/go-ethereum/params"
-	"github.com/ethereum/go-ethereum/superchain"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
+	"github.com/ethereum-optimism/optimism/op-core/superchain/bundle"
 )
 
-func LoadOPStackChainConfigFromChainID(chainID uint64) (*params.ChainConfig, error) {
-	chain, err := superchain.GetChain(chainID)
+// LoadOPStackChainConfigFromChainID returns the execution parameters for
+// an OP registry network. It does not select Mantle fork overrides.
+func LoadOPStackChainConfigFromChainID(chainID uint64) (*opparams.ChainConfig, error) {
+	chain, err := bundle.GetChain(chainID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get chain %d from superchain registry: %w", chainID, err)
 	}
@@ -16,5 +18,5 @@ func LoadOPStackChainConfigFromChainID(chainID uint64) (*params.ChainConfig, err
 	if err != nil {
 		return nil, fmt.Errorf("unable to retrieve chain %d config: %w", chainID, err)
 	}
-	return params.LoadOPStackChainConfig(chainCfg)
+	return chainCfg.OpChainConfig(), nil
 }

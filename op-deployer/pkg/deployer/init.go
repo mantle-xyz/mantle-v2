@@ -101,10 +101,21 @@ func Init(cfg InitConfig) error {
 		return fmt.Errorf("outdir is not a directory")
 	}
 
-	if err := intent.WriteToFile(path.Join(cfg.Outdir, "intent.toml")); err != nil {
+	// Check both destinations before writing either file, including dangling symlinks.
+	intentPath := path.Join(cfg.Outdir, "intent.toml")
+	statePath := path.Join(cfg.Outdir, "state.json")
+	for _, dest := range []string{intentPath, statePath} {
+		if _, err := os.Lstat(dest); err == nil {
+			return fmt.Errorf("refusing to overwrite %s: use a new deployment directory", dest)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check deployment directory: %w", err)
+		}
+	}
+
+	if err := intent.WriteToFile(intentPath); err != nil {
 		return fmt.Errorf("failed to write intent to file: %w", err)
 	}
-	if err := st.WriteToFile(path.Join(cfg.Outdir, "state.json")); err != nil {
+	if err := st.WriteToFile(statePath); err != nil {
 		return fmt.Errorf("failed to write state to file: %w", err)
 	}
 	return nil

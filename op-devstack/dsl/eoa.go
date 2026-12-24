@@ -74,7 +74,7 @@ func (u *EOA) Plan() txplan.Option {
 		txplan.WithAgainstLatestBlock(elClient),
 		txplan.WithEstimator(elClient, true),
 		txplan.WithRetrySubmission(elClient, 5, retry.Exponential()),
-		txplan.WithRetryInclusion(elClient, 8, retry.Exponential()), // 15s -> 45s
+		txplan.WithRetryInclusion(txplan.FromRPC(elClient), 8, retry.Exponential()), // 15s -> 45s
 		txplan.WithBlockInclusionInfo(elClient),
 	)
 }
@@ -183,7 +183,7 @@ func (u *EOA) SendInitMessage(trigger *txintent.InitTrigger) (*txintent.IntentTx
 	receipt, err := tx.PlannedTx.Included.Eval(u.ctx)
 	u.t.Require().NoError(err, "init msg receipt not found")
 	u.log.Info("init message included", "chain", u.ChainID(), "block", receipt.BlockNumber)
-	return tx, receipt
+	return tx, &receipt.Receipt
 }
 
 func (u *EOA) SendExecMessage(initIntent *txintent.IntentTx[*txintent.InitTrigger, *txintent.InteropOutput], eventIdx int) (*txintent.IntentTx[*txintent.ExecTrigger, *txintent.InteropOutput], *types.Receipt) {
@@ -195,7 +195,7 @@ func (u *EOA) SendExecMessage(initIntent *txintent.IntentTx[*txintent.InitTrigge
 	u.log.Info("exec message included", "chain", u.ChainID(), "block", receipt.BlockNumber)
 	// Check single ExecutingMessage triggered
 	u.t.Require().Equal(1, len(receipt.Logs))
-	return tx, receipt
+	return tx, &receipt.Receipt
 }
 
 // SendPackedRandomInitMessages batches random messages and initiates them via a single multicall
@@ -212,7 +212,7 @@ func (u *EOA) SendPackedRandomInitMessages(rng *rand.Rand, eventLoggerAddress co
 	if err != nil {
 		return nil, nil, err
 	}
-	return tx, receipt, nil
+	return tx, &receipt.Receipt, nil
 }
 
 // SendPackedExecMessages batches every message and validates them via a single multicall
@@ -233,7 +233,7 @@ func (u *EOA) SendPackedExecMessages(dependOn *txintent.IntentTx[*txintent.Multi
 	if err != nil {
 		return nil, nil, err
 	}
-	return tx, receipt, nil
+	return tx, &receipt.Receipt, nil
 }
 
 // PendingNonce looks up the user nonce in the pending state.

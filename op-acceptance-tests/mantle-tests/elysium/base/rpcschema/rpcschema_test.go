@@ -12,22 +12,17 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
-// arsiaBlockKeys is the top-level key set op-geth's RPCMarshalBlock emits for a Mantle Arsia L2
-// block via eth_getBlockByNumber(_, false). It is intentionally strict: if an op-geth dependency
-// bump legitimately changes the Arsia schema, update this list with that bump; otherwise any extra
-// key is an external-schema regression.
-//
-// Amsterdam keys such as blockAccessListHash and slotNumber do not belong here because the L2
-// remains on Arsia rules.
+// arsiaBlockKeys pins the exact eth_getBlockByNumber response for an Arsia
+// block without full transactions. Amsterdam fields belong to L1 only.
 var arsiaBlockKeys = []string{
-	// RPCMarshalHeader, unconditional.
+	// Required header fields.
 	"number", "hash", "parentHash", "nonce", "mixHash", "sha3Uncles",
 	"logsBloom", "stateRoot", "miner", "difficulty", "extraData",
 	"gasLimit", "gasUsed", "timestamp", "transactionsRoot", "receiptsRoot",
-	// RPCMarshalHeader, conditional keys that are set on an Arsia L2.
+	// Fork-dependent fields active on Arsia.
 	"baseFeePerGas", "withdrawalsRoot", "blobGasUsed", "excessBlobGas",
 	"parentBeaconBlockRoot", "requestsHash",
-	// RPCMarshalBlock additions.
+	// Block fields.
 	"size", "transactions", "uncles", "withdrawals",
 }
 

@@ -2,13 +2,9 @@
 Package deposit documents Mantle L1->L2 deposit behaviors used by the tests.
 
 Portal deposits
-  - OptimismPortal.depositTransaction encodes msg.value and _ethTxValue into the
-    deposit payload. msg.value controls the L2 mint, _ethTxValue controls the L2
-    transfer executed after minting.
-  - op-geth core/state_transition.go:
-  - mintBVMETH: mints BVM_ETH on L2 from msg.value.
-  - transferBVMETH: executes ethTxValue by transferring from msg.From to msg.To.
-    If msg.value is zero and msg.From has no BVM_ETH, the L2 deposit fails.
+  - OptimismPortal.depositTransaction encodes msg.value and _ethTxValue.
+    The L2 engine mints msg.value in BVM_ETH, then transfers _ethTxValue
+    from msg.From to msg.To. Insufficient BVM_ETH causes the deposit to fail.
 
 MNT deposits
   - _mntValue mints on L2 (via ERC20 transfer on L1).
@@ -32,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/retry"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/devkeys"
@@ -269,20 +266,20 @@ func writeDepositTxAllowError(t devtest.T, user *dsl.EOA, call bindings.TypedCal
 	}
 	// double the gas estimation result to minimize the chance of the deposit failing due to out of gas.
 	opts = append(opts, txplan.WithGasRatio(2.0))
-	opts = append(opts, txplan.WithRetryInclusion(call.Client(), 10, retry.Exponential()))
+	opts = append(opts, txplan.WithRetryInclusion(txplan.FromRPC(call.Client()), 10, retry.Exponential()))
 	tx := txplan.NewPlannedTx(plan, txplan.Combine(opts...))
 
 	signed, err := tx.Signed.Eval(t.Ctx())
 	if err != nil {
 		return nil, err
 	}
-	t.Logger().Info("deposit tx signed", "hash_full", signed.Hash().Hex(), "from", signed.From)
+	t.Logger().Info("deposit tx signed", "hash_full", signed.Hash().Hex(), "from", user.Address())
 
 	receipt, err := tx.Included.Eval(t.Ctx())
 	if err != nil {
 		return nil, err
 	}
-	return receipt, nil
+	return &receipt.Receipt, nil
 }
 
 func waitForL2Deposit(t devtest.T, sys *presets.MantleMinimal, receipt *types.Receipt) {
@@ -290,7 +287,7 @@ func waitForL2Deposit(t devtest.T, sys *presets.MantleMinimal, receipt *types.Re
 }
 
 func waitForL2DepositStatus(t devtest.T, sys *presets.MantleMinimal, receipt *types.Receipt, expectedStatus uint64) {
-	var l2DepositTx *types.DepositTx
+	var l2DepositTx *optypes.DepositTx
 	for _, log := range receipt.Logs {
 		if dep, err := derive.UnmarshalDepositLogEvent(log); err == nil {
 			l2DepositTx = dep
@@ -299,7 +296,7 @@ func waitForL2DepositStatus(t devtest.T, sys *presets.MantleMinimal, receipt *ty
 	}
 	t.Require().NotNil(l2DepositTx, "could not reconstruct L2 deposit transaction")
 
-	hash := types.NewTx(l2DepositTx).Hash()
+	hash := l2DepositTx.Hash()
 	sequencingWindow := time.Duration(sys.L2Chain.Escape().RollupConfig().SeqWindowSize) * sys.L1EL.EstimateBlockTime()
 	var l2Receipt *types.Receipt
 	t.Require().Eventually(func() bool {

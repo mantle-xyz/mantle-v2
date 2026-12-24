@@ -1,6 +1,4 @@
-
-# E2e integration tests for kona.
-import "./tests/justfile"
+# [MANTLE] Go proof tests live in op-e2e/actions/mantletests/proofs.
 # Builds docker images for kona
 import "./docker/apps/justfile"
 

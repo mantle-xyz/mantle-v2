@@ -3,23 +3,27 @@ package rpc
 import (
 	"context"
 
-	"github.com/ethereum/go-ethereum/rpc"
-
 	"github.com/ethereum-optimism/optimism/op-conductor/consensus"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
 var RPCNamespace = "conductor"
 
+// Caller is the subset shared by geth and op-service RPC clients.
+type Caller interface {
+	CallContext(ctx context.Context, result any, method string, args ...any) error
+	Close()
+}
+
 // APIClient provides a client for calling API methods.
 type APIClient struct {
-	c *rpc.Client
+	c Caller
 }
 
 var _ API = (*APIClient)(nil)
 
 // NewAPIClient creates a new APIClient instance.
-func NewAPIClient(c *rpc.Client) *APIClient {
+func NewAPIClient(c Caller) *APIClient {
 	return &APIClient{c: c}
 }
 

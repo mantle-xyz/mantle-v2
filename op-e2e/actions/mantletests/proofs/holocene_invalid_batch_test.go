@@ -9,6 +9,7 @@ import (
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
@@ -27,24 +28,24 @@ func Test_ProgramAction_ArsiaInvalidBatch(gt *testing.T) {
 
 	// invalidPayload invalidates the signature for the second transaction in the block.
 	// This should result in an invalid payload in the engine queue.
-	invalidPayload := func(block *types.Block) *types.Block {
+	invalidPayload := func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
 		alice := types.NewCancunSigner(big.NewInt(901))
-		txs := block.Transactions()
-		newTx, err := txs[1].WithSignature(alice, make([]byte, 65))
+		indexes := actionsHelpers.PayloadUserTxIndexes(block)
+		require.NotEmpty(gt, indexes)
+		newTx, err := actionsHelpers.DecodePayloadTx(gt, block, indexes[0]).WithSignature(alice, make([]byte, 65))
 		if err != nil {
 			panic(err)
 		}
-		txs[1] = newTx
+		block.Transactions[indexes[0]] = actionsHelpers.EncodeTx(gt, newTx)
 		return block
 	}
 
 	// invalidParentHash invalidates the parentHash of the block.
 	// This should result in an invalid batch being derived,
 	// but only for singular (not for span) batches.
-	invalidParentHash := func(block *types.Block) *types.Block {
-		headerCopy := block.Header()
-		headerCopy.ParentHash = common.MaxHash
-		return block.WithSeal(headerCopy)
+	invalidParentHash := func(block *eth.ExecutionPayload) *eth.ExecutionPayload {
+		block.ParentHash = common.MaxHash
+		return block
 	}
 
 	k := 2000
@@ -213,8 +214,8 @@ func Test_ProgramAction_ArsiaInvalidBatch(gt *testing.T) {
 		}
 
 		targetHeadNumber := max(testCfg.Custom.blocks)
-		for env.Engine.L2Chain().CurrentBlock().Number.Uint64() < uint64(targetHeadNumber) {
-			parentNum := env.Engine.L2Chain().CurrentBlock().Number.Uint64()
+		for env.Engine.LatestHeader(t).Number.Uint64() < uint64(targetHeadNumber) {
+			parentNum := env.Engine.LatestHeader(t).Number.Uint64()
 
 			if testCfg.Custom.breachMaxSequencerDrift {
 				// prevent L1 origin from progressing

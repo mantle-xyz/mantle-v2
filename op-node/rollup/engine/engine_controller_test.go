@@ -8,11 +8,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/metrics"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/sync"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-service/event"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum/go-ethereum/common"
@@ -104,6 +106,78 @@ func buildSimpleCfgAndPayload(t *testing.T) (*rollup.Config, eth.L2BlockRef, eth
 		Transactions: []eth.Data{a1L1Info},
 	}}
 	return cfg, refA0, refA1, payloadA1
+}
+
+type syncStartRecorder struct{ starts int }
+
+func (r *syncStartRecorder) OnELSyncStarted() { r.starts++ }
+
+// On restart, the finalized head and engine capabilities determine whether to
+// resume EL sync or hand control straight back to derivation.
+func TestInsertUnsafePayload_ELSync(t *testing.T) {
+	cfg, genesis, finalized, _ := buildSimpleCfgAndPayload(t)
+	for _, tc := range []struct {
+		name   string
+		kind   Kind
+		prev   eth.L2BlockRef
+		skipEL bool
+	}{
+		{"genesis", Geth, genesis, false},
+		{"finalized/geth", Geth, finalized, true},
+		{"finalized/reth", Reth, finalized, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := &testutils.MockEngine{}
+			defer eng.AssertExpectations(t)
+			syncCfg := &sync.Config{SyncMode: sync.ELSync, SupportsPostFinalizationELSync: tc.kind.SupportsPostFinalizationELSync()}
+			ec := NewEngineController(t.Context(), eng, testlog.Logger(t, 0), metrics.NoopMetrics, cfg, syncCfg, &testutils.MockL1Source{}, event.NoopEmitter{})
+			recorder := &syncStartRecorder{}
+			ec.SyncDeriver = recorder
+			ec.SetUnsafeHead(tc.prev)
+			ec.SetSafeHead(tc.prev)
+			ec.SetFinalizedHead(tc.prev)
+			eng.ExpectL2BlockRefByLabel(eth.Finalized, tc.prev, nil)
+
+			next := eth.L2BlockRef{
+				Hash: common.Hash{0x02}, ParentHash: tc.prev.Hash, Number: tc.prev.Number + 1,
+				Time: tc.prev.Time + cfg.BlockTime, L1Origin: tc.prev.L1Origin, SequenceNumber: tc.prev.SequenceNumber + 1,
+			}
+			payload := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+				BlockHash: next.Hash, ParentHash: next.ParentHash,
+				BlockNumber: eth.Uint64Quantity(next.Number), Timestamp: eth.Uint64Quantity(next.Time),
+			}}
+			if tc.skipEL {
+				// No newPayload or forkchoiceUpdated calls should reach the engine.
+				require.NoError(t, ec.InsertUnsafePayload(t.Context(), payload, next))
+				require.False(t, ec.IsEngineInitialELSyncing())
+				require.Zero(t, recorder.starts)
+				require.Equal(t, tc.prev, ec.UnsafeL2Head())
+				require.Equal(t, tc.prev, ec.SafeL2Head())
+				require.Equal(t, tc.prev, ec.Finalized())
+				return
+			}
+
+			insert := func(status eth.ExecutePayloadStatus, wantSafe eth.L2BlockRef) {
+				t.Helper()
+				result := eth.PayloadStatusV1{Status: status}
+				eng.ExpectNewPayload(payload.ExecutionPayload, nil, &result, nil)
+				eng.ExpectForkchoiceUpdate(&eth.ForkchoiceState{
+					HeadBlockHash: next.Hash, SafeBlockHash: wantSafe.Hash, FinalizedBlockHash: wantSafe.Hash,
+				}, nil, &eth.ForkchoiceUpdatedResult{PayloadStatus: result}, nil)
+				require.NoError(t, ec.InsertUnsafePayload(t.Context(), payload, next))
+				require.Equal(t, 1, recorder.starts)
+				require.Equal(t, next, ec.UnsafeL2Head())
+				require.Equal(t, wantSafe, ec.SafeL2Head())
+				require.Equal(t, wantSafe, ec.Finalized())
+			}
+
+			// Only promote the sync target once the engine validates it.
+			insert(eth.ExecutionSyncing, tc.prev)
+			require.True(t, ec.IsEngineInitialELSyncing())
+			insert(eth.ExecutionValid, next)
+			require.False(t, ec.IsEngineInitialELSyncing())
+		})
+	}
 }
 
 func TestOnUnsafePayload_EnqueueEmit(t *testing.T) {
@@ -212,3 +286,14 @@ func TestInvalidPayloadForNonHead_NoDrop(t *testing.T) {
 }
 
 // note: nil-envelope behavior is not tested to match current implementation
+
+func TestSanityCheckPayloadDepositPrefix(t *testing.T) {
+	deposit := eth.Data{optypes.DepositTxType}
+	user := eth.Data{2}
+	check := func(txs ...eth.Data) error { return sanityCheckPayload(&eth.ExecutionPayload{Transactions: txs}) }
+	require.NoError(t, check(deposit, deposit, user))
+	require.Error(t, check(nil))
+	require.Error(t, check(user))
+	require.Error(t, check(deposit, nil))
+	require.Error(t, check(deposit, user, deposit))
+}

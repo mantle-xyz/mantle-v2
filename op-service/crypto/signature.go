@@ -82,7 +82,8 @@ func SignerFactoryFromConfig(l log.Logger, privateKey, mnemonic, hdPath string, 
 		if err != nil {
 			return nil, common.Address{}, nil, err
 		}
-		apikey := option.WithCredentialsJSON(proBytes)
+		// --hsm-creden is trusted operator input. Do not load RPC-supplied credentials.
+		apikey := option.WithCredentialsJSON(proBytes) //nolint:staticcheck // SA1019: preserve legacy GCP credential types.
 		client, err := kms.NewKeyManagementClient(context.Background(), apikey)
 		if err != nil {
 			return nil, common.Address{}, nil, err

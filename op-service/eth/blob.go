@@ -9,7 +9,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip4844"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/params"
@@ -283,11 +282,8 @@ func (b *Blob) Clear() {
 	}
 }
 
-// CalcBlobFeeCancun calculates the blob fee for the given header using
-// the default blob schedule for Cancun. This function only exists
-// to support the L1 Pectra Blob Schedule Fix. The geth function
-// eip4844.CalcBlobFee should be used instead.
-func CalcBlobFeeCancun(excessBlobGas uint64) *big.Int {
+// CalcBlobFeeCancun uses the Cancun schedule for the L1 Pectra blob schedule fix.
+func CalcBlobFeeCancun(excessBlobGas uint64) (*big.Int, error) {
 	// Dummy Cancun header for calculation.
 	cancunHeader := &types.Header{
 		ExcessBlobGas: &excessBlobGas,
@@ -299,7 +295,7 @@ func CalcBlobFeeCancun(excessBlobGas uint64) *big.Int {
 		CancunTime:         ptr(uint64(0)),
 		BlobScheduleConfig: params.DefaultBlobSchedule,
 	}
-	return eip4844.CalcBlobFee(dummyChainCfg, cancunHeader)
+	return HeaderBlobBaseFee(dummyChainCfg, cancunHeader)
 }
 
 func ptr[T any](t T) *T { return &t }

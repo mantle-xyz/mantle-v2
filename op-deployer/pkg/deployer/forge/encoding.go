@@ -5,9 +5,9 @@ import (
 	"math/big"
 	"reflect"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/params"
 )
 
 func GoStructToABITuple(structType reflect.Type, tupleName string) (abi.Type, error) {
@@ -42,7 +42,7 @@ func GoTypeToABIType(goType reflect.Type) (string, error) {
 		return "address", nil
 	case reflect.TypeOf(common.Hash{}):
 		return "bytes32", nil
-	case reflect.TypeOf(params.ProtocolVersion{}):
+	case reflect.TypeOf(opparams.ProtocolVersion{}):
 		return "bytes32", nil
 	case reflect.TypeOf(big.NewInt(0)).Elem():
 		return "uint256", nil
@@ -167,4 +167,15 @@ func (d *BytesScriptDecoder[T]) Decode(rawOutput []byte) (T, error) {
 	}
 
 	return ConvertAnonStructToTyped[T](unpacked[0])
+}
+
+var bytesArguments = abi.Arguments{{Type: abi.Type{T: abi.BytesTy}}}
+
+// unpackBytes decodes the return data of a function that returns bytes.
+func unpackBytes(returned []byte) ([]byte, error) {
+	values, err := bytesArguments.Unpack(returned)
+	if err != nil {
+		return nil, err
+	}
+	return values[0].([]byte), nil
 }

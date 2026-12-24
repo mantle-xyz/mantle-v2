@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"math/big"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl"
 	"github.com/ethereum-optimism/optimism/op-service/errutil"
 	"github.com/ethereum-optimism/optimism/op-service/sources/batching"
 	"github.com/ethereum-optimism/optimism/op-service/txintent/bindings"
 	"github.com/ethereum-optimism/optimism/op-service/txintent/contractio"
 	"github.com/ethereum-optimism/optimism/op-service/txplan"
-	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // TestCallView is used in devstack for wrapping errors
@@ -48,7 +48,7 @@ func ReadArray[T any](countCall bindings.TypedCall[*big.Int], elemCall func(i *b
 }
 
 // Write makes a user to write a tx by using the planned contract bindings
-func Write[O any](user *dsl.EOA, call bindings.TypedCall[O], opts ...txplan.Option) *types.Receipt {
+func Write[O any](user *dsl.EOA, call bindings.TypedCall[O], opts ...txplan.Option) *optypes.Receipt {
 	checkTestable(call)
 	finalOpts := txplan.Combine(user.Plan(), txplan.Combine(opts...))
 	o, err := contractio.Write(call, call.Test().Ctx(), finalOpts)

@@ -8,10 +8,13 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/mantlebindings"
+	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -143,7 +146,7 @@ func Test_ProgramAction_MantleFeeModelTransition(gt *testing.T) {
 		}
 
 		// Helper: Build L2 block with single transaction
-		buildL2BlockWithSingleTx := func() (eth.L2BlockRef, *types.Receipt) {
+		buildL2BlockWithSingleTx := func() (eth.L2BlockRef, *optypes.Receipt) {
 			env.Sequencer.ActL2StartBlock(t)
 
 			nonce := env.Alice.L2.PendingNonce(t)
@@ -164,7 +167,7 @@ func Test_ProgramAction_MantleFeeModelTransition(gt *testing.T) {
 			env.Engine.ActL2IncludeTx(env.Alice.Address())(t)
 			unsafeL2Head := env.Sequencer.ActL2EndBlock(t)
 
-			receipt, err := env.Engine.EthClient().TransactionReceipt(t.Ctx(), tx.Hash())
+			receipt, err := sources.FetchL2Receipt(t.Ctx(), env.Engine.SourceClient().RPC(), tx.Hash())
 			require.NoError(t, err)
 
 			return unsafeL2Head, receipt
@@ -191,9 +194,7 @@ func Test_ProgramAction_MantleFeeModelTransition(gt *testing.T) {
 		require.Zero(t, limbOperatorFee.Sign(), "Limb should have zero operator fee")
 
 		// Verify Limb base fee (fixed at 1 gwei)
-		limbBlock, err := env.Engine.EthClient().BlockByNumber(t.Ctx(), new(big.Int).SetUint64(limbUnsafeHead.Number))
-		require.NoError(t, err)
-		limbBlockBaseFee := limbBlock.BaseFee()
+		limbBlockBaseFee := env.Engine.HeaderByHash(t, limbUnsafeHead.Hash).BaseFee
 		expectedLimbBaseFee := big.NewInt(1 * 1e9)
 		require.Equal(t, expectedLimbBaseFee, limbBlockBaseFee, "Limb base fee should be fixed at 1 gwei")
 
@@ -203,14 +204,18 @@ func Test_ProgramAction_MantleFeeModelTransition(gt *testing.T) {
 		require.NotNil(t, limbReceipt.L1GasPrice)
 		require.NotNil(t, limbReceipt.L1GasUsed)
 		require.NotNil(t, limbReceipt.L1Fee)
-		require.NotNil(t, limbReceipt.FeeScalar)
-
-		l1GasCost := new(big.Int).Mul(limbReceipt.L1GasPrice, limbReceipt.L1GasUsed)
-		l1FeeFloat := new(big.Float).Mul(new(big.Float).SetInt(l1GasCost), limbReceipt.FeeScalar)
-		if limbReceipt.TokenRatio != nil && limbReceipt.TokenRatio.Sign() > 0 {
-			l1FeeFloat.Mul(l1FeeFloat, new(big.Float).SetInt(limbReceipt.TokenRatio))
-		}
-		expectedL1Fee, _ := l1FeeFloat.Int(nil)
+		// The RPC may omit l1FeeScalar. Recover the exact integer scalar
+		// from the L1 attributes deposited in this block.
+		_, infoTx, err := env.Engine.SourceClient().InfoAndFirstDepositByHash(t.Ctx(), limbUnsafeHead.Hash)
+		require.NoError(t, err)
+		info, err := derive.L1BlockInfoFromBytes(env.Sd.RollupCfg, limbUnsafeHead.Time, infoTx.Data)
+		require.NoError(t, err)
+		scalar := new(big.Int).SetBytes(info.L1FeeScalar[:])
+		require.Positive(t, scalar.Sign())
+		expectedL1Fee := new(big.Int).Mul(limbReceipt.L1GasPrice, limbReceipt.L1GasUsed)
+		expectedL1Fee.Mul(expectedL1Fee, scalar)
+		expectedL1Fee.Mul(expectedL1Fee, actualTokenRatio)
+		expectedL1Fee.Div(expectedL1Fee, big.NewInt(1_000_000))
 		require.Equal(t, expectedL1Fee.String(), limbReceipt.L1Fee.String(),
 			"Receipt L1 fee should match formula")
 
@@ -242,8 +247,9 @@ func Test_ProgramAction_MantleFeeModelTransition(gt *testing.T) {
 		require.NoError(t, err)
 		require.True(t, isArsiaAfterFork, "Arsia should be active now")
 
-		arsiaBlock := env.Engine.L2Chain().GetBlockByNumber(arsiaActivationBlock.Number)
-		require.Equal(t, 8, len(arsiaBlock.Transactions()),
+		arsiaBlock, err := env.Engine.SourceClient().PayloadByNumber(t.Ctx(), arsiaActivationBlock.Number)
+		require.NoError(t, err)
+		require.Equal(t, 8, len(arsiaBlock.ExecutionPayload.Transactions),
 			"Arsia activation block should have 8 transactions (1 set-L1-info + 7 upgrade txs)")
 
 		// Phase 3: Configure L1 SystemConfig
@@ -321,9 +327,7 @@ func Test_ProgramAction_MantleFeeModelTransition(gt *testing.T) {
 		require.Equal(t, expectedOperatorFee, gpoOperatorFee.Uint64())
 
 		// Verify Arsia base fee >= minBaseFee (10 gwei)
-		arsiaBlock, err = env.Engine.EthClient().BlockByNumber(t.Ctx(), new(big.Int).SetUint64(arsiaUnsafeHead.Number))
-		require.NoError(t, err)
-		arsiaBlockBaseFee := arsiaBlock.BaseFee()
+		arsiaBlockBaseFee := env.Engine.HeaderByHash(t, arsiaUnsafeHead.Hash).BaseFee
 		expectedMinBaseFee := big.NewInt(10 * 1e9)
 		require.True(t, arsiaBlockBaseFee.Cmp(expectedMinBaseFee) >= 0)
 

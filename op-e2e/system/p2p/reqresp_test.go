@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,8 +13,8 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 
 	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
-	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/geth"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/opnode"
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/reth"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 	"github.com/ethereum-optimism/optimism/op-e2e/system/helpers"
@@ -26,8 +25,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup/driver"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/interop"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/sync"
-	"github.com/ethereum-optimism/optimism/op-service/endpoint"
-	"github.com/ethereum-optimism/optimism/op-service/eth"
 	opmetrics "github.com/ethereum-optimism/optimism/op-service/metrics"
 	"github.com/ethereum-optimism/optimism/op-service/oppprof"
 	oprpc "github.com/ethereum-optimism/optimism/op-service/rpc"
@@ -84,14 +81,8 @@ func TestSystemP2PAltSync(t *testing.T) {
 	// Disable batcher, so there will not be any L1 data to sync from
 	cfg.DisableBatcher = true
 
-	var published []string
-	seqTracer := new(opnode.FnTracer)
-	// The sequencer still publishes the blocks to the tracer, even if they do not reach the network due to disabled P2P
-	seqTracer.OnPublishL2PayloadFn = func(ctx context.Context, payload *eth.ExecutionPayloadEnvelope) {
-		published = append(published, payload.ExecutionPayload.ID().String())
-	}
-	// Blocks are now received via the RPC based alt-sync method
-	cfg.Nodes["sequencer"].Tracer = seqTracer
+	var trace opnode.PayloadTrace
+	cfg.Nodes["sequencer"].Tracer = trace.Publisher()
 
 	sys, err := cfg.Start(t)
 	require.Nil(t, err, "Error starting up system")
@@ -123,7 +114,6 @@ func TestSystemP2PAltSync(t *testing.T) {
 	require.NoError(t, err)
 
 	// Configure the new rollup node that'll be syncing
-	var syncedPayloads []string
 	syncNodeCfg := &config.Config{
 		Driver:    driver.Config{VerifierConfDepth: 0},
 		Rollup:    *sys.RollupConfig,
@@ -138,19 +128,15 @@ func TestSystemP2PAltSync(t *testing.T) {
 		Metrics:             opmetrics.CLIConfig{Enabled: false}, // no metrics server
 		Pprof:               oppprof.CLIConfig{},
 		L1EpochPollInterval: time.Second * 10,
-		Tracer: &opnode.FnTracer{
-			OnUnsafeL2PayloadFn: func(ctx context.Context, from peer.ID, payload *eth.ExecutionPayloadEnvelope) {
-				syncedPayloads = append(syncedPayloads, payload.ExecutionPayload.ID().String())
-			},
-		},
+		Tracer:              trace.Receiver(),
 		Sync: sync.Config{
 			SyncModeReqResp: true,
 		},
 	}
 	e2esys.ConfigureL1(syncNodeCfg, sys.EthInstances["l1"], sys.L1BeaconEndpoint())
-	syncerL2Engine, err := geth.InitL2("syncer", sys.L2GenesisCfg, cfg.JWTFilePath)
+	syncerL2Engine, err := reth.InitL2(ctx, cfg.Loggers["syncer"], "syncer", sys.L2GenesisCfg, cfg.JWTFilePath, reth.Config{DataDir: t.TempDir()})
 	require.NoError(t, err)
-	require.NoError(t, syncerL2Engine.Node.Start())
+	defer syncerL2Engine.Close()
 
 	e2esys.ConfigureL2(syncNodeCfg, syncerL2Engine, cfg.JWTSecret)
 
@@ -171,8 +157,9 @@ func TestSystemP2PAltSync(t *testing.T) {
 	_, err = sys.Mocknet.ConnectPeers(sys.RollupNodes["bob"].P2P().Host().ID(), syncerNode.P2P().Host().ID())
 	require.NoError(t, err)
 
-	rpc := syncerL2Engine.UserRPC().(endpoint.ClientRPC).ClientRPC()
-	l2Verif := ethclient.NewClient(rpc)
+	l2Verif, err := ethclient.DialContext(ctx, syncerL2Engine.UserRPC().RPC())
+	require.NoError(t, err)
+	defer l2Verif.Close()
 
 	// It may take a while to sync, but eventually we should see the sequenced data show up
 	receiptVerif, err := wait.ForReceiptOK(ctx, l2Verif, receiptSeq.TxHash)
@@ -181,7 +168,9 @@ func TestSystemP2PAltSync(t *testing.T) {
 	require.Equal(t, receiptSeq, receiptVerif)
 
 	// Verify that the tx was received via P2P sync
-	require.Contains(t, syncedPayloads, eth.BlockID{Hash: receiptVerif.BlockHash, Number: receiptVerif.BlockNumber.Uint64()}.String())
+	block := helpers.CheckSyncedL2Block(t, sys.NodeSourceClient("sequencer"), l2Verif, receiptSeq)
+	published, syncedPayloads := trace.Snapshot()
+	require.Contains(t, syncedPayloads, block)
 
 	// Verify that everything that was received was published
 	require.GreaterOrEqual(t, len(published), len(syncedPayloads))

@@ -14,9 +14,9 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/sources"
@@ -28,39 +28,23 @@ const (
 	methodDebugSetHead        = "debug_setHead"
 )
 
-func GetChainConfig(ctx context.Context, open client.RPC) (cfg *params.ChainConfig, err error) {
+func GetChainConfig(ctx context.Context, open client.RPC) (cfg *opparams.ChainConfig, err error) {
 	err = open.CallContext(ctx, &cfg, methodDebugChainConfig)
+	if err == nil && cfg == nil {
+		return nil, errors.New("debug_chainConfig returned null")
+	}
 	return
 }
 
-type RPCBlock struct {
-	types.Header
-	Transactions []*types.Transaction `json:"transactions"`
-}
-
-func getBlock(ctx context.Context, client client.RPC, method string, tag string) (*types.Block, error) {
-	var raw json.RawMessage
-	err := client.CallContext(ctx, &raw, method, tag, true)
-	if err != nil {
+func getPayload(ctx context.Context, client client.RPC, tag string) (*eth.ExecutionPayloadEnvelope, error) {
+	var block *sources.RPCBlock
+	if err := client.CallContext(ctx, &block, methodEthGetBlockByNumber, tag, true); err != nil {
 		return nil, err
 	}
-
-	var head *types.Header
-	if err := json.Unmarshal(raw, &head); err != nil {
-		return nil, err
+	if block == nil {
+		return nil, fmt.Errorf("block %s not found", tag)
 	}
-
-	type rpcBlock struct {
-		Hash         common.Hash          `json:"hash"`
-		Transactions []*types.Transaction `json:"transactions"`
-	}
-
-	var body *rpcBlock
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
-	}
-
-	return types.NewBlockWithHeader(head).WithBody(types.Body{Transactions: body.Transactions}), nil
+	return block.ExecutionPayloadEnvelope(false)
 }
 
 func getHeader(ctx context.Context, client client.RPC, method string, tag string) (*types.Header, error) {
@@ -68,6 +52,9 @@ func getHeader(ctx context.Context, client client.RPC, method string, tag string
 	err := client.CallContext(ctx, &header, method, tag, false)
 	if err != nil {
 		return nil, err
+	}
+	if header == nil {
+		return nil, fmt.Errorf("header %s not found", tag)
 	}
 	return header, nil
 }
@@ -81,8 +68,8 @@ func headSafeFinalized(ctx context.Context, client client.RPC) (head, safe, fina
 	return head, safe, fin, err
 }
 
-func headBlockSafeFinalized(ctx context.Context, client client.RPC) (head *types.Block, safe, finalized *types.Header, err error) {
-	head, err = getBlock(ctx, client, methodEthGetBlockByNumber, "latest")
+func headPayloadSafeFinalized(ctx context.Context, client client.RPC) (head *eth.ExecutionPayloadEnvelope, safe, finalized *types.Header, err error) {
+	head, err = getPayload(ctx, client, "latest")
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to get latest: %w", err)
 	}
@@ -310,34 +297,31 @@ type StatusData struct {
 }
 
 func Status(ctx context.Context, client client.RPC) (*StatusData, error) {
-	head, safe, finalized, err := headBlockSafeFinalized(ctx, client)
+	envelope, safe, finalized, err := headPayloadSafeFinalized(ctx, client)
 	if err != nil {
 		return nil, err
 	}
+	head := envelope.ExecutionPayload
 	return &StatusData{
-		Head:      eth.L1BlockRef{Hash: head.Hash(), Number: head.NumberU64(), Time: head.Time(), ParentHash: head.ParentHash()},
+		Head:      head.BlockRef(),
 		Safe:      eth.L1BlockRef{Hash: safe.Hash(), Number: safe.Number.Uint64(), Time: safe.Time, ParentHash: safe.ParentHash},
 		Finalized: eth.L1BlockRef{Hash: finalized.Hash(), Number: finalized.Number.Uint64(), Time: finalized.Time, ParentHash: finalized.ParentHash},
-		Txs:       uint64(len(head.Transactions())),
-		Gas:       head.GasUsed(),
-		StateRoot: head.Root(),
-		BaseFee:   head.BaseFee(),
+		Txs:       uint64(len(head.Transactions)),
+		Gas:       uint64(head.GasUsed),
+		StateRoot: common.Hash(head.StateRoot),
+		BaseFee:   (*uint256.Int)(&head.BaseFeePerGas).ToBig(),
 	}, nil
 }
 
 // Copy takes the forkchoice state of copyFrom, and applies it to copyTo, and inserts the head-block.
 // The destination engine should then start syncing to this new chain if it has peers to do so.
 func Copy(ctx context.Context, copyFrom client.RPC, copyTo *sources.EngineAPIClient) error {
-	copyHead, copySafe, copyFinalized, err := headBlockSafeFinalized(ctx, copyFrom)
-	if err != nil {
-		return err
-	}
-	payloadEnv, err := blockAsPayloadEnv(copyHead, copyTo.EngineVersionProvider())
+	payloadEnv, copySafe, copyFinalized, err := headPayloadSafeFinalized(ctx, copyFrom)
 	if err != nil {
 		return err
 	}
 
-	if err := updateForkchoice(ctx, copyTo, copyHead.ParentHash(), copySafe.Hash(), copyFinalized.Hash()); err != nil {
+	if err := updateForkchoice(ctx, copyTo, payloadEnv.ExecutionPayload.ParentHash, copySafe.Hash(), copyFinalized.Hash()); err != nil {
 		return err
 	}
 	if err := insertBlock(ctx, copyTo, payloadEnv); err != nil {
@@ -352,27 +336,14 @@ func Copy(ctx context.Context, copyFrom client.RPC, copyTo *sources.EngineAPICli
 
 // CopyPayload takes the execution payload at number & applies it via NewPayload to copyTo
 func CopyPayload(ctx context.Context, number uint64, copyFrom client.RPC, copyTo *sources.EngineAPIClient) error {
-	copyHead, err := getBlock(ctx, copyFrom, methodEthGetBlockByNumber, hexutil.EncodeUint64(number))
+	payloadEnv, err := getPayload(ctx, copyFrom, hexutil.EncodeUint64(number))
 	if err != nil {
 		return err
 	}
-	payloadEnv, err := blockAsPayloadEnv(copyHead, copyTo.EngineVersionProvider())
-	if err != nil {
-		return err
+	if got := uint64(payloadEnv.ExecutionPayload.BlockNumber); got != number {
+		return fmt.Errorf("expected block %d, got %d", number, got)
 	}
-	if err := insertBlock(ctx, copyTo, payloadEnv); err != nil {
-		return err
-	}
-	return nil
-}
-
-func blockAsPayloadEnv(block *types.Block, evp sources.EngineVersionProvider) (*eth.ExecutionPayloadEnvelope, error) {
-	var config params.ChainConfig
-	// hack: if we're calling at least FCUV2, get empty withdrawals by setting Canyon before the block time
-	if v := evp.ForkchoiceUpdatedVersion(&eth.PayloadAttributes{Timestamp: hexutil.Uint64(block.Time())}); v != eth.FCUV1 {
-		config.CanyonTime = new(uint64)
-	}
-	return eth.BlockAsPayloadEnv(block, &config)
+	return insertBlock(ctx, copyTo, payloadEnv)
 }
 
 func SetForkchoice(ctx context.Context, client *sources.EngineAPIClient, finalizedNum, safeNum, unsafeNum uint64) error {

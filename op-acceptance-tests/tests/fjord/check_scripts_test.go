@@ -7,8 +7,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -112,7 +114,7 @@ func checkFastLZTransactions(t devtest.T, ctx context.Context, sys *presets.Mini
 
 	for _, tc := range testCases {
 		walletAddr := wallet.Address()
-		var receipt *types.Receipt
+		var receipt *optypes.Receipt
 		var signedTx *types.Transaction
 
 		if len(tc.data) == 0 {
@@ -122,7 +124,7 @@ func checkFastLZTransactions(t devtest.T, ctx context.Context, sys *presets.Mini
 			require.NoError(err)
 			require.NotNil(receipt)
 
-			_, txs, err := l2Client.InfoAndTxsByHash(ctx, receipt.BlockHash)
+			_, txs, err := l2Client.InfoAndUserTxsByHash(ctx, receipt.BlockHash)
 			require.NoError(err)
 
 			for _, tx := range txs {
@@ -161,12 +163,12 @@ func checkFastLZTransactions(t devtest.T, ctx context.Context, sys *presets.Mini
 		gpoFee, err := dsl.ReadGasPriceOracleL1FeeAt(ctx, l2Client, gasPriceOracle, txUnsigned, receipt.BlockHash)
 		require.NoError(err)
 
-		fastLzSize := uint64(types.FlzCompressLen(txUnsigned) + 68)
-		gethGPOFee, err := dsl.CalculateFjordL1Cost(ctx, l2Client, types.RollupCostData{FastLzSize: fastLzSize}, receipt.BlockHash)
+		fastLzSize := uint64(fees.FlzCompressLen(txUnsigned) + 68)
+		gethGPOFee, err := dsl.CalculateFjordL1Cost(ctx, l2Client, fees.RollupCostData{FastLzSize: fastLzSize}, receipt.BlockHash)
 		require.NoError(err)
 		require.Equalf(gethGPOFee.Uint64(), gpoFee.Uint64(), "GPO L1 fee mismatch (expected=%d actual=%d)", gethGPOFee.Uint64(), gpoFee.Uint64())
 
-		expectedFee, err := dsl.CalculateFjordL1Cost(ctx, l2Client, signedTx.RollupCostData(), receipt.BlockHash)
+		expectedFee, err := dsl.CalculateFjordL1Cost(ctx, l2Client, fees.TxRollupCostData(signedTx), receipt.BlockHash)
 		require.NoError(err)
 		require.NotNil(receipt.L1Fee)
 		dsl.ValidateL1FeeMatches(t, expectedFee, receipt.L1Fee)
@@ -175,7 +177,7 @@ func checkFastLZTransactions(t devtest.T, ctx context.Context, sys *presets.Mini
 		require.NoError(err)
 		txLenGPO := len(txUnsigned) + 68
 		flzUpperBound := uint64(txLenGPO + txLenGPO/255 + 16)
-		upperBoundCost, err := dsl.CalculateFjordL1Cost(ctx, l2Client, types.RollupCostData{FastLzSize: flzUpperBound}, receipt.BlockHash)
+		upperBoundCost, err := dsl.CalculateFjordL1Cost(ctx, l2Client, fees.RollupCostData{FastLzSize: flzUpperBound}, receipt.BlockHash)
 		require.NoError(err)
 		require.Equalf(upperBoundCost.Uint64(), upperBound.Uint64(), "GPO L1 upper bound mismatch (expected=%d actual=%d)", upperBoundCost.Uint64(), upperBound.Uint64())
 

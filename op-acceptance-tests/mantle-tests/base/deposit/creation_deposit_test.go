@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
@@ -85,7 +86,7 @@ func TestDepositContractCreationByPortal(gt *testing.T) {
 // TransactionDeposited log, waits for its L2 receipt, and returns it together
 // with the deposit sender address.
 func getL2DepositReceipt(t devtest.T, sys *presets.MantleMinimal, l1Receipt *types.Receipt) (*types.Receipt, common.Address) {
-	var l2DepositTx *types.DepositTx
+	var l2DepositTx *optypes.DepositTx
 	for _, log := range l1Receipt.Logs {
 		if dep, err := derive.UnmarshalDepositLogEvent(log); err == nil {
 			l2DepositTx = dep
@@ -94,7 +95,7 @@ func getL2DepositReceipt(t devtest.T, sys *presets.MantleMinimal, l1Receipt *typ
 	}
 	t.Require().NotNil(l2DepositTx, "could not reconstruct L2 deposit transaction")
 
-	hash := types.NewTx(l2DepositTx).Hash()
+	hash := l2DepositTx.Hash()
 	sequencingWindow := time.Duration(sys.L2Chain.Escape().RollupConfig().SeqWindowSize) * sys.L1EL.EstimateBlockTime()
 	var l2Receipt *types.Receipt
 	t.Require().Eventually(func() bool {

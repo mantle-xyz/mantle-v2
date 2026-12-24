@@ -31,6 +31,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGossipMeshConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		d, lo, hi, lazy int
+		wantErr         string
+	}{
+		{"defaults", DefaultMeshD, DefaultMeshDlo, DefaultMeshDhi, DefaultMeshDlazy, ""},
+		{"large mesh", 24, 20, 30, 8, ""},
+		{"minimum", 6, 3, 6, 6, ""},
+		{"lo above target", 8, 9, 12, 6, "Dlo <= D <= Dhi"},
+		{"hi below target", 8, 6, 7, 6, "Dlo <= D <= Dhi"},
+		{"score above hi", 3, 3, 3, 6, "Dscore"},
+		{"lo equals outbound", 8, 2, 12, 6, "Dout"},
+		{"even half equals outbound", 4, 3, 6, 6, "Dout"},
+		{"odd half equals outbound", 5, 3, 6, 6, "Dout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := TestingConfig(t)
+			cfg.MeshD, cfg.MeshDLo, cfg.MeshDHi, cfg.MeshDLazy = tc.d, tc.lo, tc.hi, tc.lazy
+			if tc.wantErr == "" {
+				require.NoError(t, cfg.Check())
+			} else {
+				require.ErrorContains(t, cfg.Check(), tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestGuardGossipValidator(t *testing.T) {
 	logger := testlog.Logger(t, log.LevelCrit)
 	val := guardGossipValidator(logger, func(ctx context.Context, id peer.ID, message *pubsub.Message) pubsub.ValidationResult {

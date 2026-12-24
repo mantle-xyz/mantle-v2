@@ -1,7 +1,6 @@
 package fusaka
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,16 +9,9 @@ import (
 	"github.com/ethereum-optimism/optimism/op-devstack/sysgo"
 )
 
-// ConfigureDevstackEnvVars sets the appropriate env vars to use a mise-installed geth binary for
-// the L1 EL. This is useful in Osaka acceptance tests since op-geth does not include full Osaka
-// support. This is meant to run before presets.DoMain in a TestMain function. It will log to
-// stdout. ResetDevstackEnvVars should be used to reset the environment variables when TestMain
-// exits.
-//
-// Note that this is a no-op if either [sysgo.DevstackL1ELKindVar] or [sysgo.GethExecPathEnvVar]
-// are set.
-//
-// The returned callback resets any modified environment variables.
+// ConfigureDevstackEnvVars selects the mise-installed L1 geth for Osaka tests
+// unless the runner has already configured a client. Call it before presets.DoMain
+// and defer the returned cleanup.
 func ConfigureDevstackEnvVars() func() {
 	if _, ok := os.LookupEnv(sysgo.DevstackL1ELKindEnvVar); ok {
 		return func() {}
@@ -28,14 +20,12 @@ func ConfigureDevstackEnvVars() func() {
 		return func() {}
 	}
 
-	cmd := exec.Command("mise", "which", "geth")
-	buf := bytes.NewBuffer([]byte{})
-	cmd.Stdout = buf
-	if err := cmd.Run(); err != nil {
+	output, err := exec.Command("mise", "which", "geth").Output()
+	if err != nil {
 		fmt.Printf("Failed to find mise-installed geth: %v\n", err)
 		return func() {}
 	}
-	execPath := strings.TrimSpace(buf.String())
+	execPath := strings.TrimSpace(string(output))
 	fmt.Println("Found mise-installed geth:", execPath)
 	_ = os.Setenv(sysgo.GethExecPathEnvVar, execPath)
 	_ = os.Setenv(sysgo.DevstackL1ELKindEnvVar, "geth")

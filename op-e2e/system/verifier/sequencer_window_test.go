@@ -62,7 +62,7 @@ func TestMissingBatchE2E(t *testing.T) {
 	// Assert that the reconciliation process did an L2 reorg on the sequencer to remove the invalid block
 	ctx2, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	block, err := l2Seq.BlockByNumber(ctx2, receipt.BlockNumber)
+	block, err := l2Seq.HeaderByNumber(ctx2, receipt.BlockNumber)
 	if err != nil {
 		require.Equal(t, "not found", err.Error(), "A not found error indicates the chain must have re-orged back before it")
 	} else {

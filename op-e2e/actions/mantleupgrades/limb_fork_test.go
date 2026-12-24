@@ -93,10 +93,10 @@ func TestLimbActivationAtGenesis(gt *testing.T) {
 	require.Greater(t, l2Status.UnsafeL2.Number, uint64(0), "L2 block number should be greater than 0.")
 
 	// Verify block ExtraData format (Limb version should have 0 bytes)
-	l2Block := seqEngine.L2Chain().GetBlockByNumber(l2Status.UnsafeL2.Number)
+	l2Block := seqEngine.HeaderByNumber(t, l2Status.UnsafeL2.Number)
 	require.NotNil(t, l2Block, "L2 block should not be nil.")
 
-	extraData := l2Block.Extra()
+	extraData := l2Block.Extra
 	require.Equal(t, 0, len(extraData), "ExtraData length for Limb version should be 0 bytes (non-Holocene).")
 
 	logger.Info("ExtraData length for Limb version is correct (0 bytes).")
@@ -190,11 +190,11 @@ func TestLimbLateActivation(gt *testing.T) {
 	sequencer.ActL2EndBlock(t)
 
 	l2Status := sequencer.SyncStatus()
-	l2Block := seqEngine.L2Chain().GetBlockByNumber(l2Status.UnsafeL2.Number)
+	l2Block := seqEngine.HeaderByNumber(t, l2Status.UnsafeL2.Number)
 	require.NotNil(t, l2Block, "L2 block should not be nil.")
 
 	// Verify ExtraData is still 0 bytes (Limb doesn't include Holocene)
-	extraData := l2Block.Extra()
+	extraData := l2Block.Extra
 	require.Equal(t, 0, len(extraData), "ExtraData length for Limb version should be 0 bytes (non-Holocene).")
 
 	logger.Info("Limb fork late activation test passed.")

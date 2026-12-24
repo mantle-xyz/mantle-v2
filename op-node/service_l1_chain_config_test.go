@@ -1,7 +1,6 @@
 package opnode
 
 import (
-	"encoding/json"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -39,57 +38,10 @@ func TestNewL1ChainConfig_CustomDirectAndEmbeddedAndNil(t *testing.T) {
 
 	testChainID := big.NewInt(424242)
 
-	// Build a minimal custom ChainConfig
-	custom := &params.ChainConfig{
-		ChainID:            testChainID,
-		BlobScheduleConfig: &params.BlobScheduleConfig{},
-	}
-
-	customFaulty := &params.ChainConfig{
-		ChainID:            testChainID,
-		BlobScheduleConfig: nil,
-	}
-
-	// Indicative of an L2 chain config
-	// Which is what L3 chains need to provide
-	customOPStack := &params.ChainConfig{
-		ChainID:            testChainID,
-		BlobScheduleConfig: nil,
-		Optimism:           &params.OptimismConfig{},
-	}
-
-	// Prepare temp dir
-	dir := t.TempDir()
-
-	encode := func(path string, cfg any) {
-		f, err := os.Create(path)
-		require.NoError(t, err)
-		enc := json.NewEncoder(f)
-		err = enc.Encode(cfg)
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
-	}
-
-	// Direct JSON file containing a ChainConfig
-	directPath := filepath.Join(dir, "chainconfig.json")
-	encode(directPath, custom)
-
-	directFaultyPath := filepath.Join(dir, "chainconfig_faulty.json")
-	encode(directFaultyPath, customFaulty)
-
-	// Embedded JSON file that contains { "config": <ChainConfig> }
-	embeddedPath := filepath.Join(dir, "genesis_like.json")
-	type wrapper struct {
-		Config *params.ChainConfig `json:"config"`
-	}
-	encode(embeddedPath, wrapper{Config: custom})
-
-	// Embedded JSON file that contains { "config": <ChainConfig> }
-	customOPStackPath := filepath.Join(dir, "optimism_chain.json")
-	encode(customOPStackPath, wrapper{Config: customOPStack})
-
-	// Helper to run the CLI with a given file path
-	runWithPath := func(path string) (*params.ChainConfig, error) {
+	run := func(t *testing.T, raw string) (*params.ChainConfig, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "chain.json")
+		require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
 		app := cli.NewApp()
 		app.Flags = []cli.Flag{nodeflags.L1ChainConfig}
 		var out *params.ChainConfig
@@ -103,19 +55,54 @@ func TestNewL1ChainConfig_CustomDirectAndEmbeddedAndNil(t *testing.T) {
 		return out, err
 	}
 
-	t.Run("custom-direct", func(t *testing.T) {
-		cfg, err := runWithPath(directPath)
-		require.NoError(t, err)
-		require.NotNil(t, cfg)
-		require.Equal(t, custom.ChainID, cfg.ChainID)
+	const prague = `{"target":6,"max":9,"baseFeeUpdateFraction":5007716}`
+	const legacy = `{"chainId":424242,"londonBlock":0,"pragueTime":0,"osakaTime":10,"amsterdamTime":30,"ubtTime":40,"enableUBTAtGenesis":true,
+		"bpo1Time":20,"blobSchedule":{"prague":` + prague + `,"osaka":` + prague + `,
+		"bpo1":{"target":10,"max":15,"baseFeeUpdateFraction":8346193},"amsterdam":` + prague + `,"ubt":` + prague + `}}`
+	formats := func(raw string) []string {
+		return []string{raw, `{"config":` + raw + `,"alloc":{}}`}
+	}
+	t.Run("custom", func(t *testing.T) {
+		for _, raw := range formats(`{"chainId":424242,"blobSchedule":{}}`) {
+			cfg, err := run(t, raw)
+			require.NoError(t, err)
+			require.Equal(t, testChainID, cfg.ChainID)
+			require.NotNil(t, cfg.BlobScheduleConfig)
+		}
 	})
-
-	t.Run("custom-embedded", func(t *testing.T) {
-		cfg, err := runWithPath(embeddedPath)
-		require.NoError(t, err)
-		require.NotNil(t, cfg)
-		require.Equal(t, custom.ChainID, cfg.ChainID)
+	t.Run("legacy", func(t *testing.T) {
+		for _, raw := range formats(legacy) {
+			cfg, err := run(t, raw)
+			require.NoError(t, err)
+			require.Equal(t, params.DefaultPragueBlobConfig, cfg.BlobScheduleConfig.Prague)
+			require.Equal(t, params.DefaultBPO1BlobConfig, cfg.BlobScheduleConfig.BPO1)
+			require.Equal(t, uint64(10), *cfg.OsakaTime)
+			require.Equal(t, uint64(30), *cfg.AmsterdamTime)
+		}
 	})
+	for _, tc := range []struct{ name, raw, wantErr string }{
+		{"missing-id", `{"blobSchedule":{}}`, "missing L1 chain ID"},
+		{"wrong-id", `{"chainId":42,"blobSchedule":{}}`, "chain ID mismatch"},
+		{"missing-schedule", `{"chainId":424242}`, "blob schedule"},
+		{"op-parent", `{"chainId":424242,"optimism":{},"canyonTime":0}`, "OP Stack chain"},
+		{"op-with-schedule", `{"chainId":424242,"optimism":{},"blobSchedule":{}}`, "OP Stack chain"},
+		{"null-optimism", `{"chainId":424242,"optimism":null}`, "OP Stack chain"},
+		{"invalid-ubt-flag", `{"chainId":424242,"blobSchedule":{},"enableUBTAtGenesis":"true"}`, "enableUBTAtGenesis"},
+		{"unknown-field", `{"chainId":424242,"blobSchedule":{},"typo":true}`, `unknown field "typo"`},
+		{"unknown-fork", `{"chainId":424242,"blobSchedule":{"oska":{}}}`, `unknown field "oska"`},
+		{"unknown-parameter", `{"chainId":424242,"blobSchedule":{"ubt":{"typo":1}}}`, `unknown field "typo"`},
+		{"no-prague", `{"chainId":424242,"blobSchedule":{"osaka":` + prague + `}}`, "blobSchedule.osaka"},
+		{"inactive-prague", `{"chainId":424242,"osakaTime":0,"blobSchedule":{"osaka":` + prague + `,"prague":` + prague + `}}`, "Prague to be active"},
+		{"different-osaka", `{"chainId":424242,"blobSchedule":{"prague":` + prague + `,"osaka":{"target":6,"max":9,"baseFeeUpdateFraction":6000000}}}`, "blobSchedule.osaka"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, raw := range formats(tc.raw) {
+				cfg, err := run(t, raw)
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Nil(t, cfg)
+			}
+		})
+	}
 
 	t.Run("nil-chainid-panics", func(t *testing.T) {
 		app := cli.NewApp()
@@ -123,17 +110,5 @@ func TestNewL1ChainConfig_CustomDirectAndEmbeddedAndNil(t *testing.T) {
 		require.Panics(t, func() {
 			_, _ = NewL1ChainConfig(nil, ctx, logger)
 		})
-	})
-
-	t.Run("nil-blob-schedule-config-returns-error", func(t *testing.T) {
-		cfg, err := runWithPath(directFaultyPath)
-		require.Nil(t, cfg)
-		require.Error(t, err)
-	})
-
-	t.Run("nil-blob-schedule-config-returns-no-error-for-l2-chain-config", func(t *testing.T) {
-		cfg, err := runWithPath(customOPStackPath)
-		require.NotNil(t, cfg)
-		require.NoError(t, err)
 	})
 }

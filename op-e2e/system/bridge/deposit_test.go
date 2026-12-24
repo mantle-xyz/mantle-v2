@@ -7,21 +7,20 @@ import (
 	"testing"
 	"time"
 
-	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
-	"github.com/holiman/uint256"
-
-	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
-	"github.com/ethereum-optimism/optimism/op-e2e/system/helpers"
-
-	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
-
-	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum-optimism/optimism/op-core/forks"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
+	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/wait"
+	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
+	"github.com/ethereum-optimism/optimism/op-e2e/system/helpers"
 )
 
 func TestMintOnRevertedDeposit(t *testing.T) {
@@ -41,7 +40,7 @@ func TestMintOnRevertedDeposit(t *testing.T) {
 	fromAddr := opts.From
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-	startBalance, err := l2Verif.BalanceAt(ctx, fromAddr, nil)
+	startBalance, err := helpers.BVMETHBalance(ctx, l2Verif, fromAddr)
 	cancel()
 	require.NoError(t, err)
 
@@ -56,18 +55,18 @@ func TestMintOnRevertedDeposit(t *testing.T) {
 	helpers.SendDepositTx(t, cfg, l1Client, l2Verif, opts, func(l2Opts *helpers.DepositTxOpts) {
 		l2Opts.ToAddr = toAddr
 		// trigger a revert by transferring more than we have available
-		l2Opts.Value = new(big.Int).Mul(common.Big2, startBalance)
+		l2Opts.Value = new(big.Int).Add(new(big.Int).Add(startBalance, mintAmount), common.Big1)
 		l2Opts.ExpectedStatus = types.ReceiptStatusFailed
 	})
 
 	// Confirm balance
 	ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
-	endBalance, err := wait.ForBalanceChange(ctx, l2Verif, fromAddr, startBalance)
+	endBalance, err := helpers.BVMETHBalance(ctx, l2Verif, fromAddr)
 	cancel()
 	require.NoError(t, err)
 
 	ctx, cancel = context.WithTimeout(context.Background(), 1*time.Second)
-	toAddrBalance, err := l2Verif.BalanceAt(ctx, toAddr, nil)
+	toAddrBalance, err := helpers.BVMETHBalance(ctx, l2Verif, toAddr)
 	cancel()
 	require.NoError(t, err)
 
@@ -129,7 +128,7 @@ func TestMintCallToDelegatedAccount(t *testing.T) {
 	op_e2e.InitParallel(t)
 	cfg := e2esys.DefaultSystemConfig(t)
 	cfg.DeployConfig = cfg.DeployConfig.Copy()
-	cfg.DeployConfig.ActivateForkAtGenesis(forks.Isthmus)
+	cfg.DeployConfig.ActivateMantleForkAtGenesis(forks.MantleArsia)
 	delete(cfg.Nodes, "verifier")
 	sys, err := cfg.Start(t)
 	require.NoError(t, err, "Error starting up system")
@@ -143,7 +142,7 @@ func TestMintCallToDelegatedAccount(t *testing.T) {
 	// Simple constructor that is prefixed to the actual contract code
 	// Results in the contract code being returned as the code for the new contract
 	deployData := append(deployPrefix, sstoreContract...)
-	signer := types.NewIsthmusSigner(cfg.L2ChainIDBig())
+	signer := optypes.NewIsthmusSigner(cfg.L2ChainIDBig())
 
 	tx := types.MustSignNewTx(cfg.Secrets.Alice, signer, &types.DynamicFeeTx{
 		ChainID:   cfg.L2ChainIDBig(),
@@ -222,7 +221,7 @@ func TestMintCallToDelegatedAccount(t *testing.T) {
 	require.NoError(t, err)
 	fromAddr := opts.From
 
-	startBalance, err := l2Seq.BalanceAt(ctx, cfg.Secrets.Addresses().Bob, nil)
+	startBalance, err := helpers.BVMETHBalance(ctx, l2Seq, cfg.Secrets.Addresses().Bob)
 	require.NoError(t, err)
 
 	startNonce, err := l2Seq.NonceAt(ctx, fromAddr, nil)
@@ -237,7 +236,7 @@ func TestMintCallToDelegatedAccount(t *testing.T) {
 		l2Opts.Data = []byte{0x42}
 	})
 
-	endBalance, err := wait.ForBalanceChange(ctx, l2Seq, toAddr, startBalance)
+	endBalance, err := helpers.BVMETHBalance(ctx, l2Seq, toAddr)
 	require.NoError(t, err)
 
 	// Bob balance should have increased by the mint amount

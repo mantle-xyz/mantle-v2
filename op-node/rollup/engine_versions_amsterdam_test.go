@@ -11,31 +11,8 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
-// TestMantleEngineAPIVersions_NeverAmsterdam pins the op-node -> op-geth Engine API
-// method-version selection for a Mantle L2 while its L1 is upgraded to Glamsterdam
-// (Amsterdam EL). Phase-1 requirement (design §3-4): the L2 must keep the Limb-era
-// Engine API tuple and must NEVER negotiate the Ethereum Amsterdam tuple.
-//
-// This is the real version-selection test that the existing l2engineversions
-// coverage only approximates via block headers. It exercises the actual selector
-// functions in op-node/rollup/types.go:
-//   - (*Config).ForkchoiceUpdatedVersion  (types.go:721)
-//   - (*Config).NewPayloadVersion         (types.go:741)
-//   - (*Config).GetPayloadVersion         (types.go:753)
-//
-// Discriminating values (Mantle Arsia/Elysium  vs  Ethereum Amsterdam):
-//
-//	ForkchoiceUpdated : Arsia => engine_forkchoiceUpdatedV3 (eth.FCUV3)
-//	                    Amsterdam would be   engine_forkchoiceUpdatedV4 (eth.FCUV4)
-//	NewPayload        : Arsia => engine_newPayloadV4        (eth.NewPayloadV4)
-//	                    Amsterdam would be   engine_newPayloadV5        (eth.NewPayloadV5)
-//	GetPayload        : Arsia => engine_getPayloadV5 (Limb) (eth.GetPayloadV5)
-//	                    Amsterdam would be   engine_getPayloadV6        (eth.GetPayloadV6)
-//
-// If the L2 had adopted an Amsterdam SFI EIP that bumped an engine method, the
-// selector would return the V4/V5/V6 method for these Mantle-fork timestamps and
-// the require.Equal assertions below would FAIL. The require.NotEqual lines make
-// the "never Amsterdam" guard explicit and self-documenting.
+// TestMantleEngineAPIVersions_NeverAmsterdam checks that the L1 Amsterdam
+// upgrade leaves the L2 forkchoiceUpdated, newPayload and getPayload versions unchanged.
 func TestMantleEngineAPIVersions_NeverAmsterdam(t *testing.T) {
 	// Two production-shaped configs: the current L2 rule (Arsia) and the next
 	// scheduled L2 fork (Elysium). Neither may adopt Amsterdam engine methods.

@@ -82,7 +82,8 @@ func testPectraBlobSchedule(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1HeadUnsafe(t)
 
-	cancunBBF1 := eth.CalcBlobFeeCancun(*l1_1.ExcessBlobGas)
+	cancunBBF1, err := eth.CalcBlobFeeCancun(*l1_1.ExcessBlobGas)
+	require.NoError(t, err)
 	pragueBBF1 := eip4844.CalcBlobFee(env.Sd.L1Cfg.Config, l1_1)
 	// Make sure they differ.
 	require.Less(t, pragueBBF1.Uint64(), cancunBBF1.Uint64())
@@ -113,20 +114,21 @@ func testPectraBlobSchedule(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1HeadUnsafe(t)
 
-	cancunBBF2 := eth.CalcBlobFeeCancun(*l1_2.ExcessBlobGas)
+	cancunBBF2, err := eth.CalcBlobFeeCancun(*l1_2.ExcessBlobGas)
+	require.NoError(t, err)
 	pragueBBF2 := eip4844.CalcBlobFee(env.Sd.L1Cfg.Config, l1_2)
 	require.Less(t, pragueBBF2.Uint64(), cancunBBF2.Uint64())
 	bbf2, err := l1Block.BlobBaseFee(opts)
 	require.NoError(t, err)
 	t.Logf("BlobBaseFee2: %v", bbf2)
 	require.Equal(t, pragueBBF2, bbf2)
-	l2UnsafeHead := env.Engine.L2Chain().CurrentHeader()
+	l2UnsafeHead := env.Engine.LatestHeader(t)
 
 	env.BatchAndMine(t)
 	env.Sequencer.ActL1HeadSignal(t)
 	env.Sequencer.ActL2PipelineFull(t)
 
-	l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead := env.Engine.SafeHeader(t)
 	require.Equal(t, eth.HeaderBlockID(l2SafeHead), eth.HeaderBlockID(l2UnsafeHead), "derivation leads to the same block")
 
 	//env.RunFaultProofProgramFromGenesis(t, l2SafeHead.Number.Uint64(), testCfg.CheckResult, testCfg.InputParams...)

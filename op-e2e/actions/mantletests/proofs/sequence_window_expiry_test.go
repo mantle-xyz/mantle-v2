@@ -69,7 +69,7 @@ func runSequenceWindowExpireTest(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	}
 
 	// Ensure the safe head is still 0.
-	l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead := env.Engine.SafeHeader(t)
 	require.EqualValues(t, 0, l2SafeHead.Number.Uint64())
 
 	// Ask the sequencer to derive the deposit-only L2 chain.
@@ -77,7 +77,7 @@ func runSequenceWindowExpireTest(gt *testing.T, testCfg *helpers.TestCfg[any]) {
 	env.Sequencer.ActL2PipelineFull(t)
 
 	// Ensure the safe head advanced forcefully.
-	l2SafeHead = env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead = env.Engine.SafeHeader(t)
 	require.Greater(t, l2SafeHead.Number.Uint64(), uint64(0))
 
 	// Run the FPP on one of the auto-derived blocks.
@@ -117,7 +117,7 @@ func runSequenceWindowExpire_ChannelCloseAfterWindowExpiry_Test(gt *testing.T, t
 	env.Sequencer.ActL2PipelineFull(t)
 
 	// Ensure the safe head is still 0.
-	l2SafeHead := env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead := env.Engine.SafeHeader(t)
 	require.EqualValues(t, 0, l2SafeHead.Number.Uint64())
 
 	// Cache the next frame data before expiring the sequence window, but don't submit it yet.
@@ -175,7 +175,7 @@ func runSequenceWindowExpire_ChannelCloseAfterWindowExpiry_Test(gt *testing.T, t
 	env.Miner.ActL1FinalizeNext(t)
 
 	// Ensure the safe head is still 0.
-	l2SafeHead = env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead = env.Engine.SafeHeader(t)
 	require.EqualValues(t, 0, l2SafeHead.Number.Uint64())
 
 	// Ask the sequencer to derive the deposit-only L2 chain.
@@ -183,7 +183,7 @@ func runSequenceWindowExpire_ChannelCloseAfterWindowExpiry_Test(gt *testing.T, t
 	env.Sequencer.ActL2PipelineFull(t)
 
 	// Ensure the safe head advanced forcefully.
-	l2SafeHead = env.Engine.L2Chain().CurrentSafeBlock()
+	l2SafeHead = env.Engine.SafeHeader(t)
 	require.Greater(t, l2SafeHead.Number.Uint64(), uint64(0))
 
 	// Run the FPP on one of the auto-derived blocks.

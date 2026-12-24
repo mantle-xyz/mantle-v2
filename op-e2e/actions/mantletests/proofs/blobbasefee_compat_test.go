@@ -76,15 +76,12 @@ func runBlobBaseFeeChainIDFreezeTest(networkName string, l1ChainID uint64) func(
 				dp.L1BPO2TimeOffset = ptr(hexutil.Uint64(48))
 				dp.L1BPO3TimeOffset = ptr(hexutil.Uint64(60))
 				dp.L1BPO4TimeOffset = ptr(hexutil.Uint64(72))
-				dp.L1BlobScheduleConfig = &params.BlobScheduleConfig{
-					Cancun: params.DefaultCancunBlobConfig,
-					Prague: params.DefaultPragueBlobConfig,
-					Osaka:  params.DefaultOsakaBlobConfig,
-					BPO1:   params.DefaultBPO1BlobConfig,
-					BPO2:   params.DefaultBPO2BlobConfig,
-					BPO3:   params.DefaultBPO3BlobConfig,
-					BPO4:   params.DefaultBPO4BlobConfig,
-				}
+				schedule := *params.DefaultBlobSchedule
+				schedule.BPO1 = params.DefaultBPO1BlobConfig
+				schedule.BPO2 = params.DefaultBPO2BlobConfig
+				schedule.BPO3 = params.DefaultBPO3BlobConfig
+				schedule.BPO4 = params.DefaultBPO4BlobConfig
+				dp.L1BlobScheduleConfig = &schedule
 				dp.L1GenesisBlockExcessBlobGas = ptr(hexutil.Uint64(1e8))
 			},
 		)
@@ -113,9 +110,7 @@ func runBlobBaseFeeChainIDFreezeTest(networkName string, l1ChainID uint64) func(
 		//      env.Sd.L1Cfg.Config) for the standard EIP-4844 compute path
 		//      used by sepolia / devnet.
 		//
-		// Computed via eth.HeaderBlockInfo(...).BlobBaseFee(cfg) so the
-		// invocation path matches the production sequencer call site
-		// `block.BlobBaseFee(arsiaL1ChainConfig)` in l1_block_info.go.
+		// Use the same header fee calculation as the sequencer.
 		expectedBlobBaseFee := func(l1Origin *types.Header) *big.Int {
 			cfg := eth.MantleArsiaL1ChainConfigByChainID(
 				eth.ChainIDFromBig(new(big.Int).SetUint64(l1ChainID)),
@@ -123,7 +118,9 @@ func runBlobBaseFeeChainIDFreezeTest(networkName string, l1ChainID uint64) func(
 			if cfg == nil {
 				cfg = env.Sd.L1Cfg.Config
 			}
-			return eth.HeaderBlockInfo(l1Origin).BlobBaseFee(cfg)
+			fee, err := eth.HeaderBlobBaseFee(cfg, l1Origin)
+			require.NoError(t, err)
+			return fee
 		}
 
 		cfg := env.Sd.L1Cfg.Config
@@ -327,7 +324,7 @@ func TestLiveNetworkSnapshot_BlobBaseFeeCompat(t *testing.T) {
 			l1Header := &types.Header{
 				Number:        new(big.Int).SetUint64(snap.l1BlockNumber),
 				Time:          snap.l1BlockTime,
-				BaseFee:        big.NewInt(0),
+				BaseFee:       big.NewInt(0),
 				ExcessBlobGas: &excess,
 			}
 

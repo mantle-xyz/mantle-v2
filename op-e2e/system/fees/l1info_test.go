@@ -14,15 +14,14 @@ import (
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/consensus/misc/eip4844"
-	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/stretchr/testify/require"
 )
 
-func L1InfoFromState(ctx context.Context, contract *bindings.L1Block, l2Number *big.Int, ecotone bool) (*derive.L1BlockInfo, error) {
+func L1InfoFromState(ctx context.Context, contract *bindings.L1Block, l2Number *big.Int, ecotone, jovian bool) (*derive.L1BlockInfo, error) {
 	var err error
 	out := &derive.L1BlockInfo{}
 	opts := bind.CallOpts{
@@ -96,6 +95,12 @@ func L1InfoFromState(ctx context.Context, contract *bindings.L1Block, l2Number *
 		out.BlobBaseFee = blobBaseFee
 	}
 
+	if jovian {
+		out.DAFootprintGasScalar, err = contract.DaFootprintGasScalar(&opts)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read DA footprint scalar: %w", err)
+		}
+	}
 	return out, nil
 }
 
@@ -127,16 +132,18 @@ func TestL1InfoContract(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	fillInfoLists := func(start *types.Block, contract *bindings.L1Block, client *ethclient.Client) ([]*derive.L1BlockInfo, []*derive.L1BlockInfo) {
+	fillInfoLists := func(start common.Hash, contract *bindings.L1Block, client *sources.EthClient) ([]*derive.L1BlockInfo, []*derive.L1BlockInfo) {
 		var txList, stateList []*derive.L1BlockInfo
-		for b := start; ; {
-			var infoFromTx *derive.L1BlockInfo
-			infoFromTx, err := derive.L1BlockInfoFromBytes(sys.RollupConfig, b.Time(), b.Transactions()[0].Data())
+		for h := start; ; {
+			b, l1InfoDeposit, err := client.InfoAndFirstDepositByHash(ctx, h)
+			require.NoError(t, err)
+			infoFromTx, err := derive.L1BlockInfoFromBytes(sys.RollupConfig, b.Time(), l1InfoDeposit.Data)
 			require.NoError(t, err)
 			txList = append(txList, infoFromTx)
 
 			ecotone := sys.RollupConfig.IsEcotone(b.Time()) && !sys.RollupConfig.IsEcotoneActivationBlock(b.Time())
-			infoFromState, err := L1InfoFromState(ctx, contract, b.Number(), ecotone)
+			jovian := sys.RollupConfig.IsJovian(b.Time()) && !sys.RollupConfig.IsJovianActivationBlock(b.Time())
+			infoFromState, err := L1InfoFromState(ctx, contract, new(big.Int).SetUint64(b.NumberU64()), ecotone, jovian)
 			require.Nil(t, err)
 			stateList = append(stateList, infoFromState)
 
@@ -144,18 +151,17 @@ func TestL1InfoContract(t *testing.T) {
 			if b.NumberU64() == 1 {
 				return txList, stateList
 			}
-			b, err = client.BlockByHash(ctx, b.ParentHash())
-			require.Nil(t, err)
+			h = b.ParentHash()
 		}
 	}
 
-	l1InfosFromSequencerTransactions, l1InfosFromSequencerState := fillInfoLists(endSeqBlock, seqL1Info, l2Seq)
-	l1InfosFromVerifierTransactions, l1InfosFromVerifierState := fillInfoLists(endVerifBlock, verifL1Info, l2Verif)
+	l1InfosFromSequencerTransactions, l1InfosFromSequencerState := fillInfoLists(endSeqBlock.Hash(), seqL1Info, sys.NodeSourceClient("sequencer"))
+	l1InfosFromVerifierTransactions, l1InfosFromVerifierState := fillInfoLists(endVerifBlock.Hash(), verifL1Info, sys.NodeSourceClient("verifier"))
 
 	l1blocks := make(map[common.Hash]*derive.L1BlockInfo)
 	maxL1Hash := l1InfosFromSequencerTransactions[0].BlockHash
 	for h := maxL1Hash; ; {
-		b, err := l1Client.BlockByHash(ctx, h)
+		b, err := l1Client.BlockByHash(ctx, h) //nolint:forbidigo // L1: origin of the L2 block.
 		require.Nil(t, err)
 
 		l1blocks[h] = &derive.L1BlockInfo{
@@ -181,6 +187,9 @@ func TestL1InfoContract(t *testing.T) {
 			l1blocks[h].L1FeeScalar = sys.RollupConfig.Genesis.SystemConfig.Scalar
 		}
 
+		if sys.RollupConfig.IsJovian(b.Time()) && !sys.RollupConfig.IsJovianActivationBlock(b.Time()) {
+			l1blocks[h].SetDAFootprintGasScalarOrDefault(sys.RollupConfig.Genesis.SystemConfig.DAFootprintGasScalar)
+		}
 		h = b.ParentHash()
 		if b.NumberU64() == 0 {
 			break

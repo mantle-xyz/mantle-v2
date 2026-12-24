@@ -137,12 +137,14 @@ func setupOrchestrator(gt *testing.T, t devtest.T, blocksToSync uint64) (*sysgo.
 	// Fetch the latest block number from the remote L2EL node
 	cl, err := ethclient.DialContext(ctx, config.L2ELEndpoint)
 	require.NoError(err)
-	latestBlock, err := cl.BlockByNumber(ctx, nil)
+	defer cl.Close()
+	latestBlock, err := cl.BlockNumber(ctx)
 	require.NoError(err)
 
-	initial := latestBlock.NumberU64() - 1000
+	require.GreaterOrEqual(latestBlock, uint64(1000), "remote L2 has too few blocks to start sync")
+	initial := latestBlock - 1000
 	target := initial + blocksToSync
-	l.Info("LATEST_BLOCK", "latest_block", latestBlock.NumberU64(), "session_initial_block", initial, "target_block", target)
+	l.Info("LATEST_BLOCK", "latest_block", latestBlock, "session_initial_block", initial, "target_block", target)
 
 	opt := presets.WithExternalEL(config)
 	if L2CLSyncMode == sync.ELSync {

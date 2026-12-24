@@ -64,7 +64,7 @@ func TestBlobFormatSwitchAfterArsia(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -83,7 +83,7 @@ func TestBlobFormatSwitchAfterArsia(gt *testing.T) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	preArsiaL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	preArsiaL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, preArsiaL2Block, uint64(0), "should have created L2 blocks before Arsia")
 	t.Logf("Created %d L2 blocks before Arsia", preArsiaL2Block)
 
@@ -133,7 +133,7 @@ func TestBlobFormatSwitchAfterArsia(gt *testing.T) {
 
 	// Create some new L2 blocks after Arsia
 	sequencer.ActBuildToL1Head(t)
-	postArsiaL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	postArsiaL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, postArsiaL2Block, preArsiaL2Block,
 		"Should have created more L2 blocks after Arsia")
 	t.Logf("Created L2 blocks up to %d after Arsia", postArsiaL2Block)
@@ -248,7 +248,7 @@ func TestBlobFormatSwitchBeforeArsia(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -268,7 +268,7 @@ func TestBlobFormatSwitchBeforeArsia(gt *testing.T) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	preSubmitL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	preSubmitL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, preSubmitL2Block, uint64(0), "should have created L2 blocks before Arsia")
 	t.Logf("Created %d L2 blocks before Arsia", preSubmitL2Block)
 
@@ -314,7 +314,7 @@ func TestBlobFormatSwitchBeforeArsia(gt *testing.T) {
 	// Create more L2 blocks
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
-	newL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	newL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, newL2Block, preSubmitL2Block,
 		"Should have created more L2 blocks")
 	t.Logf("Created L2 blocks up to %d", newL2Block)
@@ -431,7 +431,7 @@ func TestBlobFormatSwitchResetCycle(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -451,7 +451,7 @@ func TestBlobFormatSwitchResetCycle(gt *testing.T) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	baselineL2 := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	baselineL2 := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, baselineL2, uint64(0))
 
 	batcher.ActBufferAll(t)
@@ -482,7 +482,7 @@ func TestBlobFormatSwitchResetCycle(gt *testing.T) {
 	sequencer.ActL1HeadSignal(t)
 	sequencer.ActBuildToL1Head(t)
 
-	postArsiaL2 := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	postArsiaL2 := seqEngine.LatestHeader(t).Number.Uint64()
 	require.Greater(t, postArsiaL2, baselineL2)
 
 	batcher.ActBufferAll(t)

@@ -6,17 +6,15 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	upgradesHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/mantleupgrades/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/blobstore"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ethereum/go-ethereum"
 	gethengine "github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
@@ -197,7 +195,7 @@ func TestBackupUnsafe(gt *testing.T) {
 	require.NoError(t, err)
 
 	rng := rand.New(rand.NewSource(1234))
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -235,8 +233,9 @@ func TestBackupUnsafe(gt *testing.T) {
 	channelOut := newSpanChannelOut(t, *sd)
 
 	for i := uint64(1); i <= sequencer.L2Unsafe().Number; i++ {
-		block, err := l2Cl.BlockByNumber(t.Ctx(), new(big.Int).SetUint64(i))
+		envelope, err := seqEng.SourceClient().PayloadByNumber(t.Ctx(), i)
 		require.NoError(t, err)
+		block := *envelope.ExecutionPayload
 
 		if i == 2 {
 			// B2: Valid block but different from A2 (contains Alice's transaction)
@@ -251,16 +250,16 @@ func TestBackupUnsafe(gt *testing.T) {
 				To:        &dp.Addresses.Bob,
 				Value:     e2eutils.Ether(2),
 			})
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], validTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, validTx)}
 		}
 
 		if i == 3 {
 			// B3: Invalid block (contains random invalid transaction)
 			invalidTx := testutils.RandomTx(rng, big.NewInt(100), signer)
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], invalidTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, invalidTx)}
 		}
 
-		_, err = channelOut.AddBlock(sd.RollupCfg, block)
+		_, err = channelOut.AddBlock(sd.RollupCfg, &block)
 		require.NoError(t, err)
 	}
 
@@ -431,7 +430,7 @@ func TestBackupUnsafeReorgForkChoiceInputError(gt *testing.T) {
 	require.NoError(t, err)
 
 	rng := rand.New(rand.NewSource(1234))
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -466,8 +465,9 @@ func TestBackupUnsafeReorgForkChoiceInputError(gt *testing.T) {
 	channelOut := newSpanChannelOut(t, *sd)
 
 	for i := uint64(1); i <= sequencer.L2Unsafe().Number; i++ {
-		block, err := l2Cl.BlockByNumber(t.Ctx(), new(big.Int).SetUint64(i))
+		envelope, err := seqEng.SourceClient().PayloadByNumber(t.Ctx(), i)
 		require.NoError(t, err)
+		block := *envelope.ExecutionPayload
 
 		if i == 2 {
 			// B2: Valid but different (contains Alice's transaction)
@@ -482,16 +482,16 @@ func TestBackupUnsafeReorgForkChoiceInputError(gt *testing.T) {
 				To:        &dp.Addresses.Bob,
 				Value:     e2eutils.Ether(2),
 			})
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], validTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, validTx)}
 		}
 
 		if i == 3 {
 			// B3: Invalid block
 			invalidTx := testutils.RandomTx(rng, big.NewInt(100), signer)
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], invalidTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, invalidTx)}
 		}
 
-		_, err = channelOut.AddBlock(sd.RollupCfg, block)
+		_, err = channelOut.AddBlock(sd.RollupCfg, &block)
 		require.NoError(t, err)
 	}
 
@@ -607,7 +607,7 @@ func TestBackupUnsafeReorgForkChoiceNotInputError(gt *testing.T) {
 	require.NoError(t, err)
 
 	rng := rand.New(rand.NewSource(1234))
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -642,8 +642,9 @@ func TestBackupUnsafeReorgForkChoiceNotInputError(gt *testing.T) {
 	channelOut := newSpanChannelOut(t, *sd)
 
 	for i := uint64(1); i <= sequencer.L2Unsafe().Number; i++ {
-		block, err := l2Cl.BlockByNumber(t.Ctx(), new(big.Int).SetUint64(i))
+		envelope, err := seqEng.SourceClient().PayloadByNumber(t.Ctx(), i)
 		require.NoError(t, err)
+		block := *envelope.ExecutionPayload
 
 		if i == 2 {
 			// B2: Valid but different (contains Alice's transaction)
@@ -658,16 +659,16 @@ func TestBackupUnsafeReorgForkChoiceNotInputError(gt *testing.T) {
 				To:        &dp.Addresses.Bob,
 				Value:     e2eutils.Ether(2),
 			})
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], validTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, validTx)}
 		}
 
 		if i == 3 {
 			// B3: Invalid block
 			invalidTx := testutils.RandomTx(rng, big.NewInt(100), signer)
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], invalidTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, invalidTx)}
 		}
 
-		_, err = channelOut.AddBlock(sd.RollupCfg, block)
+		_, err = channelOut.AddBlock(sd.RollupCfg, &block)
 		require.NoError(t, err)
 	}
 
@@ -789,276 +790,6 @@ func TestBackupUnsafeReorgForkChoiceNotInputError(gt *testing.T) {
 	// - This is the key difference from Pre-Arsia: deposits-only recovery is irreversible
 }
 
-// builds l2 blocks within the specified range `from` - `to`
-// and performs an EL sync between the sequencer and the verifier,
-// then checks the validity of the payloads within a specified block range.
-func PerformELSyncAndCheckPayloads(t actionsHelpers.Testing, miner *actionsHelpers.L1Miner, seqEng *actionsHelpers.L2Engine, sequencer *actionsHelpers.L2Sequencer, verEng *actionsHelpers.L2Engine, verifier *actionsHelpers.L2Verifier, seqEngCl *sources.EngineClient, from, to uint64) {
-	miner.ActEmptyBlock(t)
-	sequencer.ActL2PipelineFull(t)
-
-	// Build L1 blocks on the sequencer
-	for i := from; i < to; i++ {
-		// Build a L2 block
-		sequencer.ActL2StartBlock(t)
-		sequencer.ActL2EndBlock(t)
-	}
-
-	// Wait longer to peer. This tests flakes or takes a long time when the op-geth instances are not able to peer.
-	verEng.AddPeers(seqEng.Enode())
-
-	// Insert it on the verifier
-	seqHead, err := seqEngCl.PayloadByLabel(t.Ctx(), eth.Unsafe)
-	require.NoError(t, err)
-	// Must check with block which is not genesis
-	startBlockNum := from + 1
-	seqStart, err := seqEngCl.PayloadByNumber(t.Ctx(), startBlockNum)
-	require.NoError(t, err)
-	verifier.ActL2InsertUnsafePayload(seqHead)(t)
-
-	require.Eventually(t,
-		func() bool {
-			return seqEng.PeerCount() > 0 && verEng.PeerCount() > 0
-		},
-		120*time.Second, 1500*time.Millisecond,
-		"Sequencer & Verifier must peer with each other for snap sync to work",
-	)
-
-	// Expect snap sync to download & execute the entire chain
-	// Verify this by checking that the verifier has the correct value for block startBlockNum
-	require.Eventually(t,
-		func() bool {
-			block, err := verifier.Eng.L2BlockRefByNumber(t.Ctx(), startBlockNum)
-			if err != nil {
-				return false
-			}
-			return seqStart.ExecutionPayload.BlockHash == block.Hash
-		},
-		60*time.Second, 1500*time.Millisecond,
-		"verifier did not snap sync",
-	)
-}
-
-// verifies that a specific block number on the L2 engine has the expected label.
-func VerifyBlock(t actionsHelpers.Testing, engine actionsHelpers.L2API, number uint64, label eth.BlockLabel) {
-	id, err := engine.L2BlockRefByLabel(t.Ctx(), label)
-	require.NoError(t, err)
-	require.Equal(t, number, id.Number)
-}
-
-// submits batch at a specified block number
-func BatchSubmitBlock(t actionsHelpers.Testing, miner *actionsHelpers.L1Miner, sequencer *actionsHelpers.L2Sequencer, verifier *actionsHelpers.L2Verifier, batcher *actionsHelpers.L2Batcher, dp *e2eutils.DeployParams, number uint64) {
-	sequencer.ActL2StartBlock(t)
-	sequencer.ActL2EndBlock(t)
-	batcher.ActSubmitAll(t)
-	miner.ActL1StartBlock(number)(t)
-	miner.ActL1IncludeTx(dp.Addresses.Batcher)(t)
-	miner.ActL1EndBlock(t)
-	sequencer.ActL2PipelineFull(t)
-	verifier.ActL2PipelineFull(t)
-}
-
-// TestELSync tests that a verifier will have the EL import the full chain from the sequencer
-// when passed a single unsafe block. op-geth can either snap sync or full sync here.
-/*
-func TestELSync(gt *testing.T) {
-	t := actionsHelpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeMantleDeployParams(t, actionsHelpers.DefaultRollupTestParams())
-	sd := e2eutils.SetupMantleNormal(t, dp, actionsHelpers.DefaultAlloc)
-	log := testlog.Logger(t, log.LevelInfo)
-
-	miner, seqEng, sequencer := actionsHelpers.SetupSequencerTest(t, sd, log)
-	// Enable engine P2P sync
-	verEng, verifier := actionsHelpers.SetupVerifier(t, sd, log, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), &sync.Config{SyncMode: sync.ELSync})
-
-	seqEngCl, err := sources.NewEngineClient(seqEng.RPCClient(), log, nil, sources.EngineClientDefaultConfig(sd.RollupCfg))
-	require.NoError(t, err)
-
-	PerformELSyncAndCheckPayloads(t, miner, seqEng, sequencer, verEng, verifier, seqEngCl, 0, 10)
-}
-*/
-func PrepareELSyncedNode(t actionsHelpers.Testing, miner *actionsHelpers.L1Miner, sequencer *actionsHelpers.L2Sequencer, seqEng *actionsHelpers.L2Engine, verifier *actionsHelpers.L2Verifier, verEng *actionsHelpers.L2Engine, seqEngCl *sources.EngineClient, batcher *actionsHelpers.L2Batcher, dp *e2eutils.DeployParams) {
-	PerformELSyncAndCheckPayloads(t, miner, seqEng, sequencer, verEng, verifier, seqEngCl, 0, 10)
-
-	// Despite downloading the blocks, it has not finished finalizing
-	_, err := verifier.Eng.L2BlockRefByLabel(t.Ctx(), "safe")
-	require.ErrorIs(t, err, ethereum.NotFound)
-
-	// Insert a block on the verifier to end snap sync
-	sequencer.ActL2StartBlock(t)
-	sequencer.ActL2EndBlock(t)
-	seqHead, err := seqEngCl.PayloadByLabel(t.Ctx(), eth.Unsafe)
-	require.NoError(t, err)
-	verifier.ActL2InsertUnsafePayload(seqHead)(t)
-
-	// Check that safe + finalized are there
-	VerifyBlock(t, verifier.Eng, 11, eth.Safe)
-	VerifyBlock(t, verifier.Eng, 11, eth.Finalized)
-
-	// Batch submit everything
-	BatchSubmitBlock(t, miner, sequencer, verifier, batcher, dp, 12)
-
-	// Verify that the batch submitted blocks are there now
-	VerifyBlock(t, sequencer.Eng, 12, eth.Safe)
-	VerifyBlock(t, verifier.Eng, 12, eth.Safe)
-}
-
-// TestELSyncTransitionstoCL tests that a verifier which starts with EL sync can switch back to a proper CL sync.
-// It takes a sequencer & verifier through the following:
-//  1. Build 10 unsafe blocks on the sequencer
-//  2. Snap sync those blocks to the verifier
-//  3. Build & insert 1 unsafe block from the sequencer to the verifier to end snap sync
-//  4. Batch submit everything
-//  5. Build 10 more unsafe blocks on the sequencer
-//  6. Gossip in the highest block to the verifier. **Expect that it does not snap sync**
-//  7. Then gossip the rest of the blocks to the verifier. Once this is complete it should pick up all of the unsafe blocks.
-//     Prior to this PR, the test would fail at this point.
-//  8. Create 1 more block & batch submit everything & assert that the verifier picked up those blocks
-/*
-func TestELSyncTransitionstoCL(gt *testing.T) {
-	t := actionsHelpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeMantleDeployParams(t, actionsHelpers.DefaultRollupTestParams())
-	sd := e2eutils.SetupMantleNormal(t, dp, actionsHelpers.DefaultAlloc)
-	logger := testlog.Logger(t, log.LevelInfo)
-
-	captureLog, captureLogHandler := testlog.CaptureLogger(t, log.LevelInfo)
-
-	miner, seqEng, sequencer := actionsHelpers.SetupSequencerTest(t, sd, logger)
-	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, actionsHelpers.DefaultBatcherCfg(dp), sequencer.RollupClient(), miner.EthClient(), seqEng.EthClient(), seqEng.EngineClient(t, sd.RollupCfg))
-	// Enable engine P2P sync
-	verEng, verifier := actionsHelpers.SetupVerifier(t, sd, captureLog, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), &sync.Config{SyncMode: sync.ELSync})
-
-	seqEngCl, err := sources.NewEngineClient(seqEng.RPCClient(), logger, nil, sources.EngineClientDefaultConfig(sd.RollupCfg))
-	require.NoError(t, err)
-
-	PrepareELSyncedNode(t, miner, sequencer, seqEng, verifier, verEng, seqEngCl, batcher, dp)
-
-	// Build another 10 L1 blocks on the sequencer
-	for i := 0; i < 10; i++ {
-		// Build a L2 block
-		sequencer.ActL2StartBlock(t)
-		sequencer.ActL2EndBlock(t)
-	}
-
-	// Now pass payloads to the derivation pipeline
-	// This is a little hacky that we have to manually switch between InsertBlock
-	// and UnsafeGossipReceive in the tests
-	seqHead, err := seqEngCl.PayloadByLabel(t.Ctx(), eth.Unsafe)
-	require.NoError(t, err)
-	verifier.ActL2UnsafeGossipReceive(seqHead)(t)
-	verifier.ActL2PipelineFull(t)
-	// Verify that the derivation pipeline did not request a sync to the new head. This is the core of the test, but a little fragile.
-	record := captureLogHandler.FindLog(testlog.NewMessageFilter("Forkchoice requested sync to new head"), testlog.NewAttributesFilter("number", "22"))
-	require.Nil(t, record, "The verifier should not request to sync to block number 22 because it is in CL mode, not EL mode at this point.")
-
-	for i := 13; i < 23; i++ {
-		seqHead, err = seqEngCl.PayloadByNumber(t.Ctx(), uint64(i))
-		require.NoError(t, err)
-		verifier.ActL2UnsafeGossipReceive(seqHead)(t)
-	}
-	verifier.ActL2PipelineFull(t)
-
-	// Verify that the unsafe blocks are there now
-	// This was failing prior to PR 9661 because op-node would attempt to immediately insert blocks into the EL inside the engine queue. op-geth
-	// would not be able to fetch the second range of blocks & it would wipe out the unsafe payloads queue because op-node thought that it had a
-	// higher unsafe block but op-geth did not.
-	VerifyBlock(t, verifier.Eng, 22, eth.Unsafe)
-
-	// Create 1 more block & batch submit everything
-	BatchSubmitBlock(t, miner, sequencer, verifier, batcher, dp, 12)
-
-	// Verify that the batch submitted blocks are there now
-	VerifyBlock(t, sequencer.Eng, 23, eth.Safe)
-	VerifyBlock(t, verifier.Eng, 23, eth.Safe)
-}
-
-func TestELSyncTransitionsToCLSyncAfterNodeRestart(gt *testing.T) {
-	t := actionsHelpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeMantleDeployParams(t, actionsHelpers.DefaultRollupTestParams())
-	sd := e2eutils.SetupMantleNormal(t, dp, actionsHelpers.DefaultAlloc)
-	logger := testlog.Logger(t, log.LevelInfo)
-
-	captureLog, captureLogHandler := testlog.CaptureLogger(t, log.LevelInfo)
-
-	miner, seqEng, sequencer := actionsHelpers.SetupSequencerTest(t, sd, logger)
-	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, actionsHelpers.DefaultBatcherCfg(dp), sequencer.RollupClient(), miner.EthClient(), seqEng.EthClient(), seqEng.EngineClient(t, sd.RollupCfg))
-	// Enable engine P2P sync
-	verEng, verifier := actionsHelpers.SetupVerifier(t, sd, captureLog, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), &sync.Config{SyncMode: sync.ELSync})
-
-	seqEngCl, err := sources.NewEngineClient(seqEng.RPCClient(), logger, nil, sources.EngineClientDefaultConfig(sd.RollupCfg))
-	require.NoError(t, err)
-
-	PrepareELSyncedNode(t, miner, sequencer, seqEng, verifier, verEng, seqEngCl, batcher, dp)
-
-	// Create a new verifier which is essentially a new op-node with the sync mode of ELSync and default geth engine kind.
-	verifier = actionsHelpers.NewL2Verifier(t, captureLog, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), altda.Disabled, verifier.Eng, sd.RollupCfg, sd.L1Cfg.Config, sd.DependencySet, &sync.Config{SyncMode: sync.ELSync}, actionsHelpers.DefaultVerifierCfg().SafeHeadListener)
-
-	// Build another 10 L1 blocks on the sequencer
-	for i := 0; i < 10; i++ {
-		// Build a L2 block
-		sequencer.ActL2StartBlock(t)
-		sequencer.ActL2EndBlock(t)
-	}
-
-	// Insert new block to the engine and kick off a CL sync
-	seqHead, err := seqEngCl.PayloadByLabel(t.Ctx(), eth.Unsafe)
-	require.NoError(t, err)
-	verifier.ActL2InsertUnsafePayload(seqHead)(t)
-
-	// Verify that the derivation pipeline did not request a sync to the new head. This is the core of the test, but a little fragile.
-	record := captureLogHandler.FindLog(testlog.NewMessageFilter("Forkchoice requested sync to new head"), testlog.NewAttributesFilter("number", "22"))
-	require.Nil(t, record, "The verifier should not request to sync to block number 22 because it is in CL mode, not EL mode at this point.")
-
-	// Verify that op-node has skipped ELSync and started CL sync because geth has finalized block from ELSync.
-	record = captureLogHandler.FindLog(testlog.NewMessageFilter("Skipping EL sync and going straight to CL sync because there is a finalized block"))
-	require.NotNil(t, record, "The verifier should skip EL Sync at this point.")
-}
-
-func TestForcedELSyncCLAfterNodeRestart(gt *testing.T) {
-	t := actionsHelpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeMantleDeployParams(t, actionsHelpers.DefaultRollupTestParams())
-	sd := e2eutils.SetupMantleNormal(t, dp, actionsHelpers.DefaultAlloc)
-	logger := testlog.Logger(t, log.LevelInfo)
-
-	captureLog, captureLogHandler := testlog.CaptureLogger(t, log.LevelInfo)
-
-	miner, seqEng, sequencer := actionsHelpers.SetupSequencerTest(t, sd, logger)
-	batcher := actionsHelpers.NewL2Batcher(logger, sd.RollupCfg, actionsHelpers.DefaultBatcherCfg(dp), sequencer.RollupClient(), miner.EthClient(), seqEng.EthClient(), seqEng.EngineClient(t, sd.RollupCfg))
-	// Enable engine P2P sync
-	verEng, verifier := actionsHelpers.SetupVerifier(t, sd, captureLog, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), &sync.Config{SyncMode: sync.ELSync})
-
-	seqEngCl, err := sources.NewEngineClient(seqEng.RPCClient(), logger, nil, sources.EngineClientDefaultConfig(sd.RollupCfg))
-	require.NoError(t, err)
-
-	PrepareELSyncedNode(t, miner, sequencer, seqEng, verifier, verEng, seqEngCl, batcher, dp)
-
-	// Create a new verifier which is essentially a new op-node with the sync mode of ELSync and erigon engine kind.
-	verifier2 := actionsHelpers.NewL2Verifier(t, captureLog, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), altda.Disabled, verifier.Eng, sd.RollupCfg, sd.L1Cfg.Config, sd.DependencySet, &sync.Config{SyncMode: sync.ELSync, SupportsPostFinalizationELSync: true}, actionsHelpers.DefaultVerifierCfg().SafeHeadListener)
-
-	// Build another 10 L1 blocks on the sequencer
-	for i := 0; i < 10; i++ {
-		// Build a L2 block
-		sequencer.ActL2StartBlock(t)
-		sequencer.ActL2EndBlock(t)
-	}
-
-	// Insert it on the verifier and kick off EL sync.
-	// Syncing doesn't actually work in test,
-	// but we can validate the engine is starting EL sync through p2p
-	seqHead, err := seqEngCl.PayloadByLabel(t.Ctx(), eth.Unsafe)
-	require.NoError(t, err)
-	verifier2.ActL2InsertUnsafePayload(seqHead)(t)
-
-	// Verify that the derivation pipeline did not request a sync to the new head. This is the core of the test, but a little fragile.
-	record := captureLogHandler.FindLog(testlog.NewMessageFilter("Forkchoice requested sync to new head"), testlog.NewAttributesFilter("number", "22"))
-	require.NotNil(t, record, "The verifier should request to sync to block number 22 in EL mode")
-
-	// Verify that op-node is starting ELSync.
-	record = captureLogHandler.FindLog(testlog.NewMessageFilter("Skipping EL sync and going straight to CL sync because there is a finalized block"))
-	require.Nil(t, record, "The verifier should start EL Sync when l2.engineKind is not geth")
-	record = captureLogHandler.FindLog(testlog.NewMessageFilter("Starting EL sync"))
-	require.NotNil(t, record, "The verifier should start EL Sync when l2.engineKind is not geth")
-}
-*/
 // TestDerivationWithMissingBlobData tests that when L1 cannot provide blob data,
 // the verifier's derivation pipeline stalls and the safe head does not advance.
 // This simulates scenarios like:
@@ -1086,7 +817,7 @@ func TestDerivationWithMissingBlobData(gt *testing.T) {
 		MaxL1TxSize:          128_000,
 		BatcherKey:           dp.Secrets.Batcher,
 		DataAvailabilityType: batcherFlags.BlobsType,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Setup verifier with the same blob store (normal scenario)
 	_, verifier := actionsHelpers.SetupVerifier(t, sd, captureLog, miner.L1Client(t, sd.RollupCfg), miner.BlobStore(), &syncConfig.Config{})
@@ -1200,9 +931,9 @@ func TestInvalidPayloadInSpanBatch(gt *testing.T) {
 	sd := e2eutils.SetupMantleNormal(t, dp, actionsHelpers.DefaultAlloc)
 	log := testlog.Logger(t, log.LevelInfo)
 	_, _, miner, sequencer, seqEng, verifier, _, batcher := actionsHelpers.SetupMantleReorgTestActors(t, dp, sd, log, true)
-	l2Cl := seqEng.EthClient()
+
 	rng := rand.New(rand.NewSource(1234))
-	signer := types.LatestSigner(sd.L2Cfg.Config)
+	signer := types.LatestSignerForChainID(sd.L2Cfg.Config.ChainID)
 
 	sequencer.ActL2PipelineFull(t)
 	verifier.ActL2PipelineFull(t)
@@ -1219,15 +950,16 @@ func TestInvalidPayloadInSpanBatch(gt *testing.T) {
 	sequencer.ActBuildToL1HeadUnsafe(t)
 
 	for i := uint64(1); i <= sequencer.L2Unsafe().Number; i++ {
-		block, err := l2Cl.BlockByNumber(t.Ctx(), new(big.Int).SetUint64(i))
+		envelope, err := seqEng.SourceClient().PayloadByNumber(t.Ctx(), i)
 		require.NoError(t, err)
+		block := *envelope.ExecutionPayload
 		if i == 8 {
 			// Make block A8 as an invalid block
 			invalidTx := testutils.RandomTx(rng, big.NewInt(100), signer)
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], invalidTx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, invalidTx)}
 		}
 		// Add A1 ~ A12 into the channel
-		_, err = channelOut.AddBlock(sd.RollupCfg, block)
+		_, err = channelOut.AddBlock(sd.RollupCfg, &block)
 		require.NoError(t, err)
 	}
 
@@ -1267,16 +999,17 @@ func TestInvalidPayloadInSpanBatch(gt *testing.T) {
 	channelOut = newSpanChannelOut(t, *sd)
 
 	for i := uint64(1); i <= sequencer.L2Unsafe().Number; i++ {
-		block, err := l2Cl.BlockByNumber(t.Ctx(), new(big.Int).SetUint64(i))
+		envelope, err := seqEng.SourceClient().PayloadByNumber(t.Ctx(), i)
 		require.NoError(t, err)
+		block := *envelope.ExecutionPayload
 		if i == 1 {
 			// Create valid TX
 			aliceNonce, err := seqEng.EthClient().PendingNonceAt(t.Ctx(), dp.Addresses.Alice)
 			require.NoError(t, err)
 			data := make([]byte, rand.Intn(100))
-			gas, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, data, nil)
+			gas, err := fees.FloorDataGas(true, data, nil)
 			require.NoError(t, err)
-			baseFee := seqEng.L2Chain().CurrentBlock().BaseFee
+			baseFee := seqEng.LatestHeader(t).BaseFee
 			tx := types.MustSignNewTx(dp.Secrets.Alice, signer, &types.DynamicFeeTx{
 				ChainID:   sd.L2Cfg.Config.ChainID,
 				Nonce:     aliceNonce,
@@ -1288,10 +1021,10 @@ func TestInvalidPayloadInSpanBatch(gt *testing.T) {
 				Data:      data,
 			})
 			// Create valid new block B1 at the same height as A1
-			block = block.WithBody(types.Body{Transactions: []*types.Transaction{block.Transactions()[0], tx}})
+			block.Transactions = []eth.Data{block.Transactions[0], actionsHelpers.EncodeTx(t, tx)}
 		}
 		// Add B1, A2 ~ A12 into the channel
-		_, err = channelOut.AddBlock(sd.RollupCfg, block)
+		_, err = channelOut.AddBlock(sd.RollupCfg, &block)
 		require.NoError(t, err)
 	}
 

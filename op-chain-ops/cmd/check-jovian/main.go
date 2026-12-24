@@ -7,20 +7,25 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/urfave/cli/v2"
 
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
-	"github.com/ethereum-optimism/optimism/op-e2e/bindings"
+	"github.com/ethereum-optimism/optimism/op-e2e/mantlebindings"
 	op_service "github.com/ethereum-optimism/optimism/op-service"
 	"github.com/ethereum-optimism/optimism/op-service/cliapp"
+	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum-optimism/optimism/op-service/ctxinterrupt"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	oplog "github.com/ethereum-optimism/optimism/op-service/log"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr/metrics"
 )
@@ -28,8 +33,8 @@ import (
 func main() {
 	app := cli.NewApp()
 	app.Name = "check-jovian"
-	app.Usage = "Check Jovian upgrade results."
-	app.Description = "Check Jovian upgrade results."
+	app.Usage = "Check the Mantle Arsia upgrade."
+	app.Description = "Check the Mantle Arsia upgrade."
 	app.Action = func(c *cli.Context) error {
 		return errors.New("see sub-commands")
 	}
@@ -58,6 +63,7 @@ func main() {
 type actionEnv struct {
 	log        log.Logger
 	l2         *ethclient.Client
+	l2Source   *sources.EthClient
 	l2endpoint string
 	secretKey  string
 }
@@ -106,6 +112,13 @@ func makeCommandAction(fn CheckAction) func(c *cli.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed to dial L2 RPC: %w", err)
 		}
+		defer l2Cl.Close()
+		// Full L2 payloads may exceed the default RPC timeout.
+		rpcClient := client.NewBaseRPCClient(l2Cl.Client(), client.WithCallTimeout(time.Minute))
+		l2Source, err := sources.NewEthClient(rpcClient, logger, nil, sources.DefaultEthClientConfig(10))
+		if err != nil {
+			return fmt.Errorf("create L2 source client: %w", err)
+		}
 		secretKey := c.String(SecretKeyFlag.Name)
 		if secretKey != "" {
 			// Normalize possible 0x prefix
@@ -114,6 +127,7 @@ func makeCommandAction(fn CheckAction) func(c *cli.Context) error {
 		if err := fn(c.Context, &actionEnv{
 			log:        logger,
 			l2:         l2Cl,
+			l2Source:   l2Source,
 			l2endpoint: c.String(EndpointL2.Name),
 			secretKey:  secretKey,
 		}); err != nil {
@@ -123,47 +137,47 @@ func makeCommandAction(fn CheckAction) func(c *cli.Context) error {
 	}
 }
 
-// checkGPO checks that GasPriceOracle.isJovian returns true
+// checkGPO checks that GasPriceOracle.isArsia returns true
 func checkGPO(ctx context.Context, env *actionEnv) error {
-	cl, err := bindings.NewGasPriceOracle(predeploys.GasPriceOracleAddr, env.l2)
+	cl, err := mantlebindings.NewGasPriceOracleCaller(predeploys.GasPriceOracleAddr, env.l2)
 	if err != nil {
 		return fmt.Errorf("failed to create bindings around GasPriceOracle contract: %w", err)
 	}
-	isJovian, err := cl.IsJovian(nil)
+	isArsia, err := cl.IsArsia(&bind.CallOpts{Context: ctx})
 	if err != nil {
-		return fmt.Errorf("failed to get jovian status: %w", err)
+		return fmt.Errorf("failed to get Arsia status: %w", err)
 	}
-	if !isJovian {
-		return fmt.Errorf("GPO is not set to jovian")
+	if !isArsia {
+		return fmt.Errorf("GPO is not set to Arsia")
 	}
-	env.log.Info("GasPriceOracle test: success", "isJovian", isJovian)
+	env.log.Info("GasPriceOracle test: success", "isArsia", isArsia)
 	return nil
 }
 
 // checkL1Block checks that L1Block.DAFootprintGasScalar returns a number
 func checkL1Block(ctx context.Context, env *actionEnv) error {
-	cl, err := bindings.NewL1Block(predeploys.L1BlockAddr, env.l2)
+	cl, err := mantlebindings.NewL1BlockCaller(predeploys.L1BlockAddr, env.l2)
 	if err != nil {
 		return fmt.Errorf("failed to create bindings around L1Block contract: %w", err)
 	}
-	daFootprintGasScalar, err := cl.DaFootprintGasScalar(nil)
+	daFootprintGasScalar, err := cl.DaFootprintGasScalar(&bind.CallOpts{Context: ctx})
 	if err != nil {
 		return fmt.Errorf("failed to get DA footprint gas scalar from L1Block contract: %w", err)
 	}
 	if daFootprintGasScalar == 0 {
-		return fmt.Errorf("DA footprint gas scalar is set to 0 in L1Block contract, which should not be possible with Jovian.")
+		return fmt.Errorf("DA footprint gas scalar is set to 0 in L1Block contract, which should not be possible with Arsia")
 	}
 	env.log.Info("L1Block test: success", "daFootprintGasScalar", daFootprintGasScalar)
 	return nil
 }
 
-// checkBlock checks that a block for correct use of a the blobgasused field. It can be inconclusive if
+// checkBlock checks that a block uses the blobGasUsed field correctly. It can be inconclusive if
 // there are no user transactions in the block.
 // If a secret key is provided, it will attempt to send a tx-to-self on L2, wait for it to be mined,
 // then use the block containing that tx as the block to check.
 func checkBlock(ctx context.Context, env *actionEnv) error {
 	var err error
-	var latest *types.Block
+	var latest *eth.ExecutionPayloadEnvelope
 
 	// If a secret key was provided, attempt to send a tx-to-self and wait for it to be mined.
 	if env.secretKey != "" {
@@ -189,51 +203,43 @@ func checkBlock(ctx context.Context, env *actionEnv) error {
 			return fmt.Errorf("tx mined receipt was nil")
 		}
 
-		env.log.Info("tx mined", "txHash", receipt.TxHash.Hex(), "blockNumber", receipt.BlockNumber.Uint64(), "blobGasUsed", receipt.BlobGasUsed)
+		env.log.Info("tx mined", "txHash", receipt.TxHash.Hex(), "blockNumber", receipt.BlockNumber, "blobGasUsed", receipt.BlobGasUsed)
 
 		if receipt.BlobGasUsed == 0 {
-			return fmt.Errorf("receipt.BlobGasUsed was zero (required with Jovian)")
+			return fmt.Errorf("receipt.BlobGasUsed was zero (required with Arsia)")
 		}
 
 		// Fetch the block that contained the receipt
-		blk, err := env.l2.BlockByNumber(ctx, receipt.BlockNumber)
+		latest, err = env.l2Source.PayloadByHash(ctx, receipt.BlockHash)
 		if err != nil {
 			return fmt.Errorf("failed to fetch block containing tx: %w", err)
 		}
-		latest = blk
 	} else {
-		latest, err = env.l2.BlockByNumber(ctx, nil)
+		latest, err = env.l2Source.PayloadByLabel(ctx, eth.Unsafe)
 		if err != nil {
 			return fmt.Errorf("failed to get latest block: %w", err)
 		}
 	}
 
-	bguPtr := latest.BlobGasUsed()
-	if bguPtr == nil {
-		return fmt.Errorf("block %d has nil BlobGasUsed field", latest.Number())
-	}
-	bgu := *bguPtr
+	return verifyFootprint(env.log, latest.ExecutionPayload)
+}
 
-	txs := latest.Body().Transactions
-	switch len(txs) {
-	case 0:
-		return fmt.Errorf("block %d has no transactions at all", latest.Number())
-	case 1:
-		env.log.Warn("Block has no user txs - inconclusive for Jovian activation",
-			"blockNumber", latest.Number(),
-			"note", "Zero could indicate an empty block or pre-Jovian state")
-	default:
-		expectedDAFootprint, err := types.CalcDAFootprint(txs)
-		if err != nil {
-			return fmt.Errorf("failed to calculate DA footprint for block %d: %w", latest.Number(), err)
-		}
-		if expectedDAFootprint != bgu {
-			return fmt.Errorf("expected DA footprint %d stored in header.blobGasUsed but got %d", expectedDAFootprint, bgu)
-		}
-		env.log.Info("Block header test: success - non-zero BlobGasUsed is hard evidence of Jovian being active",
-			"blockNumber", latest.Number,
-			"blobGasUsed", bgu,
-			"expectedDAFootprint", expectedDAFootprint)
+func verifyFootprint(logger log.Logger, payload *eth.ExecutionPayload) error {
+	if payload.BlobGasUsed == nil {
+		return fmt.Errorf("block %d has nil BlobGasUsed field", payload.BlockNumber)
+	}
+	expected, err := fees.CalcDAFootprint(payload.Transactions)
+	if err != nil {
+		return fmt.Errorf("failed to calculate DA footprint for block %d: %w", payload.BlockNumber, err)
+	}
+	actual := uint64(*payload.BlobGasUsed)
+	if expected != actual {
+		return fmt.Errorf("expected DA footprint %d stored in header.blobGasUsed but got %d", expected, actual)
+	}
+	if actual == 0 {
+		logger.Warn("Zero DA footprint is inconclusive for activation", "blockNumber", payload.BlockNumber)
+	} else {
+		logger.Info("Block DA footprint matches", "blockNumber", payload.BlockNumber, "blobGasUsed", actual)
 	}
 	return nil
 }
@@ -247,12 +253,10 @@ func checkExtraData(ctx context.Context, env *actionEnv) error {
 
 	extra := latest.Extra
 
-	// Validate using op-geth's validation function
 	if err := eip1559.ValidateMinBaseFeeExtraData(extra); err != nil {
 		return fmt.Errorf("invalid extraData format: %w", err)
 	}
 
-	// Decode the validated extra data using op-geth's decode function
 	denominator, elasticity, minBaseFee := eip1559.DecodeMinBaseFeeExtraData(extra)
 
 	env.log.Info("ExtraData format test: success",
@@ -264,9 +268,9 @@ func checkExtraData(ctx context.Context, env *actionEnv) error {
 	return nil
 }
 
-// checkAll runs all Jovian checks
+// checkAll runs all Arsia checks
 func checkAll(ctx context.Context, env *actionEnv) error {
-	env.log.Info("starting Jovian checks")
+	env.log.Info("starting Arsia checks")
 
 	if err := checkGPO(ctx, env); err != nil {
 		return fmt.Errorf("failed: GPO contract error: %w", err)

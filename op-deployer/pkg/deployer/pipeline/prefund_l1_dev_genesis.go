@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"fmt"
+
 	"github.com/holiman/uint256"
 
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
@@ -20,8 +22,14 @@ func PrefundL1DevGenesis(env *Env, intent *state.Intent, st *state.State) error 
 		lgr.Warn("Not prefunding any L1 dev accounts. L1 dev genesis may not be usable.")
 		return nil
 	}
+	if env.Genesis == nil {
+		return fmt.Errorf("missing L1 genesis state")
+	}
 	for addr, amount := range prefundMap {
-		env.L1ScriptHost.SetBalance(addr, (*uint256.Int)(amount))
+		if amount == nil {
+			return fmt.Errorf("missing L1 prefund amount for %s", addr)
+		}
+		env.Genesis.SetBalance(addr, (*uint256.Int)(amount).ToBig())
 	}
 	lgr.Info("Prefunded dev accounts on L1", "accounts", len(prefundMap))
 	return nil

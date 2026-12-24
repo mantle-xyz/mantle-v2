@@ -12,7 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// EIP-3529 storage-clear refund (op-geth params/protocol_params.go:88):
+// EIP-3529 storage-clear refund
 //
 //	SstoreClearsScheduleRefundEIP3529 = SstoreResetGasEIP2200(5000) -
 //	    ColdSloadCostEIP2929(2100) + TxAccessListStorageKeyGas(1900) = 4800

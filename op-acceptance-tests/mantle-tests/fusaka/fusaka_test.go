@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-acceptance-tests/tests/interop/loadtest"
+	"github.com/ethereum-optimism/optimism/op-acceptance-tests/tests/loadtest"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -65,11 +65,11 @@ func TestBlobBaseFeeIsCorrectAfterBPOFork(gt *testing.T) {
 	t.Log("Waiting for non trivial BPO1 block")
 	l2UnsafeHash, l1BlobBaseFee := waitForNonTrivialBPO1Block(t, sys)
 	t.Log("Non-trivial BPO1 block found")
-	l2Info, l2Txs, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(t.Ctx(), l2UnsafeHash)
+	l2Info, firstDeposit, err := sys.L2EL.Escape().EthClient().InfoAndFirstDepositByHash(t.Ctx(), l2UnsafeHash)
 	t.Require().NoError(err)
 
 	t.Log("Checking the L1 blob base fee in the system deposit tx")
-	blockInfo, err := derive.L1BlockInfoFromBytes(sys.L2Chain.Escape().RollupConfig(), l2Info.Time(), l2Txs[0].Data())
+	blockInfo, err := derive.L1BlockInfoFromBytes(sys.L2Chain.Escape().RollupConfig(), l2Info.Time(), firstDeposit.Data)
 	t.Require().NoError(err)
 	l2BlobBaseFee := blockInfo.BlobBaseFee
 	t.Require().Equal(l1BlobBaseFee, l2BlobBaseFee)
@@ -95,11 +95,11 @@ func TestBlobBaseFeePlumbing(gt *testing.T) {
 	l2UnsafeHash, l1BlobBaseFee := waitForL1BlobBaseFee(t, sys)
 	t.Log("Found block with blob base fee")
 
-	l2Info, l2Txs, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(t.Ctx(), l2UnsafeHash)
+	l2Info, firstDeposit, err := sys.L2EL.Escape().EthClient().InfoAndFirstDepositByHash(t.Ctx(), l2UnsafeHash)
 	t.Require().NoError(err)
 
 	t.Log("Checking the L1 blob base fee in the system deposit tx")
-	blockInfo, err := derive.L1BlockInfoFromBytes(sys.L2Chain.Escape().RollupConfig(), l2Info.Time(), l2Txs[0].Data())
+	blockInfo, err := derive.L1BlockInfoFromBytes(sys.L2Chain.Escape().RollupConfig(), l2Info.Time(), firstDeposit.Data)
 	t.Require().NoError(err)
 	l2BlobBaseFee := blockInfo.BlobBaseFee
 	t.Require().Equal(l1BlobBaseFee, l2BlobBaseFee)
@@ -164,7 +164,8 @@ func waitForL1BlobBaseFee(t devtest.T, sys *presets.MantleMinimal) (common.Hash,
 		}
 		t.Require().NoError(err)
 
-		l1BlobBaseFee := l1Info.BlobBaseFee(l1ChainConfig)
+		l1BlobBaseFee, err := l1Info.BlobBaseFee(l1ChainConfig)
+		t.Require().NoError(err)
 		if l1BlobBaseFee != nil {
 			return l2UnsafeRef.Hash, l1BlobBaseFee
 		}

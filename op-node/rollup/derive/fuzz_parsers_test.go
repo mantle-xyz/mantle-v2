@@ -223,6 +223,7 @@ func FuzzUnmarshallLogEvent(f *testing.F) {
 		isCreation bool
 	}
 	cases := []setup{
+		{mint: 10, value: 1, gasLimit: 100000, isCreation: true, data: "init"},
 		{
 			mint:     100,
 			value:    50,
@@ -234,17 +235,14 @@ func FuzzUnmarshallLogEvent(f *testing.F) {
 	}
 
 	// Set the EVM state up once to fuzz against
-	state, err := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(rawdb.NewMemoryDatabase(), nil), nil))
+	baseState, err := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(rawdb.NewMemoryDatabase(), nil), nil))
 	require.NoError(f, err)
-	state.SetBalance(from, uint256.MustFromBig(BytesToBigInt([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})), tracing.BalanceChangeUnspecified)
+	baseState.SetBalance(from, uint256.MustFromBig(BytesToBigInt([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})), tracing.BalanceChangeUnspecified)
 	_, addr, _, err := runtime.Create(common.FromHex(bindings.OptimismPortalMetaData.Bin), &runtime.Config{
 		Origin:   from,
-		State:    state,
+		State:    baseState,
 		GasLimit: 20_000_000,
 	})
-	require.NoError(f, err)
-
-	_, err = state.Commit(0, false, false)
 	require.NoError(f, err)
 
 	portalContract, err := bindings.NewOptimismPortal(addr, nil)
@@ -255,21 +253,24 @@ func FuzzUnmarshallLogEvent(f *testing.F) {
 		mint := BytesToBigInt(_mint)
 		value := BytesToBigInt(_value)
 
-		// Setup opts
-		opts.Value = mint
-		opts.GasPrice = common.Big2
-		opts.GasLimit = 500_000
-		opts.NoSend = true
-		opts.Nonce = common.Big0
+		// The fixture is never committed or reused for execution. Each input
+		// starts with the deployed contract and its own balances and logs.
+		state := baseState.Copy()
+		txOpts := *opts
+		txOpts.Value = mint
+		txOpts.GasPrice = common.Big2
+		txOpts.GasLimit = 500_000
+		txOpts.NoSend = true
+		txOpts.Nonce = common.Big0
 		// Create the deposit transaction
-		tx, err := portalContract.DepositTransaction(opts, to, value, l2GasLimit, isCreation, data)
+		tx, err := portalContract.DepositTransaction(&txOpts, to, value, l2GasLimit, isCreation, data)
 		require.NoError(t, err)
 
 		cfg := runtime.Config{
 			Origin:   from,
 			Value:    tx.Value(),
 			State:    state,
-			GasLimit: opts.GasLimit,
+			GasLimit: txOpts.GasLimit,
 		}
 
 		_, _, err = runtime.Call(addr, tx.Data(), &cfg)

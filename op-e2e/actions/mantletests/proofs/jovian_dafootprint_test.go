@@ -6,12 +6,15 @@ import (
 	"testing"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	actionsHelpers "github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/mantletests/proofs/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/bindings"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -72,7 +75,7 @@ func Test_ProgramAction_JovianDAFootprint(gt *testing.T) {
 
 		l2Cl := env.Engine.EthClient()
 		chainID := rollupCfg.L2ChainID
-		signer := types.LatestSigner(env.Sd.L2Cfg.Config)
+		signer := types.LatestSignerForChainID(env.Sd.L2Cfg.Config.ChainID)
 
 		// Deterministic nonces from pending state
 		nonce, err := l2Cl.PendingNonceAt(t.Ctx(), env.Dp.Addresses.Alice)
@@ -107,17 +110,15 @@ func Test_ProgramAction_JovianDAFootprint(gt *testing.T) {
 			tx := types.MustSignNewTx(env.Dp.Secrets.Alice, signer, txData)
 
 			// Estimate incremental DA footprint if we include this tx.
-			est := tx.RollupCostData().EstimatedDASize().Uint64() * uint64(effectiveScalar)
+			est := fees.TxRollupCostData(tx).EstimatedDASize().Uint64() * uint64(effectiveScalar)
 			if runningDAFootprint+est > gasLimit {
 				break
 			} else if isLowScalar && runningGas+tx.Gas() > gasLimit {
 				break
 			}
 
-			// Send to txpool then include in the in-progress L2 block.
-			err = l2Cl.SendTransaction(t.Ctx(), tx)
-			require.NoError(t, err)
-			_, err = env.Engine.EngineApi.IncludeTx(tx, env.Dp.Addresses.Alice)
+			// Select directly so the node's pending pool limit does not cap the block.
+			err = env.Engine.IncludeTx(tx, env.Dp.Addresses.Alice)
 			require.NoError(t, err)
 
 			runningDAFootprint += est
@@ -134,24 +135,26 @@ func Test_ProgramAction_JovianDAFootprint(gt *testing.T) {
 		requireL1BlockDAFootprintGasScalarEquals(t, env, effectiveScalar)
 
 		// Inspect the built block and verify header DA footprint and base fee behavior.
-		env.Sequencer.L2Unsafe()
-		blk := env.Engine.L2Chain().GetBlockByHash(env.Sequencer.L2Unsafe().Hash)
-		header := blk.Header()
+		header := env.Engine.HeaderByHash(t, env.Sequencer.L2Unsafe().Hash)
 		require.NotNil(t, header.BlobGasUsed, "blobGasUsed must be set on Jovian blocks")
 		blockDAFootprint := *header.BlobGasUsed
-		receipts := env.Engine.L2Chain().GetReceiptsByHash(header.Hash())
+		envelope, err := env.Engine.SourceClient().PayloadByHash(t.Ctx(), header.Hash())
+		require.NoError(t, err)
+		block := envelope.ExecutionPayload
+		receipts, err := sources.FetchL2BlockReceipts(t.Ctx(), env.Engine.SourceClient().RPC(), block)
+		require.NoError(t, err)
 
 		// Compute expected DA footprint from the actual included txs (skip deposits and system txs)
 		var expectedDAFootprint uint64
-		for i, tx := range blk.Transactions() {
-			if tx.IsDepositTx() {
+		for i, raw := range block.Transactions {
+			if sources.RawTransaction(raw).Type() == optypes.DepositTxType {
 				continue
 			}
 			recScalar := receipts[i].DAFootprintGasScalar
 			require.NotNil(t, recScalar, "nil receipt DA footprint gas scalar")
 			require.EqualValues(t, effectiveScalar, *recScalar, "DA footprint gas scalar mismatch in receipt")
 
-			txDAFootprint := tx.RollupCostData().EstimatedDASize().Uint64() * uint64(effectiveScalar)
+			txDAFootprint := fees.NewRollupCostData(raw).EstimatedDASize().Uint64() * uint64(effectiveScalar)
 			require.Equal(t, txDAFootprint, receipts[i].BlobGasUsed, "tx DA footprint mismatch with receipt")
 			expectedDAFootprint += txDAFootprint
 		}
@@ -165,7 +168,7 @@ func Test_ProgramAction_JovianDAFootprint(gt *testing.T) {
 
 		// Verify base fee update uses DA footprint against the gas target
 		gasTarget := gasLimit / rollupCfg.ChainOpConfig.EIP1559Elasticity
-		parentBaseFee := blk.BaseFee()
+		parentBaseFee := header.BaseFee
 		delta := new(big.Int).SetUint64(blockDAFootprint - gasTarget) // safe: we aim for > gasTarget
 		if isLowScalar {
 			delta = new(big.Int).SetUint64(header.GasUsed - gasTarget)
@@ -180,8 +183,8 @@ func Test_ProgramAction_JovianDAFootprint(gt *testing.T) {
 
 		// Build the next block and compare base fee
 		env.Sequencer.ActL2EmptyBlock(t)
-		next := env.Engine.L2Chain().GetBlockByHash(env.Sequencer.L2Unsafe().Hash)
-		require.Equal(t, expectedNextBaseFee, next.BaseFee(), "next block base fee incorrect")
+		next := env.Engine.HeaderByHash(t, env.Sequencer.L2Unsafe().Hash)
+		require.Equal(t, expectedNextBaseFee, next.BaseFee, "next block base fee incorrect")
 	}
 
 	run := func(gt *testing.T, testCfg *helpers.TestCfg[helpers.DeployConfigOverride]) {

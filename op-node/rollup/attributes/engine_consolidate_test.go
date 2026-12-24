@@ -5,24 +5,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
 	"github.com/ethereum-optimism/optimism/op-core/forks"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 )
 
-var defaultOpConfig = &params.OptimismConfig{
+var defaultOpConfig = &opparams.OptimismConfig{
 	EIP1559Elasticity:        6,
 	EIP1559Denominator:       50,
 	EIP1559DenominatorCanyon: ptr(uint64(250)),
@@ -644,12 +645,11 @@ func TestCheckEIP1559ParamsMatch(t *testing.T) {
 }
 
 func TestGetMissingTxnHashes(t *testing.T) {
-	depositTxs := make([]*types.Transaction, 5)
+	depositTxs := make([]*optypes.DepositTx, 5)
 
 	for i := 0; i < len(depositTxs); i++ {
 		rng := rand.New(rand.NewSource(1234 + int64(i)))
-		safeDeposit := testutils.GenerateDeposit(testutils.RandomHash(rng), rng)
-		depositTxs[i] = types.NewTx(safeDeposit)
+		depositTxs[i] = testutils.GenerateDeposit(testutils.RandomHash(rng), rng)
 	}
 
 	tests := []struct {
@@ -759,7 +759,7 @@ func TestGetMissingTxnHashes(t *testing.T) {
 	}
 }
 
-func depositTxToBytes(t *testing.T, tx *types.Transaction) hexutil.Bytes {
+func depositTxToBytes(t *testing.T, tx *optypes.DepositTx) hexutil.Bytes {
 	txBytes, err := tx.MarshalBinary()
 	require.NoError(t, err)
 

@@ -64,7 +64,7 @@ func TestGasPriceOracleFeeUpdates(t *testing.T) {
 	receipt, err := wait.ForReceiptOK(ctx, l1Client, tx.Hash())
 	require.NoError(t, err, "Waiting for sysconfig set gas config update tx")
 
-	_, err = geth.WaitForL1OriginOnL2(sys.RollupConfig, receipt.BlockNumber.Uint64(), l2Seq, txTimeoutDuration)
+	_, err = geth.WaitForL1OriginOnL2(sys.RollupConfig, receipt.BlockNumber.Uint64(), sys.NodeSourceClient("sequencer"), txTimeoutDuration)
 	require.NoError(t, err, "waiting for L2 block to include the sysconfig update")
 
 	baseFeeScalar, err := gpoContract.BaseFeeScalar(&bind.CallOpts{})
@@ -89,7 +89,7 @@ func TestGasPriceOracleFeeUpdates(t *testing.T) {
 	receipt, err = wait.ForReceiptOK(ctx, l1Client, tx.Hash())
 	require.NoError(t, err, "Waiting for sysconfig set gas config update tx")
 
-	_, err = geth.WaitForL1OriginOnL2(sys.RollupConfig, receipt.BlockNumber.Uint64(), l2Seq, txTimeoutDuration)
+	_, err = geth.WaitForL1OriginOnL2(sys.RollupConfig, receipt.BlockNumber.Uint64(), sys.NodeSourceClient("sequencer"), txTimeoutDuration)
 	require.NoError(t, err, "waiting for L2 block to include the sysconfig update")
 
 	baseFeeScalar, err = gpoContract.BaseFeeScalar(&bind.CallOpts{})

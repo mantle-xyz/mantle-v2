@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-acceptance-tests/mantle-tests/elysium/internal/testhelpers"
+	"github.com/ethereum-optimism/optimism/op-core/fees"
 	opforks "github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/presets"
@@ -14,9 +15,7 @@ import (
 	suptypes "github.com/ethereum-optimism/optimism/op-supervisor/supervisor/types"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/params"
 )
 
 // TestBatcher_CalldataCost_After7976 verifies the calldata DA path across the Amsterdam
@@ -123,24 +122,18 @@ func TestBatcher_CalldataCost_After7976(gt *testing.T) {
 	require.Equalf(gethtypes.ReceiptStatusSuccessful, batchReceipt.Status,
 		"batcher CALLDATA inbox tx on L1 #%d must be mined successfully under the raised EIP-7976 floor", batchL1Block)
 
-	// 5) The batcher must reserve at least the Amsterdam (EIP-7976) floor it computes for this
-	//    calldata. This is deliberately a SAME-LIBRARY check: op-batcher and this test both link
-	//    the pinned Mantle op-geth (go.mod replace), so floorAmsterdam recomputes exactly what
-	//    driver.go handed to the txmgr, and no property of the separate L1 build can perturb it.
-	//    GreaterOrEqual rather than Equal because a fee-bumped resubmission legitimately lands
-	//    above the floor (txmgr keeps max(tx.Gas(), re-estimate)).
-	floorAmsterdam, err := core.FloorDataGas(params.Rules{IsAmsterdam: true}, batchTx.Data(), batchTx.AccessList())
+	// 5) Recompute the batcher's floor with op-core/fees. A fee bump can
+	// raise the gas limit above the initial reservation.
+	floorAmsterdam, err := fees.FloorDataGas(true, batchTx.Data(), batchTx.AccessList())
 	require.NoError(err, "compute Amsterdam (EIP-7976) floor for the batcher tx")
-	floorPre, err := core.FloorDataGas(params.Rules{}, batchTx.Data(), batchTx.AccessList())
+	floorPre, err := fees.FloorDataGas(false, batchTx.Data(), batchTx.AccessList())
 	require.NoError(err, "compute pre-Amsterdam (EIP-7623) floor for the batcher tx")
 	require.GreaterOrEqualf(batchTx.Gas(), floorAmsterdam,
 		"batcher committed gas limit %d must cover the EIP-7976 floor %d it computes for this %d-byte calldata submission",
 		batchTx.Gas(), floorAmsterdam, len(batchTx.Data()))
 
-	// 6) The live L1 estimate, for diagnosis only — NOT asserted. batchTx.Gas() >= l1Estimate
-	//    would measure a base-cost divergence between the two geth builds (the L1's EIP-2780
-	//    12000 floor vs the pinned op-geth's 21000 anchor), not anything about the batcher, and
-	//    the margin flips with calldata size — so it is logged rather than checked.
+	// 6) Log the live L1 estimate separately. The devnet L1 and the batcher
+	// can use different base costs for the calldata floor.
 	sender, err := gethtypes.Sender(gethtypes.LatestSignerForChainID(batchTx.ChainId()), batchTx)
 	require.NoError(err, "recover the batcher tx sender")
 	l1Estimate, err := l1Eth.EstimateGas(ctx, ethereum.CallMsg{

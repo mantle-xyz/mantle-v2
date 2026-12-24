@@ -5,6 +5,7 @@ pragma solidity 0.8.15;
 import { EIP1967Helper } from "test/mocks/EIP1967Helper.sol";
 
 // Scripts
+import { DeployState } from "scripts/libraries/DeployState.sol";
 import { Script } from "forge-std/Script.sol";
 import { OutputMode, OutputModeUtils, MantleFork, MantleForkUtils } from "scripts/libraries/Config.sol";
 import { SetPreinstalls } from "scripts/SetPreinstalls.s.sol";
@@ -95,6 +96,17 @@ contract L2Genesis is Script {
         0x40Fc963A729c542424cD800349a7E4Ecc4896624, // 28
         0x9DCCe783B6464611f38631e6C851bf441907c710 // 29
     ];
+
+    /// @notice Entrypoint of op-deployer: runs on ABI-encoded input and dumps the state.
+    function runWithBytes(bytes memory _input) public returns (bytes memory) {
+        // Offline, forge starts the sender at nonce 1. The loaded state resets it, which matters
+        // when the sender is also the proxy admin owner, whose nonce decides where setEAS() and
+        // setGovernanceToken() create the contracts whose code they copy.
+        DeployState.load();
+        run(abi.decode(_input, (Input)));
+        DeployState.dump(msg.sender);
+        return "";
+    }
 
     /// @notice Main entry point for L2 genesis generation.
     function run(Input memory _input) public {

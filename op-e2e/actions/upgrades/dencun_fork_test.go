@@ -1,15 +1,17 @@
 package upgrades
 
 import (
-	"context"
 	"testing"
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-e2e/actions/helpers"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils"
-	transactions "github.com/ethereum-optimism/optimism/op-e2e/e2eutils/transactions"
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/engineapi/test"
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/transactions"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -135,22 +137,22 @@ func TestDencunL2ForkAfterGenesis(gt *testing.T) {
 	verifier.ActL2PipelineFull(t)
 
 	// Genesis block is pre-ecotone
-	verifyPreEcotoneBlock(gt, engine.L2Chain().CurrentBlock())
+	verifyPreEcotoneBlock(gt, engine.LatestHeader(t))
 
 	// Block before fork block
 	sequencer.ActL2StartBlock(t)
 	sequencer.ActL2EndBlock(t)
-	verifyPreEcotoneBlock(gt, engine.L2Chain().CurrentBlock())
+	verifyPreEcotoneBlock(gt, engine.LatestHeader(t))
 
 	// Fork block is ecotone
 	sequencer.ActL2StartBlock(t)
 	sequencer.ActL2EndBlock(t)
-	verifyEcotoneBlock(gt, engine.L2Chain().CurrentBlock())
+	verifyEcotoneBlock(gt, engine.LatestHeader(t))
 
 	// Blocks post fork have Ecotone properties
 	sequencer.ActL2StartBlock(t)
 	sequencer.ActL2EndBlock(t)
-	verifyEcotoneBlock(gt, engine.L2Chain().CurrentBlock())
+	verifyEcotoneBlock(gt, engine.LatestHeader(t))
 }
 
 func TestDencunL2ForkAtGenesis(gt *testing.T) {
@@ -167,12 +169,12 @@ func TestDencunL2ForkAtGenesis(gt *testing.T) {
 	verifier.ActL2PipelineFull(t)
 
 	// Genesis block has ecotone properties
-	verifyEcotoneBlock(gt, engine.L2Chain().CurrentBlock())
+	verifyEcotoneBlock(gt, engine.LatestHeader(t))
 
 	// Blocks post fork have Ecotone properties
 	sequencer.ActL2StartBlock(t)
 	sequencer.ActL2EndBlock(t)
-	verifyEcotoneBlock(gt, engine.L2Chain().CurrentBlock())
+	verifyEcotoneBlock(gt, engine.LatestHeader(t))
 }
 
 func aliceSimpleBlobTx(t helpers.Testing, dp *e2eutils.DeployParams) *types.Transaction {
@@ -185,52 +187,36 @@ func aliceSimpleBlobTx(t helpers.Testing, dp *e2eutils.DeployParams) *types.Tran
 	return tx
 }
 
-func newEngine(t helpers.Testing, sd *e2eutils.SetupData, log log.Logger) *helpers.L2Engine {
-	jwtPath := e2eutils.WriteDefaultJWT(t)
-	return helpers.NewL2Engine(t, log, sd.L2Cfg, jwtPath)
-}
-
-// TestDencunBlobTxRPC tries to send a Blob tx to the L2 engine via RPC, it should not be accepted.
+// TestDencunBlobTxRPC checks the public transaction pool on Mantle.
 func TestDencunBlobTxRPC(gt *testing.T) {
 	t := helpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeDeployParams(t, helpers.DefaultRollupTestParams())
-
-	sd := e2eutils.Setup(t, dp, helpers.DefaultAlloc)
-	log := testlog.Logger(t, log.LevelDebug)
-	engine := newEngine(t, sd, log)
-	cl := engine.EthClient()
-	tx := aliceSimpleBlobTx(t, dp)
-	err := cl.SendTransaction(context.Background(), tx)
-	require.ErrorContains(t, err, "transaction type not supported")
+	dp := e2eutils.MakeMantleDeployParams(t, helpers.DefaultRollupTestParams())
+	sd := e2eutils.SetupMantleNormal(t, dp, helpers.DefaultAlloc)
+	engine := helpers.NewL2Engine(t, testlog.Logger(t, log.LevelWarn), sd.L2Cfg, e2eutils.WriteDefaultJWT(t))
+	err := engine.EthClient().SendTransaction(t.Ctx(), aliceSimpleBlobTx(t, dp))
+	require.ErrorContains(t, err, "failed to decode signed transaction")
 }
 
-// TestDencunBlobTxInTxPool tries to insert a blob tx directly into the tx pool, it should not be accepted.
-func TestDencunBlobTxInTxPool(gt *testing.T) {
-	t := helpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeDeployParams(t, helpers.DefaultRollupTestParams())
-
-	sd := e2eutils.Setup(t, dp, helpers.DefaultAlloc)
-	log := testlog.Logger(t, log.LevelDebug)
-	engine := newEngine(t, sd, log)
-	tx := aliceSimpleBlobTx(t, dp)
-	errs := engine.Eth.TxPool().Add([]*types.Transaction{tx}, true)
-	require.ErrorContains(t, errs[0], "transaction type not supported")
-}
-
-// TestDencunBlobTxInclusion tries to send a Blob tx to the L2 engine, it should not be accepted.
+// TestDencunBlobTxInclusion bypasses the pool and passes the canonical
+// transaction without its network sidecar to the Engine API.
 func TestDencunBlobTxInclusion(gt *testing.T) {
 	t := helpers.NewDefaultTesting(gt)
-	dp := e2eutils.MakeDeployParams(t, helpers.DefaultRollupTestParams())
-
-	sd := e2eutils.Setup(t, dp, helpers.DefaultAlloc)
-	log := testlog.Logger(t, log.LevelDebug)
-
-	_, engine, sequencer := helpers.SetupSequencerTest(t, sd, log)
-	sequencer.ActL2PipelineFull(t)
-
-	tx := aliceSimpleBlobTx(t, dp)
-
-	sequencer.ActL2StartBlock(t)
-	_, err := engine.EngineApi.IncludeTx(tx, dp.Addresses.Alice)
-	require.ErrorContains(t, err, "invalid L2 block (tx 1): failed to apply transaction to L2 block (tx 1): transaction type not supported")
+	dp := e2eutils.MakeMantleDeployParams(t, helpers.DefaultRollupTestParams())
+	sd := e2eutils.SetupMantleNormal(t, dp, helpers.DefaultAlloc)
+	engine := helpers.NewL2Engine(t, testlog.Logger(t, log.LevelWarn), sd.L2Cfg, e2eutils.WriteDefaultJWT(t))
+	cl := engine.EngineClient(t, sd.RollupCfg)
+	head := engine.LatestHeader(t)
+	tx, err := aliceSimpleBlobTx(t, dp).WithoutBlobTxSidecar().MarshalBinary()
+	require.NoError(t, err)
+	attrs := test.PayloadAttributes(t, sd, head, eth.Uint64Quantity(head.Time+sd.RollupCfg.BlockTime))
+	attrs.Transactions = append(attrs.Transactions, tx)
+	fc, err := cl.ForkchoiceUpdate(t.Ctx(), &eth.ForkchoiceState{HeadBlockHash: head.Hash()}, attrs)
+	require.NoError(t, err)
+	require.NotNil(t, fc.PayloadID)
+	env, err := cl.GetPayload(t.Ctx(), eth.PayloadInfo{ID: *fc.PayloadID, Timestamp: uint64(attrs.Timestamp)})
+	require.Nil(t, env, "blob payload %v", env)
+	var rpcErr rpc.Error
+	require.ErrorAs(t, err, &rpcErr)
+	require.Equal(t, eth.UnknownPayload, eth.ErrorCode(rpcErr.ErrorCode()))
+	require.Equal(t, head.Hash(), engine.LatestHeader(t).Hash())
 }

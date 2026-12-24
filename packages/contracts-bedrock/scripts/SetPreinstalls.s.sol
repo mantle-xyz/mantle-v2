@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.15;
 
+import { DeployState } from "scripts/libraries/DeployState.sol";
 import { Script } from "forge-std/Script.sol";
 import { console2 as console } from "forge-std/console2.sol";
 
@@ -12,6 +13,19 @@ import { Predeploys } from "src/libraries/Predeploys.sol";
 /// @notice Sets all preinstalls in the VM state. There is no default "run()" entrypoint,
 /// as this is used in L2Genesis.s.sol, and standalone in the Go test setup for L1 state.
 contract SetPreinstalls is Script {
+    /// @notice Native entrypoint for op-deployer.
+    function runWithBytes(bytes memory _input) public returns (bytes memory) {
+        DeployState.load();
+        if (_input.length == 0) {
+            setPreinstalls();
+        } else {
+            require(abi.decode(_input, (bool)), "SetPreinstalls: invalid mode");
+            setMantlePreinstalls();
+        }
+        DeployState.dump(msg.sender);
+        return "";
+    }
+
     /// @notice Sets all the preinstalls.
     ///         Warning: the creator-accounts of the preinstall contracts have 0 nonce values.
     ///         When performing a regular user-initiated contract-creation of a preinstall,

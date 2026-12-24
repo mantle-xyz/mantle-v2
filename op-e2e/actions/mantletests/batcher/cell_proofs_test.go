@@ -59,7 +59,7 @@ func TestBlobTxWithCellProofs(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		DataAvailabilityType: batcherFlags.BlobsType,
 		EnableCellProofs:     true, // CRITICAL: Enable cell proofs
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build empty L1 block and finalize it
 	miner.ActEmptyBlock(t)
@@ -189,7 +189,7 @@ func TestBlobTxWithoutCellProofs(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		DataAvailabilityType: batcherFlags.BlobsType,
 		EnableCellProofs:     false, // DISABLED: Use legacy blob proofs
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Build L1 block and create L2 blocks
 	miner.ActEmptyBlock(t)
@@ -285,7 +285,7 @@ func TestCellProofsComparisonWithLegacy(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		DataAvailabilityType: batcherFlags.BlobsType,
 		EnableCellProofs:     true,
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	miner.ActEmptyBlock(t)
 	miner.ActL1SafeNext(t)
@@ -328,7 +328,7 @@ func TestCellProofsComparisonWithLegacy(gt *testing.T) {
 		BatcherKey:           dp.Secrets.Batcher,
 		DataAvailabilityType: batcherFlags.BlobsType,
 		EnableCellProofs:     false,
-	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, sequencer.RollupClient(), miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	miner.ActEmptyBlock(t)
 

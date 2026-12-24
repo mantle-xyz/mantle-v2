@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/trie"
 
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
 
@@ -157,38 +158,39 @@ func (hdr *RPCHeader) BlockID() eth.BlockID {
 
 type RPCBlock struct {
 	RPCHeader
-	Transactions []*types.Transaction `json:"transactions"`
-	Withdrawals  *types.Withdrawals   `json:"withdrawals,omitempty"`
+	Transactions RawTransactions    `json:"transactions"`
+	Withdrawals  *types.Withdrawals `json:"withdrawals,omitempty"`
+}
+
+func (block *RPCBlock) checkTransactions() error {
+	for i, tx := range block.Transactions {
+		if len(tx) == 0 {
+			return fmt.Errorf("block tx %d is nil or empty", i)
+		}
+	}
+	return nil
 }
 
 func (block *RPCBlock) Verify() error {
 	if computed := block.computeBlockHash(); computed != block.Hash {
 		return fmt.Errorf("failed to verify block hash: computed %s but RPC said %s", computed, block.Hash)
 	}
-	for i, tx := range block.Transactions {
-		if tx == nil {
-			return fmt.Errorf("block tx %d is nil", i)
-		}
+	if err := block.checkTransactions(); err != nil {
+		return err
 	}
-	if computed := types.DeriveSha(types.Transactions(block.Transactions), trie.NewStackTrie(nil)); block.TxHash != computed {
+	if computed := types.DeriveSha(block.Transactions, trie.NewStackTrie(nil)); block.TxHash != computed {
 		return fmt.Errorf("failed to verify transactions list: computed %s but RPC said %s", computed, block.TxHash)
 	}
 
 	// Withdrawals validation is different between L1 and L2.
 	// It is possible to determine that it is an L2 block if the first transaction is a deposit.
 	// The genesis block does not have transactions, but does have a known fee-recipient predeploy address.
-	isL2 := (len(block.Transactions) > 0 && block.Transactions[0].IsDepositTx()) ||
+	isL2 := (len(block.Transactions) > 0 && block.Transactions[0].Type() == optypes.DepositTxType) ||
 		(block.Number == 0 && block.Coinbase == predeploys.SequencerFeeVaultAddr)
 	if isL2 {
-		if err := block.validateL2Withdrawals(block.Withdrawals, block.WithdrawalsRoot); err != nil {
-			return err
-		}
-	} else {
-		if err := block.validateL1Withdrawals(block.Withdrawals, block.WithdrawalsRoot); err != nil {
-			return err
-		}
+		return block.validateL2Withdrawals(block.Withdrawals, block.WithdrawalsRoot)
 	}
-	return nil
+	return block.validateL1Withdrawals(block.Withdrawals, block.WithdrawalsRoot)
 }
 
 func (block *RPCBlock) validateL1Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
@@ -214,55 +216,48 @@ func (block *RPCBlock) validateL1Withdrawals(withdrawals *types.Withdrawals, wit
 
 func (block *RPCBlock) validateL2Withdrawals(withdrawals *types.Withdrawals, withdrawalsRoot *common.Hash) error {
 	if withdrawalsRoot != nil {
-		if !(withdrawals != nil && len(*withdrawals) == 0) {
+		if withdrawals == nil {
+			return errors.New("expected empty withdrawals, got null")
+		}
+		if len(*withdrawals) != 0 {
 			return fmt.Errorf("expected empty withdrawals, but got %d", len(*withdrawals))
 		}
 	}
 	return nil
 }
 
-func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInfo, types.Transactions, error) {
+// Both full-block readers require nonempty transactions even on a trusted RPC.
+func (block *RPCBlock) validate(trustCache, mustBePostMerge bool) error {
 	if mustBePostMerge {
 		if err := block.checkPostMerge(); err != nil {
-			return nil, nil, err
+			return err
 		}
 	}
-	if !trustCache {
-		if err := block.Verify(); err != nil {
-			return nil, nil, err
-		}
+	if trustCache {
+		return block.checkTransactions()
 	}
+	return block.Verify()
+}
 
-	// verify the header data
-	info, err := block.RPCHeader.Info(trustCache, mustBePostMerge)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to verify block from RPC: %w", err)
+func (block *RPCBlock) Info(trustCache bool, mustBePostMerge bool) (eth.BlockInfo, RawTransactions, error) {
+	if err := block.validate(trustCache, mustBePostMerge); err != nil {
+		return nil, nil, err
 	}
-
-	return info, block.Transactions, nil
+	return eth.HeaderBlockInfoTrusted(block.Hash, block.CreateGethHeader()), block.Transactions, nil
 }
 
 func (block *RPCBlock) ExecutionPayloadEnvelope(trustCache bool) (*eth.ExecutionPayloadEnvelope, error) {
-	if err := block.checkPostMerge(); err != nil {
+	if err := block.validate(trustCache, true); err != nil {
 		return nil, err
-	}
-	if !trustCache {
-		if err := block.Verify(); err != nil {
-			return nil, err
-		}
 	}
 	var baseFee uint256.Int
 	baseFee.SetFromBig((*big.Int)(block.BaseFee))
 
-	// Unfortunately eth_getBlockByNumber either returns full transactions, or only tx-hashes.
-	// There is no option for encoded transactions.
+	// Transactions are already held in their canonical binary encoding;
+	// the payload's opaque form is a straight copy.
 	opaqueTxs := make([]hexutil.Bytes, len(block.Transactions))
 	for i, tx := range block.Transactions {
-		data, err := tx.MarshalBinary()
-		if err != nil {
-			return nil, fmt.Errorf("failed to encode tx %d from RPC: %w", i, err)
-		}
-		opaqueTxs[i] = data
+		opaqueTxs[i] = hexutil.Bytes(tx)
 	}
 
 	payload := &eth.ExecutionPayload{
@@ -285,8 +280,8 @@ func (block *RPCBlock) ExecutionPayloadEnvelope(trustCache bool) (*eth.Execution
 		ExcessBlobGas: block.ExcessBlobGas,
 	}
 
-	// Only Isthmus execution payloads must set the withdrawals root.
-	// They are guaranteed to not be the empty withdrawals hash, which is set pre-Isthmus (post-Canyon).
+	// Mantle Skadi and OP Isthmus commit the message passer storage root.
+	// Earlier blocks with withdrawals commit the empty list instead.
 	if wr := block.WithdrawalsRoot; wr != nil && *wr != types.EmptyWithdrawalsHash {
 		wr := *wr
 		payload.WithdrawalsRoot = &wr

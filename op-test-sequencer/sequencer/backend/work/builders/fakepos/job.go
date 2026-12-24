@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"math/big"
 	"math/rand"
 	"sync"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/geth"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
-	opeth "github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum-optimism/optimism/op-test-sequencer/sequencer/backend/work"
 	"github.com/ethereum-optimism/optimism/op-test-sequencer/sequencer/seqtypes"
@@ -44,7 +43,7 @@ type Job struct {
 	b *Builder
 
 	parent   common.Hash
-	envelope engine.ExecutionPayloadEnvelope
+	envelope *engine.ExecutionPayloadEnvelope
 
 	head      *types.Header
 	safe      *types.Header
@@ -111,6 +110,7 @@ func (j *Job) Open(ctx context.Context) error {
 
 	j.logger.Info("Open job", "id", j.id)
 
+	j.envelope = nil
 	j.setHeadSafeAndFinalized()
 
 	newBlockTime := j.head.Time + j.b.blockTime
@@ -119,122 +119,98 @@ func (j *Job) Open(ctx context.Context) error {
 	// path (including reorg rebuilds), so Seal picks the matching newPayload /
 	// forkchoiceUpdated version and Open sets the right payload attributes.
 	nextHeight := new(big.Int).SetUint64(j.head.Number.Uint64() + 1)
-	cfg := j.b.l1ChainConfig
+	cfg := j.b.config
 	j.isCancun = cfg.IsCancun(nextHeight, newBlockTime)
 	j.isPrague = cfg.IsPrague(nextHeight, newBlockTime)
 	isOsaka := cfg.IsOsaka(nextHeight, newBlockTime)
 	j.isAmsterdam = cfg.IsAmsterdam(nextHeight, newBlockTime)
 
-	envelope, rebuilt := j.b.envelopes[j.head.Hash()]
-	// Build a fresh block when we have not built on this parent yet, or when we
-	// need a different post-Amsterdam competing block for a reorg. The gas-bump
-	// rehash in the else branch cannot recompute the EIP-7928 block-access-list
-	// hash (nor re-key it in the engine's BAL map), so post-Amsterdam we always
-	// rebuild via the engine, using a distinct fee recipient to diverge from the
-	// original block.
-	if !rebuilt || j.isAmsterdam {
-		feeRecipient := j.head.Coinbase
-		if rebuilt {
-			// The seed MUST vary per rebuild, not just per parent. Seeding on
-			// newBlockTime alone (= parent.Time + blockTime) is constant for a given
-			// parent, so the 2nd and 3rd competing blocks at the same height would get
-			// the SAME fee recipient. With the timestamp, parent, and prevRandao also
-			// identical, the only remaining source of divergence would be
-			// randomWithdrawals -- which returns an EMPTY list 1 time in 4, so two
-			// successive rebuilds would produce a byte-identical block roughly 1 time
-			// in 16 and the "reorg" would silently not fork. Mixing in a monotonic
-			// rebuild counter makes each competing block distinct by construction.
-			j.b.rebuilds++
-			feeRecipient = testutils.RandomAddress(rand.New(rand.NewSource(int64(newBlockTime) + int64(j.b.rebuilds))))
-		}
+	// Build every sibling through the EL, including before Amsterdam. Rehashing a
+	// cached payload by hand can invalidate its blob hashes, requests or access list.
+	parent := j.head.Hash()
+	j.b.mu.Lock()
+	attempt := j.b.builds[parent]
+	j.b.builds[parent]++
+	withdrawalsIndex := j.b.withdrawalsIndex
+	j.b.mu.Unlock()
 
-		attrs := &engine.PayloadAttributes{
-			Timestamp:             newBlockTime,
-			Random:                common.Hash{},
-			SuggestedFeeRecipient: feeRecipient,
-			Withdrawals:           randomWithdrawals(j.b.withdrawalsIndex),
-		}
-		if j.isCancun {
-			attrs.BeaconRoot = &j.parentBeaconBlockRoot
-		}
-		if j.isAmsterdam {
-			// Amsterdam (EIP-7843/EIP-7928): geth's forkchoiceUpdatedV4 rejects the
-			// build request (STATUS_INVALID) unless both slotNumber and
-			// targetGasLimit are present in the payload attributes.
-			slotNumber := (newBlockTime - j.b.genesis.Time) / j.b.blockTime
-			attrs.SlotNumber = &slotNumber
-			targetGasLimit := j.head.GasLimit
-			attrs.GasLimit = &targetGasLimit
-		}
-		fcState := engine.ForkchoiceStateV1{
-			HeadBlockHash:      j.head.Hash(),
-			SafeBlockHash:      j.safe.Hash(),
-			FinalizedBlockHash: j.finalized.Hash(),
-		}
-		j.logger.Info("ForkchoiceUpdated (start build)", "fcState", fcState, "isOsaka", isOsaka, "isAmsterdam", j.isAmsterdam)
+	feeRecipient := j.head.Coinbase
+	// Keep the original recipient for the first block. Each subsequent candidate
+	// must differ even if the timestamp, transactions and withdrawals are identical.
+	binary.BigEndian.PutUint64(feeRecipient[12:], binary.BigEndian.Uint64(feeRecipient[12:])^attempt)
+	var envelope *engine.ExecutionPayloadEnvelope
+	attrs := &engine.PayloadAttributes{
+		Timestamp:             newBlockTime,
+		Random:                common.Hash{},
+		SuggestedFeeRecipient: feeRecipient,
+		Withdrawals:           randomWithdrawals(withdrawalsIndex),
+	}
+	if j.isCancun {
+		attrs.BeaconRoot = &j.parentBeaconBlockRoot
+	}
+	if j.isAmsterdam {
+		slotNumber := (newBlockTime - j.b.genesis.Time) / j.b.blockTime
+		attrs.SlotNumber = &slotNumber
+		attrs.TargetGasLimit = &j.head.GasLimit
+	}
+	fcState := engine.ForkchoiceStateV1{
+		HeadBlockHash:      j.head.Hash(),
+		SafeBlockHash:      j.safe.Hash(),
+		FinalizedBlockHash: j.finalized.Hash(),
+	}
+	j.logger.Info("ForkchoiceUpdated (start build)", "fcState", fcState, "isOsaka", isOsaka, "isAmsterdam", j.isAmsterdam)
 
-		var res engine.ForkChoiceResponse
-		var err error
-		if j.isAmsterdam {
-			res, err = j.b.engine.ForkchoiceUpdatedV4(ctx, fcState, attrs)
-		} else if j.isCancun {
-			res, err = j.b.engine.ForkchoiceUpdatedV3(ctx, fcState, attrs)
-		} else {
-			res, err = j.b.engine.ForkchoiceUpdatedV2(ctx, fcState, attrs)
-		}
-		if err != nil {
-			j.logger.Error("failed to start building L1 block", "err", err)
-			return err
-		}
-		if err := payloadStatusErr(res.PayloadStatus); err != nil {
-			j.logger.Error("engine rejected L1 forkchoice update (start build)", "err", err)
-			return err
-		}
-		if res.PayloadID == nil {
-			j.logger.Error("failed to start block building", "res", res)
-			return errors.New("failed to start block building")
-		}
-
-		j.logger.Info("got res.payloadID", "res.payloadID", res.PayloadID)
-
-		// wait for the block building to finish
-		time.Sleep(100 * time.Millisecond)
-
-		if j.isAmsterdam {
-			envelope, err = j.b.engine.GetPayloadV6(*res.PayloadID)
-		} else if isOsaka {
-			envelope, err = j.b.engine.GetPayloadV5(*res.PayloadID)
-		} else if j.isPrague {
-			envelope, err = j.b.engine.GetPayloadV4(*res.PayloadID)
-		} else if j.isCancun {
-			envelope, err = j.b.engine.GetPayloadV3(*res.PayloadID)
-		} else {
-			envelope, err = j.b.engine.GetPayloadV2(*res.PayloadID)
-		}
-		if err != nil {
-			j.logger.Error("failed to finish building L1 block", "err", err)
-			return err
-		}
-
-		j.b.envelopes[envelope.ExecutionPayload.ParentHash] = envelope
+	var res engine.ForkChoiceResponse
+	var err error
+	if j.isAmsterdam {
+		res, err = j.b.engine.ForkchoiceUpdatedV4(ctx, fcState, attrs)
+	} else if j.isCancun {
+		res, err = j.b.engine.ForkchoiceUpdatedV3(ctx, fcState, attrs)
 	} else {
-		j.logger.Warn("already had a block with that parent", "parent", j.head.Hash(), "number", j.head.Number.Uint64(), "fee_recipient", envelope.ExecutionPayload.FeeRecipient)
-
-		j.logger.Warn("updating block hash", "pre", envelope.ExecutionPayload.BlockHash, "fee_recipient", envelope.ExecutionPayload.FeeRecipient, "txs", len(envelope.ExecutionPayload.Transactions))
-
-		// modify gas limit so that we get a different block
-		envelope.ExecutionPayload.GasLimit = envelope.ExecutionPayload.GasLimit + 100
-
-		block, err := engine.ExecutableDataToBlockNoHash(*envelope.ExecutionPayload, make([]common.Hash, 0), &j.parentBeaconBlockRoot, make([][]byte, 0), j.b.config)
-		if err != nil {
-			j.logger.Error("failed to convert executable data to block", "err", err)
-			return err
-		}
-		envelope.ExecutionPayload.BlockHash = block.Hash()
-
-		j.logger.Warn("updated block hash", "post", envelope.ExecutionPayload.BlockHash, "fee_recipient", envelope.ExecutionPayload.FeeRecipient, "txs", len(envelope.ExecutionPayload.Transactions))
+		res, err = j.b.engine.ForkchoiceUpdatedV2(ctx, fcState, attrs)
+	}
+	if err != nil {
+		j.logger.Error("failed to start building L1 block", "err", err)
+		return err
+	}
+	if err := geth.ValidatePayloadStatus(res.PayloadStatus); err != nil {
+		j.logger.Error("engine rejected L1 forkchoice update (start build)", "err", err)
+		return err
+	}
+	if res.PayloadID == nil {
+		j.logger.Error("failed to start block building", "res", res)
+		return errors.New("failed to start block building")
 	}
 
+	j.logger.Info("got res.payloadID", "res.payloadID", res.PayloadID)
+
+	// wait for the block building to finish
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if j.isAmsterdam {
+		envelope, err = j.b.engine.GetPayloadV6(ctx, *res.PayloadID)
+	} else if isOsaka {
+		envelope, err = j.b.engine.GetPayloadV5(ctx, *res.PayloadID)
+	} else if j.isPrague {
+		envelope, err = j.b.engine.GetPayloadV4(ctx, *res.PayloadID)
+	} else if j.isCancun {
+		envelope, err = j.b.engine.GetPayloadV3(ctx, *res.PayloadID)
+	} else {
+		envelope, err = j.b.engine.GetPayloadV2(ctx, *res.PayloadID)
+	}
+	if err != nil {
+		j.logger.Error("failed to finish building L1 block", "err", err)
+		return err
+	}
+
+	if envelope == nil || envelope.ExecutionPayload == nil || envelope.ExecutionPayload.ParentHash != parent {
+		return errors.New("engine returned missing payload or unexpected parent")
+	}
+	j.envelope = envelope
 	j.logger.Info("final envelope", "envelope", envelope)
 
 	return nil
@@ -244,8 +220,8 @@ func (j *Job) Seal(ctx context.Context) (work.Block, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
-	envelope, ok := j.b.envelopes[j.head.Hash()]
-	if !ok { // we haven't build a block with this parent yet, so we need to build one
+	envelope := j.envelope
+	if envelope == nil {
 		return nil, errors.New("no envelope found")
 	}
 
@@ -256,7 +232,7 @@ func (j *Job) Seal(ctx context.Context) (work.Block, error) {
 				j.logger.Error("got malformed kzg commitment from engine", "commitment", commitment)
 				break
 			}
-			blobHashes = append(blobHashes, opeth.KZGToVersionedHash(*(*[48]byte)(commitment)))
+			blobHashes = append(blobHashes, eth.KZGToVersionedHash(*(*[48]byte)(commitment)))
 		}
 		if len(blobHashes) != len(envelope.BlobsBundle.Commitments) {
 			j.logger.Error("invalid or incomplete blob data", "collected", len(blobHashes), "engine", len(envelope.BlobsBundle.Commitments))
@@ -290,7 +266,7 @@ func (j *Job) Seal(ctx context.Context) (work.Block, error) {
 		j.logger.Error("failed to insert built L1 block", "err", err)
 		return nil, err
 	}
-	if err := payloadStatusErr(payloadStatus); err != nil {
+	if err := geth.ValidatePayloadStatus(payloadStatus); err != nil {
 		j.logger.Error("engine rejected built L1 payload", "err", err, "block", envelope.ExecutionPayload.BlockHash)
 		return nil, err
 	}
@@ -324,18 +300,15 @@ func (j *Job) Seal(ctx context.Context) (work.Block, error) {
 		j.logger.Error("failed to make built L1 block canonical", "err", err)
 		return nil, err
 	}
-	if err := payloadStatusErr(fcRes.PayloadStatus); err != nil {
+	if err := geth.ValidatePayloadStatus(fcRes.PayloadStatus); err != nil {
 		j.logger.Error("engine rejected final L1 forkchoice update", "err", err)
 		return nil, err
 	}
 
+	j.b.mu.Lock()
 	j.b.withdrawalsIndex += uint64(len(envelope.ExecutionPayload.Withdrawals))
-
-	j.logger.Info("incrementing withdrawals index", "index", j.b.withdrawalsIndex)
-
-	j.envelope = *envelope
-
-	return &FakePoSEnvelope{ExecutionPayloadEnvelope: j.envelope}, nil
+	j.b.mu.Unlock()
+	return &FakePoSEnvelope{ExecutionPayloadEnvelope: *envelope}, nil
 }
 
 func (job *Job) String() string {
@@ -350,17 +323,6 @@ func (job *Job) IncludeTx(ctx context.Context, tx hexutil.Bytes) error {
 }
 
 var _ work.BuildJob = (*Job)(nil)
-
-func payloadStatusErr(status engine.PayloadStatusV1) error {
-	if status.Status == engine.VALID {
-		return nil
-	}
-	validationErr := "<nil>"
-	if status.ValidationError != nil {
-		validationErr = *status.ValidationError
-	}
-	return fmt.Errorf("engine payload status %q, latestValidHash=%v, validationError=%s", status.Status, status.LatestValidHash, validationErr)
-}
 
 func fakeBeaconBlockRoot(time uint64) common.Hash {
 	var dat [8]byte

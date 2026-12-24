@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -12,15 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/bootstrap"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/inspect"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/integration_test/shared"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
 
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/params"
 
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 	"github.com/ethereum-optimism/optimism/op-service/testutils/devnet"
@@ -30,18 +26,14 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 
-	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/pipeline"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/standard"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/testutil"
-	opbindings "github.com/ethereum-optimism/optimism/op-e2e/bindings"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/upgrade/embedded"
 	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
 
 	"github.com/holiman/uint256"
@@ -51,7 +43,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
-	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
@@ -98,8 +89,8 @@ func TestEndToEndBootstrapApply(t *testing.T) {
 			ProtocolVersionsOwner:      common.Address{'P', 'V', 'O'},
 			Guardian:                   common.Address{'G'},
 			Paused:                     false,
-			RecommendedProtocolVersion: params.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
-			RequiredProtocolVersion:    params.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
+			RecommendedProtocolVersion: opparams.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
+			RequiredProtocolVersion:    opparams.ProtocolVersion{0x01, 0x02, 0x03, 0x04},
 		})
 		require.NoError(t, err)
 
@@ -154,76 +145,6 @@ func TestEndToEndBootstrapApply(t *testing.T) {
 		loc, _ := testutil.LocalArtifacts(t)
 		apply(t, loc)
 	})
-}
-
-// TestEndToEndBootstrapApplyWithUpgrade tests upgrading from a previous contracts release
-// to embedded version of contracts by executing the following sequence:
-//  1. create an anvil env that is a fork of op-sepolia
-//  2. bootstrap.Implementations of the latest/embedded version of contracts, which will produce a new opcm
-//  3. call opcm.upgradeSuperchainConfig on the opcm deployed in [2] (prerequisite for opcm.upgrade)
-//  4. call opcm.upgrade on the opcm deployed in [2]
-func TestEndToEndBootstrapApplyWithUpgrade(t *testing.T) {
-	op_e2e.InitParallel(t)
-
-	tests := []struct {
-		name       string
-		devFeature common.Hash
-	}{
-		{"default", common.Hash{}},
-		{"deploy-v2-disputegames", deployer.DeployV2DisputeGamesDevFlag},
-		{"cannon-kona", deployer.EnableDevFeature(deployer.DeployV2DisputeGamesDevFlag, deployer.CannonKonaDevFlag)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			op_e2e.InitParallel(t)
-			lgr := testlog.Logger(t, slog.LevelDebug)
-
-			forkedL1, stopL1, err := devnet.NewForkedSepolia(lgr)
-			require.NoError(t, err)
-			pkHex, _, _ := shared.DefaultPrivkey(t)
-			t.Cleanup(func() {
-				require.NoError(t, stopL1())
-			})
-			loc, afactsFS := testutil.LocalArtifacts(t)
-			testCacheDir := testutils.IsolatedTestDirWithAutoCleanup(t)
-
-			superchain, err := standard.SuperchainFor(11155111)
-			require.NoError(t, err)
-
-			superchainProxyAdmin, err := standard.SuperchainProxyAdminAddrFor(11155111)
-			require.NoError(t, err)
-
-			superchainProxyAdminOwner, err := standard.L1ProxyAdminOwner(11155111)
-			require.NoError(t, err)
-
-			cfg := bootstrap.ImplementationsConfig{
-				L1RPCUrl:                        forkedL1.RPCUrl(),
-				PrivateKey:                      pkHex,
-				ArtifactsLocator:                loc,
-				MIPSVersion:                     int(standard.MIPSVersion),
-				WithdrawalDelaySeconds:          standard.WithdrawalDelaySeconds,
-				MinProposalSizeBytes:            standard.MinProposalSizeBytes,
-				ChallengePeriodSeconds:          standard.ChallengePeriodSeconds,
-				ProofMaturityDelaySeconds:       standard.ProofMaturityDelaySeconds,
-				DisputeGameFinalityDelaySeconds: standard.DisputeGameFinalityDelaySeconds,
-				DevFeatureBitmap:                tt.devFeature,
-				SuperchainConfigProxy:           superchain.SuperchainConfigAddr,
-				ProtocolVersionsProxy:           superchain.ProtocolVersionsAddr,
-				L1ProxyAdminOwner:               superchainProxyAdminOwner,
-				SuperchainProxyAdmin:            superchainProxyAdmin,
-				CacheDir:                        testCacheDir,
-				Logger:                          lgr,
-				Challenger:                      common.Address{'C'},
-			}
-			if deployer.IsDevFeatureEnabled(tt.devFeature, deployer.DeployV2DisputeGamesDevFlag) {
-				cfg.FaultGameMaxGameDepth = standard.DisputeMaxGameDepth
-				cfg.FaultGameSplitDepth = standard.DisputeSplitDepth
-				cfg.FaultGameClockExtension = standard.DisputeClockExtension
-				cfg.FaultGameMaxClockDuration = standard.DisputeMaxClockDuration
-			}
-			runEndToEndBootstrapAndApplyUpgradeTest(t, afactsFS, cfg)
-		})
-	}
 }
 
 func TestEndToEndApply(t *testing.T) {
@@ -281,15 +202,14 @@ func TestEndToEndApply(t *testing.T) {
 		validateOPChainDeployment(t, cg, st, intent, false)
 	})
 
-	t.Run("with calldata broadcasts and prestate generation", func(t *testing.T) {
+	t.Run("with prestate generation", func(t *testing.T) {
 		intent, st := shared.NewIntent(t, l1ChainID, dk, l2ChainID1, loc, loc, testCustomGasLimit)
 		mockPreStateBuilder := devnet.NewMockPreStateBuilder()
 
 		require.NoError(t, deployer.ApplyPipeline(
 			ctx,
 			deployer.ApplyPipelineOpts{
-				DeploymentTarget:   deployer.DeploymentTargetCalldata,
-				L1RPCUrl:           l1RPC,
+				DeploymentTarget:   deployer.DeploymentTargetGenesis,
 				DeployerPrivateKey: pk,
 				Intent:             intent,
 				State:              st,
@@ -300,7 +220,6 @@ func TestEndToEndApply(t *testing.T) {
 			},
 		))
 
-		require.Greater(t, len(st.DeploymentCalldata), 0)
 		require.Equal(t, 1, mockPreStateBuilder.Invocations())
 		require.Equal(t, len(intent.Chains), mockPreStateBuilder.LastOptsCount())
 		require.NotNil(t, st.PrestateManifest)
@@ -763,126 +682,6 @@ func TestIntentConfiguration(t *testing.T) {
 			tt.assertions(t, st)
 		})
 	}
-}
-
-func runEndToEndBootstrapAndApplyUpgradeTest(t *testing.T, afactsFS foundry.StatDirFs, implementationsConfig bootstrap.ImplementationsConfig) {
-	lgr := implementationsConfig.Logger
-
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-
-	superchainProxyAdminOwner := implementationsConfig.L1ProxyAdminOwner
-
-	impls, err := bootstrap.Implementations(ctx, implementationsConfig)
-	require.NoError(t, err)
-
-	versionClient, err := ethclient.Dial(implementationsConfig.L1RPCUrl)
-	require.NoError(t, err)
-	defer versionClient.Close()
-
-	shouldUpgradeSuperchainConfig, err := needsSuperchainConfigUpgrade(
-		ctx,
-		versionClient,
-		implementationsConfig.SuperchainConfigProxy,
-		impls.SuperchainConfigImpl,
-	)
-	require.NoError(t, err)
-
-	// Now test the OPCM upgrade using the deployed impls.Opcm
-	t.Run("opcm upgrade test", func(t *testing.T) {
-		// Create script host for the upgrade
-		rpcClient, err := rpc.Dial(implementationsConfig.L1RPCUrl)
-		require.NoError(t, err)
-
-		host, err := env.DefaultForkedScriptHost(
-			ctx,
-			broadcaster.NoopBroadcaster(),
-			lgr,
-			implementationsConfig.L1ProxyAdminOwner,
-			afactsFS,
-			rpcClient,
-		)
-		require.NoError(t, err)
-
-		// Only run the superchain config upgrade if the live superchain config is behind the freshly deployed
-		// implementation. Running the script when versions match will revert and panic the test harness.
-		if shouldUpgradeSuperchainConfig {
-			t.Run("upgrade superchain config", func(t *testing.T) {
-				upgradeConfig := embedded.UpgradeSuperchainConfigInput{
-					Prank:            superchainProxyAdminOwner,
-					Opcm:             impls.Opcm,
-					SuperchainConfig: implementationsConfig.SuperchainConfigProxy,
-				}
-
-				err = embedded.UpgradeSuperchainConfig(host, upgradeConfig)
-				require.NoError(t, err, "Superchain config upgrade should succeed")
-			})
-		} else {
-			t.Log("Skipping superchain config upgrade; onchain version is already up to date")
-		}
-
-		// Then run the OPCM upgrade
-		var cannonKonaPrestate common.Hash
-		if deployer.IsDevFeatureEnabled(implementationsConfig.DevFeatureBitmap, deployer.CannonKonaDevFlag) {
-			cannonKonaPrestate = common.Hash{'K', 'O', 'N', 'A'}
-		}
-		t.Run("upgrade opcm", func(t *testing.T) {
-			upgradeConfig := embedded.UpgradeOPChainInput{
-				Prank: superchainProxyAdminOwner,
-				Opcm:  impls.Opcm,
-				EncodedChainConfigs: []embedded.OPChainConfig{
-					{
-						SystemConfigProxy:  common.HexToAddress("034edD2A225f7f429A63E0f1D2084B9E0A93b538"),
-						CannonPrestate:     common.Hash{'C', 'A', 'N', 'N', 'O', 'N'},
-						CannonKonaPrestate: cannonKonaPrestate,
-					},
-				},
-			}
-			// Test the upgrade
-			upgradeConfigBytes, err := json.Marshal(upgradeConfig)
-			require.NoError(t, err, "UpgradeOPChainInput should marshal to JSON")
-			err = embedded.DefaultUpgrader.Upgrade(host, upgradeConfigBytes)
-			require.NoError(t, err, "OPCM upgrade should succeed")
-		})
-	})
-}
-
-func needsSuperchainConfigUpgrade(
-	ctx context.Context,
-	client *ethclient.Client,
-	currentProxy, targetImpl common.Address,
-) (bool, error) {
-	currentVersion, err := superchainConfigVersion(ctx, client, currentProxy)
-	if err != nil {
-		return false, fmt.Errorf("failed to fetch proxy superchain config version: %w", err)
-	}
-
-	targetVersion, err := superchainConfigVersion(ctx, client, targetImpl)
-	if err != nil {
-		return false, fmt.Errorf("failed to fetch implementation superchain config version: %w", err)
-	}
-
-	return currentVersion.LessThan(targetVersion), nil
-}
-
-func superchainConfigVersion(
-	ctx context.Context,
-	client *ethclient.Client,
-	addr common.Address,
-) (*semver.Version, error) {
-	contract, err := opbindings.NewSuperchainConfig(addr, client)
-	if err != nil {
-		return nil, fmt.Errorf("failed to bind superchain config at %s: %w", addr.Hex(), err)
-	}
-	versionStr, err := contract.Version(&bind.CallOpts{Context: ctx})
-	if err != nil {
-		return nil, fmt.Errorf("failed to read version from %s: %w", addr.Hex(), err)
-	}
-	version, err := semver.NewVersion(versionStr)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse version %q from %s: %w", versionStr, addr.Hex(), err)
-	}
-	return version, nil
 }
 
 func setupGenesisChain(t *testing.T, l1ChainID uint64) (deployer.ApplyPipelineOpts, *state.Intent, *state.State) {

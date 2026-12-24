@@ -7,10 +7,6 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/ethereum-optimism/optimism/op-service/retry"
-	"github.com/ethereum-optimism/optimism/op-service/txmgr"
-	"github.com/holiman/uint256"
-
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -18,9 +14,15 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
+	"github.com/ethereum-optimism/optimism/op-service/apis"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/plan"
+	"github.com/ethereum-optimism/optimism/op-service/retry"
+	"github.com/ethereum-optimism/optimism/op-service/sources"
+	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 )
 
 type PlannedTx struct {
@@ -32,7 +34,7 @@ type PlannedTx struct {
 	Unsigned      plan.Lazy[types.TxData]
 	Signed        plan.Lazy[*types.Transaction]
 	Submitted     plan.Lazy[struct{}]
-	Included      plan.Lazy[*types.Receipt]
+	Included      plan.Lazy[*optypes.Receipt]
 	IncludedBlock plan.Lazy[eth.BlockRef]
 	Success       plan.Lazy[struct{}]
 
@@ -274,7 +276,19 @@ func WithRetrySubmission(cl TransactionSubmitter, maxAttempts int, strategy retr
 }
 
 type ReceiptGetter interface {
-	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
+	TransactionReceipt(ctx context.Context, txHash common.Hash) (*optypes.Receipt, error)
+}
+
+// FromRPC keeps the extended receipt fields when the client's standard
+// TransactionReceipt method only returns go-ethereum's receipt.
+func FromRPC(cl apis.RPCCaller) ReceiptGetter {
+	return rpcReceipts{cl}
+}
+
+type rpcReceipts struct{ apis.RPCCaller }
+
+func (r rpcReceipts) TransactionReceipt(ctx context.Context, hash common.Hash) (*optypes.Receipt, error) {
+	return sources.FetchL2Receipt(ctx, r.RPC(), hash)
 }
 
 // WithAssumedInclusion assumes inclusion at the time of evaluation,
@@ -282,7 +296,7 @@ type ReceiptGetter interface {
 func WithAssumedInclusion(cl ReceiptGetter) Option {
 	return func(tx *PlannedTx) {
 		tx.Included.DependOn(&tx.Signed, &tx.Submitted)
-		tx.Included.Fn(func(ctx context.Context) (*types.Receipt, error) {
+		tx.Included.Fn(func(ctx context.Context) (*optypes.Receipt, error) {
 			return cl.TransactionReceipt(ctx, tx.Signed.Value().Hash())
 		})
 	}
@@ -290,13 +304,10 @@ func WithAssumedInclusion(cl ReceiptGetter) Option {
 
 func WithRetryInclusion(cl ReceiptGetter, maxAttempts int, strategy retry.Strategy) Option {
 	return func(tx *PlannedTx) {
-		tx.Included.DependOn(&tx.Signed, &tx.Submitted)
-		tx.Included.Fn(func(ctx context.Context) (*types.Receipt, error) {
-			return cl.TransactionReceipt(ctx, tx.Signed.Value().Hash())
-		})
-		tx.Included.Wrap(func(fn plan.Fn[*types.Receipt]) plan.Fn[*types.Receipt] {
-			return func(ctx context.Context) (*types.Receipt, error) {
-				return retry.Do(ctx, maxAttempts, strategy, func() (*types.Receipt, error) {
+		WithAssumedInclusion(cl)(tx)
+		tx.Included.Wrap(func(fn plan.Fn[*optypes.Receipt]) plan.Fn[*optypes.Receipt] {
+			return func(ctx context.Context) (*optypes.Receipt, error) {
+				return retry.Do(ctx, maxAttempts, strategy, func() (*optypes.Receipt, error) {
 					return fn(ctx)
 				})
 			}
@@ -414,7 +425,14 @@ func WithBlobs(blobs []*eth.Blob, config *params.ChainConfig) Option {
 		tx.Type.Set(types.BlobTxType)
 		tx.BlobFeeCap.DependOn(&tx.AgainstBlock)
 		tx.BlobFeeCap.Fn(func(_ context.Context) (*uint256.Int, error) {
-			return uint256.MustFromBig(tx.AgainstBlock.Value().BlobBaseFee(config)), nil
+			fee, err := tx.AgainstBlock.Value().BlobBaseFee(config)
+			if err != nil {
+				return nil, err
+			}
+			if fee == nil {
+				return nil, errors.New("cannot price blob transaction before Cancun")
+			}
+			return uint256.MustFromBig(fee), nil
 		})
 		var blobHashes []common.Hash
 		tx.Sidecar.DependOn(&tx.AgainstBlock)
@@ -576,7 +594,7 @@ func (tx *PlannedTx) Defaults() {
 				R:          nil,
 				S:          nil,
 			}, nil
-		case types.DepositTxType:
+		case optypes.DepositTxType:
 			return nil, errors.New("deposit tx not supported")
 		default:
 			return nil, fmt.Errorf("unrecognized tx type: %d", tx.Type.Value())

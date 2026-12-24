@@ -21,10 +21,10 @@ This process helps maintain high-quality standards across all networks in the OP
 
 The acceptance testing system supports two orchestrator modes:
 
-### **sysgo (In-process)**
-- **Use case**: Fast, isolated testing without external dependencies
-- **Benefits**: Quick startup, no external infrastructure needed
-- **Dependencies**: None (pure Go services)
+### **sysgo (Local)**
+- **Use case**: Isolated testing with temporary node data
+- **Dependencies**: Local L2 nodes require Mantle Reth. Put `op-reth` on `PATH` or set `OP_RETH_EXEC_PATH`. CI uses `mantle-v1.7.0`.
+- **Lifecycle**: Restarting Reth retains its database. To restart from genesis in a test, call `Wipe()` while the node is stopped.
 
 ### **sysext (External)**
 - **Use case**: Testing against Kurtosis-managed devnets or persistent networks
@@ -49,7 +49,7 @@ Dependencies are managed using the repo-wide `mise` config. Run `mise install` a
 ### Quick Start
 
 ```bash
-# Run in-process tests (fast, no external dependencies)
+# Run local tests with Mantle Reth
 just acceptance-test "" base
 
 # Run against Kurtosis devnets (requires Docker + Kurtosis)
@@ -77,7 +77,7 @@ You can also run the acceptance test wrapper directly:
 ```bash
 cd op-acceptance-tests
 
-# In-process testing (sysgo orchestrator)
+# Local testing (sysgo orchestrator)
 go run cmd/main.go --orchestrator sysgo --gate base --testdir .. --validators ./acceptance-tests.yaml --acceptor op-acceptor
 
 # External devnet testing (sysext orchestrator)
@@ -89,14 +89,14 @@ go run cmd/main.go --orchestrator sysext --devnet "kt://my-network" --gate base 
 
 ## Development Usage
 
-### Fast Development Loop (In-process)
+### Local Development Loop (sysgo)
 
-For rapid test development, use in-process testing:
+To run the Mantle base suite locally, use the sysgo orchestrator.
 
 ```bash
 cd op-acceptance-tests
-# Not providing a network uses the sysgo orchestrator (in-memory network) which is faster and easier to iterate with.
-just acceptance-test "" base
+export OP_RETH_EXEC_PATH=/path/to/op-reth
+just acceptance-test "" mantle-base
 ```
 
 ### Testing Against External Devnets
@@ -379,7 +379,7 @@ cd op-acceptance-tests
 just acceptance-test "" ""
 
 # Run specific gate-based tests (traditional mode)
-just acceptance-test "" base        # In-process (sysgo) with gate
+just acceptance-test "" base        # Local (sysgo) with gate
 just acceptance-test simple base    # External devnet (sysext) with gate
 ```
 

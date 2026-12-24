@@ -3,12 +3,11 @@ package predeploys
 import (
 	"testing"
 
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 )
 
-func TestGethAddresses(t *testing.T) {
-	// We test if the addresses in geth match those in op monorepo, to avoid an import-cycle:
-	// we import geth in the monorepo, and do not want to import op monorepo into geth.
-	require.Equal(t, L1BlockAddr, types.L1BlockAddr)
+func TestL1BlockAddress(t *testing.T) {
+	// The L1 attributes deposit is always sent to this protocol address.
+	require.Equal(t, common.HexToAddress("0x4200000000000000000000000000000000000015"), L1BlockAddr)
 }

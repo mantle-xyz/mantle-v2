@@ -1,7 +1,6 @@
 package opcm
 
 import (
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
 	"github.com/ethereum/go-ethereum/common"
 )
 
@@ -12,16 +11,4 @@ type SetDisputeGameImplInput struct {
 	GameType            uint32
 	GameArgs            []byte
 	UseV2               bool
-}
-
-func SetDisputeGameImpl(
-	h *script.Host,
-	input SetDisputeGameImplInput,
-) error {
-	return RunScriptVoid[SetDisputeGameImplInput](
-		h,
-		input,
-		"SetDisputeGameImpl.s.sol",
-		"SetDisputeGameImpl",
-	)
 }

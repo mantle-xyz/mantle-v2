@@ -101,7 +101,6 @@ func TestCLUnsafeNotRewoundOnInvalidDuringELSync(gt *testing.T) {
 	// CL did not advance
 	sys.L2CLB.UnsafeHead().NumEqualTo(startNum + 5)
 	// Check newPayload returns INVALID
-	// ex) op-geth error msg: "ignoring bad block: holocene extraData should be 9 bytes, got 32"
 	sys.L2ELB.NewPayloadRaw(payload).IsInvalid()
 
 	t.Cleanup(func() {

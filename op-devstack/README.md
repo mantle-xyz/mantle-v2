@@ -56,7 +56,7 @@ Available components:
   - `L1ELNode`: L1 execution-layer node, like geth or reth.
   - `L1CLNode`: L1 consensus-layer node. A full beacon node or a mock consensus replacement for testing.
 - `L2Network`: a L2 chain configuration and registered L2 components
-  - `L2ELNode`: L2 execution-engine, like op-geth or op-reth
+  - `L2ELNode`: L2 execution engine (Mantle Reth in sysgo)
   - `L2CLNode`: op-node service, or equivalent
   - `L2Batcher`: op-batcher, or equivalent
   - `L2Proposer`: op-proposer, or equivalent
@@ -156,9 +156,8 @@ and returns a typed output that the test then may use.
 
 ### Rust stack env vars:
 - `DEVSTACK_L2CL_KIND=kona` to select kona as default L2 CL node
-- `DEVSTACK_L2EL_KIND=op-reth` to select op-reth as default L2 EL node
 - `KONA_NODE_EXEC_PATH=/home/USERHERE/projects/kona/target/debug/kona-node` to select the kona-node executable to run
-- `OP_RETH_EXEC_PATH=/home/USERHERE/projects/reth/target/release/op-reth` to select the op-reth executable to run
+- Sysgo starts a Mantle `op-reth` subprocess for each local L2 execution node. Install it on `PATH` or set `OP_RETH_EXEC_PATH` to the executable. CI uses `mantle-v1.7.0`.
 
 ### Go stack env vars:
 - `DEVSTACK_L1EL_KIND=geth` to select geth as default L1 EL node

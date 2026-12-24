@@ -5,10 +5,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/ethereum-optimism/optimism/op-service/apis"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-service/jsonrpc"
 	"github.com/ethereum-optimism/optimism/op-supervisor/supervisor/types"
 )
 
@@ -27,7 +27,7 @@ func (q *QueryFrontend) CheckAccessList(ctx context.Context, inboxEntries []comm
 	minSafety types.SafetyLevel, executingDescriptor types.ExecutingDescriptor) error {
 	err := q.Supervisor.CheckAccessList(ctx, inboxEntries, minSafety, executingDescriptor)
 	if err != nil {
-		return &rpc.JsonError{
+		return &jsonrpc.Error{
 			Code:    types.GetErrorCode(err),
 			Message: err.Error(),
 		}

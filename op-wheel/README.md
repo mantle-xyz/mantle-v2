@@ -7,7 +7,7 @@ Pull requests: [monorepo](https://github.com/ethereum-optimism/optimism/pulls?q=
 `op-wheel` is a CLI tool to direct the engine one way or the other with Engine API routines.
 
 It was named the "wheel" because of two reasons:
-- Figuratively, it allows to steer the stack, an interface for a *driver* (like the op-node sub-component) to control the execution *engine* (e.g. op-geth).
+- Figuratively, it allows to steer the stack, an interface for a *driver* (like the op-node sub-component) to control the execution *engine*.
 - Idiomatically, like the Unix wheel-bit and its slang origins: empower a user to execute restricted commands, or more generally just someone with great power or influence.
 
 ## Quickstart
@@ -44,33 +44,15 @@ go run ./cmd --help
 
 See `op-wheel` docker-bake target.
 
-## Product
+## Inspecting and copying payloads
 
-`op-wheel` is a tool for expert-users to perform advanced data recoveries, tests and overrides.
-This tool optimizes for reusability of these expert actions, to make them less error-prone.
+Run `engine status` to inspect the destination before making changes.
+Check that both endpoints serve the same chain and that the destination
+has the parent of the block you want to import.
 
-This is not part of a standard release / process, as this tool is not used commonly,
-and the end-user is expected to be familiar with building from source.
-
-Actions that are common enough to be used at least once by the average end-user should
-be part of the op-node or other standard op-stack release.
-
-## Design principles
-
-Design for an expert-user: this tool aims to provide full control over critical op-stack data
-such as the engine-API and database itself, without hiding important information.
-
-However, even as expert-user, wrong assumptions can be made.
-Defaults should aim to reduce errors, and leave the stack in a safe state to recover from.
-
-## Failure modes
-
-This tool is not used in the happy-path, but can be critical during expert-recovery of advanced failure modes.
-E.g. database recovery after Geth database corruption, or manual forkchoice overrides.
-Most importantly, each CLI command used for recovery aims to be verbose,
-and avoids leaving an inconsistent state after failed or interrupted recovery.
+- `engine copy-payload` submits the selected block via `newPayload` without changing forkchoice.
+- `engine copy` imports the source head and updates the destination's head, safe and finalized blocks.
 
 ## Testing
 
-This is a test-utility more than a production tool, and thus does currently not have test-coverage of its own.
-However, when it is used as tool during (dev/test) chain or node issues, usage does inform fixes/improvements.
+From the repository root, run `go test ./op-wheel/...`.

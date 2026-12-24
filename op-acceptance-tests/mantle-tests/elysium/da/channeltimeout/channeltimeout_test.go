@@ -78,19 +78,14 @@ func TestDerivation_ChannelTimeout_PostUpgrade(gt *testing.T) {
 	batcherEOA := dsl.NewKey(t, batcherPriv).User(sys.L1EL)
 	inbox := rollupCfg.BatchInboxAddress
 
-	// l2Block reconstructs the header and transactions needed by the channel encoder.
-	l2Block := func(n uint64) *gethtypes.Block {
-		info, txs, err := sys.L2EL.Escape().EthClient().InfoAndTxsByNumber(ctx, n)
-		require.NoErrorf(err, "read L2 block %d", n)
-		return gethtypes.NewBlockWithHeader(info.Header()).WithBody(gethtypes.Body{Transactions: txs})
-	}
-
 	// encodeChannel uses the batcher's own span-batch encoder; only L1 placement is synthetic.
 	encodeChannel := func(from, to uint64, frameSize uint64) [][]byte {
 		ch, err := derive.NewSpanChannelOut(channelTargetSize, derive.Zlib, chainSpec)
 		require.NoError(err, "create channel")
 		for n := from; n <= to; n++ {
-			_, err := ch.AddBlock(rollupCfg, l2Block(n))
+			envelope, err := sys.L2EL.Escape().L2EthClient().PayloadByNumber(ctx, n)
+			require.NoErrorf(err, "read L2 block %d", n)
+			_, err = ch.AddBlock(rollupCfg, envelope.ExecutionPayload)
 			require.NoErrorf(err, "buffer L2 block %d into the channel", n)
 		}
 		require.NoError(ch.Close(), "close channel")

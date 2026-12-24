@@ -10,10 +10,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testutils"
 )
@@ -26,7 +27,7 @@ func TestAttributesToReplaceInvalidBlock(t *testing.T) {
 	signer := types.LatestSignerForChainID(big.NewInt(123))
 	tx := testutils.RandomDynamicFeeTx(rng, signer)
 
-	exampleDeposit := types.NewTx(&types.DepositTx{
+	exampleDeposit := &optypes.DepositTx{
 		SourceHash:          testutils.RandomHash(rng),
 		From:                testutils.RandomAddress(rng),
 		To:                  nil,
@@ -35,7 +36,7 @@ func TestAttributesToReplaceInvalidBlock(t *testing.T) {
 		Gas:                 30_000,
 		IsSystemTransaction: false,
 		Data:                []byte("hello"),
-	})
+	}
 	opaqueDepositTx, err := exampleDeposit.MarshalBinary()
 	require.NoError(t, err)
 
@@ -82,7 +83,7 @@ func TestAttributesToReplaceInvalidBlock(t *testing.T) {
 	require.Equal(t, invalidatedBlock.ParentBeaconBlockRoot, attrs.ParentBeaconBlockRoot)
 	require.Len(t, attrs.Transactions, 2)
 	require.Equal(t, hexutil.Bytes(opaqueDepositTx).String(), attrs.Transactions[0].String())
-	require.Equal(t, uint8(types.DepositTxType), attrs.Transactions[1][0], "remove user tx, add optimistic block system tx")
+	require.Equal(t, uint8(optypes.DepositTxType), attrs.Transactions[1][0], "remove user tx, add optimistic block system tx")
 	require.True(t, attrs.NoTxPool)
 	require.Equal(t, invalidatedBlock.ExecutionPayload.GasLimit, *attrs.GasLimit)
 	d, e := eip1559.DecodeHolocene1559Params(attrs.EIP1559Params[:])
@@ -115,16 +116,16 @@ func TestInvalidatedBlockTx(t *testing.T) {
 		outputRootPreimage := output.Marshal()
 		outputRoot := crypto.Keccak256Hash(outputRootPreimage)
 		tx := InvalidatedBlockSourceDepositTx(outputRootPreimage)
-		require.Equal(t, OptimisticBlockDepositSenderAddress, tx.From(), "from")
-		require.Zero(t, *tx.To(), "to")
-		require.Equal(t, "0", tx.Mint().String(), "mint")
-		require.Equal(t, "0", tx.Value().String(), "value")
-		require.Equal(t, uint64(36_000), tx.Gas(), "gasLimit")
-		require.False(t, tx.IsSystemTx(), "legacy isSystemTx")
-		require.Equal(t, outputRootPreimage, tx.Data(), "data")
+		require.Equal(t, OptimisticBlockDepositSenderAddress, tx.From, "from")
+		require.Zero(t, *tx.To, "to")
+		require.Equal(t, "0", tx.Mint.String(), "mint")
+		require.Equal(t, "0", tx.Value.String(), "value")
+		require.Equal(t, uint64(36_000), tx.Gas, "gasLimit")
+		require.False(t, tx.IsSystemTransaction, "legacy isSystemTx")
+		require.Equal(t, outputRootPreimage, tx.Data, "data")
 		domain := uint256.NewInt(4).Bytes32()
 		sourceHash := crypto.Keccak256Hash(domain[:], outputRoot[:])
-		require.Equal(t, sourceHash, tx.SourceHash(), "sourceHash")
+		require.Equal(t, sourceHash, tx.SourceHash, "sourceHash")
 		encoded, err := tx.MarshalBinary()
 		require.NoError(t, err, "must encode")
 		result, err := DecodeInvalidatedBlockTxFromReplacement([]eth.Data{encoded})
@@ -143,7 +144,7 @@ func TestInvalidatedBlockTx(t *testing.T) {
 	})
 	t.Run("bad tx sender", func(t *testing.T) {
 		rng := rand.New(rand.NewSource(1234))
-		tx := types.NewTx(&types.DepositTx{
+		tx := &optypes.DepositTx{
 			SourceHash:          common.Hash{},
 			From:                testutils.RandomAddress(rng),
 			To:                  &common.Address{},
@@ -152,7 +153,7 @@ func TestInvalidatedBlockTx(t *testing.T) {
 			Gas:                 36_000,
 			IsSystemTransaction: false,
 			Data:                []byte{},
-		})
+		}
 		encoded, err := tx.MarshalBinary()
 		require.NoError(t, err, "must encode")
 		_, err = DecodeInvalidatedBlockTxFromReplacement([]eth.Data{encoded})

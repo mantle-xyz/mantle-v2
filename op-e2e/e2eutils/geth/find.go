@@ -29,7 +29,7 @@ func FindBlock(client *ethclient.Client,
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	for n := from; ; n += dir {
-		b, err := client.BlockByNumber(ctx, big.NewInt(int64(n)))
+		b, err := client.BlockByNumber(ctx, big.NewInt(int64(n))) //nolint:forbidigo // L1: blob lookup by transaction predicate.
 		if err != nil {
 			return nil, fmt.Errorf("fetching block[%d]: %w", n, err)
 		}

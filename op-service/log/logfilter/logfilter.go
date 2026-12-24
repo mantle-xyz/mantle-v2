@@ -54,7 +54,7 @@ Example usage:
 
 	ctx := context.Background()
 	ctx = logfilter.AddLogAttrToContext(ctx, "component", slog.String("database"))
-	databaseLogger := logger.SetContext(ctx)
+	databaseLogger := oplog.WithContext(logger, ctx)
 
 	databaseLogger.Info("database operation") // shown
 	databaseLogger.Debug("debug operation") // shown

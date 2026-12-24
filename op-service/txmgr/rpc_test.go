@@ -1,6 +1,7 @@
 package txmgr
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"testing"
@@ -19,7 +20,6 @@ func TestTxmgrRPC(t *testing.T) {
 	bumpFeeRetryTimeInit := int64(100)
 
 	cfg := Config{}
-	cfg.MinBaseFee.Store(minBaseFeeInit)
 	cfg.MinTipCap.Store(minPriorityFeeInit)
 	cfg.MinBlobTxFee.Store(minBlobFeeInit)
 	cfg.FeeLimitThreshold.Store(feeThresholdInit)
@@ -42,6 +42,14 @@ func TestTxmgrRPC(t *testing.T) {
 
 	rpcClient, err := rpc.Dial(fmt.Sprintf("http://%s", server.Endpoint()))
 	require.NoError(t, err)
+	t.Cleanup(rpcClient.Close)
+
+	// *big.Int implements json.Marshaler. Exercise geth's direct call on
+	// a typed nil, then use the same endpoint with a populated value.
+	var empty json.RawMessage
+	require.NoError(t, rpcClient.CallContext(t.Context(), &empty, "txmgr_getMinBaseFee"))
+	require.JSONEq(t, "null", string(empty))
+	cfg.MinBaseFee.Store(minBaseFeeInit)
 
 	type tcase struct {
 		rpcMethod string

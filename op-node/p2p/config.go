@@ -146,8 +146,7 @@ func DefaultConnManager(conf *Config) (connmgr.ConnManager, error) {
 		int(conf.PeersLo),
 		int(conf.PeersHi),
 		cmgr.WithGracePeriod(conf.PeersGrace),
-		cmgr.WithSilencePeriod(time.Minute),
-		cmgr.WithEmergencyTrim(true))
+		cmgr.WithSilencePeriod(time.Minute))
 }
 
 func (conf *Config) TargetPeers() uint {
@@ -216,6 +215,17 @@ func (conf *Config) Check() error {
 	}
 	if conf.MeshDLazy <= 0 || conf.MeshDLazy > maxMeshParam {
 		return fmt.Errorf("mesh Dlazy param must not be 0 or exceed %d, but got %d", maxMeshParam, conf.MeshDLazy)
+	}
+	// Match GossipSub's cross-field checks before starting the router.
+	p := conf.gossipParams(nil)
+	if p.Dlo > p.D || p.D > p.Dhi {
+		return fmt.Errorf("gossip mesh requires Dlo <= D <= Dhi, got Dlo=%d D=%d Dhi=%d", p.Dlo, p.D, p.Dhi)
+	}
+	if p.Dscore > p.Dhi {
+		return fmt.Errorf("gossip mesh Dhi=%d must be at least Dscore=%d", p.Dhi, p.Dscore)
+	}
+	if p.Dout >= p.Dlo || p.Dout >= p.D/2 {
+		return fmt.Errorf("gossip mesh Dout=%d requires Dlo >= %d and D >= %d, got Dlo=%d D=%d", p.Dout, p.Dout+1, 2*(p.Dout+1), p.Dlo, p.D)
 	}
 	return nil
 }

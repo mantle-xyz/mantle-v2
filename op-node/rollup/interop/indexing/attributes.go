@@ -6,10 +6,11 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
+	optypes "github.com/ethereum-optimism/optimism/op-core/types"
 	"github.com/ethereum-optimism/optimism/op-node/rollup/derive"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
@@ -27,7 +28,7 @@ func AttributesToReplaceInvalidBlock(invalidatedBlock *eth.ExecutionPayloadEnvel
 
 	// Collect all deposit transactions
 	for _, tx := range invalidatedBlock.ExecutionPayload.Transactions {
-		if len(tx) > 0 && tx[0] == types.DepositTxType {
+		if optypes.IsDepositTxBytes(tx) {
 			replaceTxs = append(replaceTxs, tx)
 		}
 	}
@@ -72,10 +73,10 @@ func AttributesToReplaceInvalidBlock(invalidatedBlock *eth.ExecutionPayloadEnvel
 	return attrs
 }
 
-func InvalidatedBlockSourceDepositTx(outputRootPreimage []byte) *types.Transaction {
+func InvalidatedBlockSourceDepositTx(outputRootPreimage []byte) *optypes.DepositTx {
 	outputRoot := crypto.Keccak256Hash(outputRootPreimage)
 	src := derive.InvalidatedBlockSource{OutputRoot: outputRoot}
-	return types.NewTx(&types.DepositTx{
+	return &optypes.DepositTx{
 		SourceHash:          src.SourceHash(),
 		From:                OptimisticBlockDepositSenderAddress,
 		To:                  &common.Address{}, // to the zero address, no EVM execution.
@@ -84,28 +85,29 @@ func InvalidatedBlockSourceDepositTx(outputRootPreimage []byte) *types.Transacti
 		Gas:                 36_000,
 		IsSystemTransaction: false,
 		Data:                outputRootPreimage,
-	})
+	}
 }
 
 func DecodeInvalidatedBlockTxFromReplacement(txs []eth.Data) (*eth.OutputV0, error) {
 	if len(txs) == 0 {
 		return nil, errors.New("expected block-replacement tx and more")
 	}
-	var tx types.Transaction
-	if err := tx.UnmarshalBinary(txs[len(txs)-1]); err != nil {
+	raw := txs[len(txs)-1]
+	if !optypes.IsDepositTxBytes(raw) {
+		var userTx types.Transaction
+		if err := userTx.UnmarshalBinary(raw); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal invalidated-block system tx: %w", err)
+		}
+		return nil, fmt.Errorf("%w: expected deposit tx type, but got %d", ErrNotReplacementBlock, userTx.Type())
+	}
+	tx, err := optypes.UnmarshalDepositTx(raw)
+	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal invalidated-block system tx: %w", err)
 	}
-	return DecodeInvalidatedBlockTx(&tx)
-}
-
-func DecodeInvalidatedBlockTx(tx *types.Transaction) (*eth.OutputV0, error) {
-	if tx.Type() != types.DepositTxType {
-		return nil, fmt.Errorf("%w: expected deposit tx type, but got %d", ErrNotReplacementBlock, tx.Type())
-	}
-	if from := tx.From(); from != OptimisticBlockDepositSenderAddress {
+	if from := tx.From; from != OptimisticBlockDepositSenderAddress {
 		return nil, fmt.Errorf("%w: expected system tx sender, but got %s", ErrNotReplacementBlock, from)
 	}
-	out, err := eth.UnmarshalOutput(tx.Data())
+	out, err := eth.UnmarshalOutput(tx.Data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal output-root preimage: %w", err)
 	}

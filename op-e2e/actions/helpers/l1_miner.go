@@ -12,16 +12,21 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/types/bal"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/trie"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/triedb"
 
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/blobstore"
+	"github.com/ethereum-optimism/optimism/op-service/bigs"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
+
+// L1SlotTime is the simulated beacon slot length in seconds for action tests.
+const L1SlotTime = 12
 
 // L1Miner wraps a L1Replica with instrumented block building ability.
 type L1Miner struct {
@@ -33,9 +38,10 @@ type L1Miner struct {
 	prefCoinbase common.Address
 
 	// L1 block building data
+	l1GasPool        *core.GasPool
+	l1AccessList     *bal.ConstructionBlockAccessList
 	l1BuildingHeader *types.Header             // block header that we add txs to for block building
 	l1BuildingState  *state.StateDB            // state used for block building
-	L1GasPool        *core.GasPool             // track gas used of ongoing building
 	pendingIndices   map[common.Address]uint64 // per account, how many txs from the pool were already included in the block, since the pool is lagging behind block mining.
 	L1Transactions   []*types.Transaction      // collects txs that were successfully included into current block build
 	l1Receipts       []*types.Receipt          // collect receipts of ongoing building
@@ -73,7 +79,7 @@ func (s *L1Miner) ActL1StartBlock(timeDelta uint64) Action {
 		parentHash := parent.Hash()
 		statedb, err := state.New(parent.Root, state.NewDatabase(triedb.NewDatabase(s.l1Database, nil), nil))
 		if err != nil {
-			t.Fatalf("failed to init state db around block %s (state %s): %w", parentHash, parent.Root, err)
+			t.Fatalf("failed to init state db around block %s (state %s): %v", parentHash, parent.Root, err)
 		}
 		header := &types.Header{
 			ParentHash: parentHash,
@@ -104,23 +110,10 @@ func (s *L1Miner) ActL1StartBlock(timeDelta uint64) Action {
 			header.ExcessBlobGas = &excessBlobGas
 			root := crypto.Keccak256Hash([]byte("fake-beacon-block-root"), header.Number.Bytes())
 			header.ParentBeaconRoot = &root
-
-			// Copied from op-e2e/e2eutils/engineapi/block_processor.go
-			// TODO(client-pod#826)
-			// Unfortunately this is not part of any Geth environment setup,
-			// we just have to apply it, like how the Geth block-builder worker does.
-			context := core.NewEVMBlockContext(header, s.l1Chain, nil, s.l1Chain.Config(), statedb)
-			// NOTE: Unlikely to be needed for the beacon block root, but we setup any precompile overrides anyways for forwards-compatibility
-			var precompileOverrides vm.PrecompileOverrides
-			if vmConfig := s.l1Chain.GetVMConfig(); vmConfig != nil && vmConfig.PrecompileOverrides != nil {
-				precompileOverrides = vmConfig.PrecompileOverrides
-			}
-			vmenv := vm.NewEVM(context, statedb, s.l1Chain.Config(), vm.Config{PrecompileOverrides: precompileOverrides})
-			core.ProcessBeaconBlockRoot(*header.ParentBeaconRoot, vmenv)
-
-			if s.l1Chain.Config().IsPrague(header.Number, header.Time) {
-				core.ProcessParentBlockHash(header.ParentHash, vmenv)
-			}
+		}
+		if s.l1Cfg.Config.IsAmsterdam(header.Number, header.Time) {
+			slot := (header.Time - s.l1Cfg.Timestamp) / L1SlotTime
+			header.SlotNumber = &slot
 		}
 
 		s.l1Building = true
@@ -131,7 +124,8 @@ func (s *L1Miner) ActL1StartBlock(timeDelta uint64) Action {
 		s.pendingIndices = make(map[common.Address]uint64)
 		s.l1BuildingBlobSidecars = make([]*types.BlobTxSidecar, 0)
 
-		s.L1GasPool = core.NewGasPool(header.GasLimit)
+		s.l1GasPool = core.NewGasPool(header.GasLimit)
+		s.preExecution(t, parent)
 	}
 }
 
@@ -146,7 +140,9 @@ func (s *L1Miner) ActL1IncludeTx(from common.Address) Action {
 		getPendingIndex := func(from common.Address) uint64 {
 			return s.pendingIndices[from]
 		}
-		tx := firstValidTx(t, from, getPendingIndex, s.Eth.TxPool().ContentFrom, s.EthClient().NonceAt)
+		cl := s.EthClient()
+		defer cl.Close()
+		tx := firstValidTx(t, from, getPendingIndex, s.Eth.TxPool().ContentFrom, cl.NonceAt)
 		s.IncludeTx(t, tx)
 		s.pendingIndices[from] = s.pendingIndices[from] + 1 // won't retry the tx
 	}
@@ -175,22 +171,18 @@ func (s *L1Miner) IncludeTx(t Testing, tx *types.Transaction) *types.Receipt {
 	if tx.Gas() > s.l1BuildingHeader.GasLimit {
 		t.Fatalf("tx consumes %d gas, more than available in L1 block %d", tx.Gas(), s.l1BuildingHeader.GasLimit)
 	}
-	if tx.Gas() > s.L1GasPool.Gas() {
-		t.InvalidAction("action takes too much gas: %d, only have %d", tx.Gas(), s.L1GasPool.Gas())
+	if available := s.RemainingBlockGas(); tx.Gas() > available {
+		t.InvalidAction("action takes too much gas: %d, only have %d", tx.Gas(), available)
 		return nil
 	}
-	s.l1BuildingState.SetTxContext(tx.Hash(), len(s.L1Transactions))
-	blockCtx := core.NewEVMBlockContext(s.l1BuildingHeader, s.l1Chain, nil, s.l1Cfg.Config, s.l1BuildingState)
-	evm := vm.NewEVM(blockCtx, s.l1BuildingState, s.l1Cfg.Config, *s.l1Chain.GetVMConfig())
-	receipt, err := core.ApplyTransaction(
-		evm, s.L1GasPool, s.l1BuildingState, s.l1BuildingHeader, tx.WithoutBlobTxSidecar())
+	bare := tx.WithoutBlobTxSidecar()
+	receipt, err := s.applyTransaction(t, bare)
 	if err != nil {
 		s.l1TxFailed = append(s.l1TxFailed, tx)
 		t.Fatalf("failed to apply transaction to L1 block (tx %d): %v", len(s.L1Transactions), err)
 	}
-	s.l1BuildingHeader.GasUsed = receipt.CumulativeGasUsed
 	s.l1Receipts = append(s.l1Receipts, receipt)
-	s.L1Transactions = append(s.L1Transactions, tx.WithoutBlobTxSidecar())
+	s.L1Transactions = append(s.L1Transactions, bare)
 	if tx.Type() == types.BlobTxType {
 		require.True(t, s.l1Cfg.Config.IsCancun(s.l1BuildingHeader.Number, s.l1BuildingHeader.Time), "L1 must be cancun to process blob tx")
 		sidecar := tx.BlobTxSidecar()
@@ -254,53 +246,40 @@ func (s *L1Miner) ActL1EndBlock(t Testing) *types.Block {
 	}
 
 	s.l1Building = false
-	s.l1BuildingHeader.GasUsed = s.l1BuildingHeader.GasLimit - s.L1GasPool.Gas()
-	s.l1BuildingHeader.Root = s.l1BuildingState.IntermediateRoot(s.l1Cfg.Config.IsEIP158(s.l1BuildingHeader.Number))
-
-	var withdrawals []*types.Withdrawal
-	if s.l1Cfg.Config.IsShanghai(s.l1BuildingHeader.Number, s.l1BuildingHeader.Time) {
-		withdrawals = make([]*types.Withdrawal, 0)
+	header := s.l1BuildingHeader
+	header.GasUsed = s.l1GasPool.Used()
+	body := &types.Body{Transactions: s.L1Transactions}
+	if s.l1Cfg.Config.IsShanghai(header.Number, header.Time) {
+		body.Withdrawals = types.Withdrawals{}
 	}
-
-	if s.l1Cfg.Config.IsPrague(s.l1BuildingHeader.Number, s.l1BuildingHeader.Time) {
-		// Don't process requests for now.
-		s.l1BuildingHeader.RequestsHash = &types.EmptyRequestsHash
+	var logs []*types.Log
+	for _, receipt := range s.l1Receipts {
+		logs = append(logs, receipt.Logs...)
 	}
+	block := s.assembleBlock(t, body, logs)
+	root, err := s.commitState()
+	require.NoError(t, err, "commit L1 state")
+	require.Equal(t, block.Root(), root, "no unexpected change in state-root")
+	require.NoError(t, s.l1BuildingState.Database().TrieDB().Commit(root, false), "write L1 trie")
 
-	isCancun := s.l1Cfg.Config.IsCancun(s.l1BuildingHeader.Number, s.l1BuildingHeader.Time)
-	// Write state changes to db
-	root, err := s.l1BuildingState.Commit(s.l1BuildingHeader.Number.Uint64(), s.l1Cfg.Config.IsEIP158(s.l1BuildingHeader.Number), isCancun)
-	if err != nil {
-		t.Fatalf("l1 state write error: %v", err)
-	}
-	require.Equal(t, s.l1BuildingHeader.Root, root, "no unexpected change in state-root")
-	block := types.NewBlock(s.l1BuildingHeader, &types.Body{Transactions: s.L1Transactions, Withdrawals: withdrawals}, s.l1Receipts, trie.NewStackTrie(nil), types.DefaultBlockConfig)
-
-	if err := s.l1BuildingState.Database().TrieDB().Commit(root, false); err != nil {
-		t.Fatalf("l1 trie write error: %v", err)
-	}
-	// now that the blob txs are in a canonical block, flush them to the blob store
-	// Use global blob index across all transactions in the block (not per-transaction index)
+	_, err = s.l1Chain.InsertChain(types.Blocks{block})
+	require.NoError(t, err, "insert L1 block")
+	// Derivation indexes blobs across the entire block, including duplicates.
 	globalBlobIndex := uint64(0)
 	for _, sidecar := range s.l1BuildingBlobSidecars {
 		for i, h := range sidecar.BlobHashes() {
 			blob := (*eth.Blob)(&sidecar.Blobs[i])
-			// Use globalBlobIndex instead of i to match derivation pipeline's indexing
 			indexedHash := eth.IndexedBlobHash{Index: globalBlobIndex, Hash: h}
 			s.blobStore.StoreBlob(block.Time(), indexedHash, blob)
 			globalBlobIndex++
 		}
-	}
-	_, err = s.l1Chain.InsertChain(types.Blocks{block})
-	if err != nil {
-		t.Fatalf("failed to insert block into l1 chain: %v", err)
 	}
 	return block
 }
 
 func (s *L1Miner) ActEmptyBlock(t Testing) *types.Block {
 	t.Helper()
-	s.ActL1StartBlock(12)(t)
+	s.ActL1StartBlock(L1SlotTime)(t)
 	return s.ActL1EndBlock(t)
 }
 
@@ -317,4 +296,64 @@ func (s *L1Miner) ActBuildToOsaka(t Testing) *types.Block {
 
 func (s *L1Miner) Close() error {
 	return s.L1Replica.Close()
+}
+
+// Follow the L1 builder in Optimism #24176 and #24355. The pre-execution
+// system calls occupy access index 0, followed by the transactions and the
+// post-execution calls, in that order.
+func (s *L1Miner) preExecution(t Testing, parent *types.Header) {
+	header := s.l1BuildingHeader
+	evm := vm.NewEVM(core.NewEVMBlockContext(header, s.l1Chain, nil), s.l1BuildingState, s.l1Cfg.Config, vm.Config{})
+	defer evm.Release()
+	s.l1AccessList = core.PreExecution(t.Ctx(), header.ParentBeaconRoot, parent, s.l1Cfg.Config, evm, header.Number, header.Time)
+}
+
+func (s *L1Miner) RemainingBlockGas() uint64 {
+	header := s.l1BuildingHeader
+	return s.l1GasPool.Available(s.l1Cfg.Config.IsAmsterdam(header.Number, header.Time))
+}
+
+func (s *L1Miner) applyTransaction(t Testing, tx *types.Transaction) (*types.Receipt, error) {
+	header := s.l1BuildingHeader
+	index := len(s.L1Transactions)
+	s.l1BuildingState.SetTxContext(tx.Hash(), index, uint32(index+1))
+	evm := vm.NewEVM(core.NewEVMBlockContext(header, s.l1Chain, nil), s.l1BuildingState, s.l1Cfg.Config, *s.l1Chain.GetVMConfig())
+	defer evm.Release()
+	receipt, accessList, err := core.ApplyTransaction(t.Ctx(), evm, s.l1GasPool, s.l1BuildingState, header, tx)
+	if err != nil {
+		return nil, err
+	}
+	if s.l1AccessList != nil {
+		s.l1AccessList.Merge(accessList)
+	}
+	return receipt, nil
+}
+
+func (s *L1Miner) assembleBlock(t Testing, body *types.Body, logs []*types.Log) *types.Block {
+	header := s.l1BuildingHeader
+	evm := vm.NewEVM(core.NewEVMBlockContext(header, s.l1Chain, nil), s.l1BuildingState, s.l1Cfg.Config, vm.Config{})
+	defer evm.Release()
+	requests, accessList, err := core.PostExecution(t.Ctx(), s.l1Cfg.Config, header.Number, header.Time,
+		logs, body.Withdrawals, evm, uint32(len(body.Transactions)+1))
+	require.NoError(t, err, "L1 post-execution")
+	if requests != nil {
+		hash := types.CalcRequestsHash(requests)
+		header.RequestsHash = &hash
+	}
+	if s.l1AccessList != nil {
+		s.l1AccessList.Merge(accessList)
+	}
+	return core.AssembleBlock(s.l1Chain, header, s.l1BuildingState, body, s.l1Receipts, s.l1AccessList)
+}
+
+func (s *L1Miner) commitState() (common.Hash, error) {
+	header := s.l1BuildingHeader
+	rules := s.l1Cfg.Config.Rules(header.Number, true, header.Time)
+	return s.l1BuildingState.Commit(rules, bigs.Uint64Strict(header.Number))
+}
+
+// CalldataIntrinsicGas is for the ordinary Istanbul-priced L2 transfers
+// generated by the batcher and span-batch tests, without an access list.
+func CalldataIntrinsicGas(data []byte) (uint64, error) {
+	return core.IntrinsicGas(data, nil, nil, common.Address{}, &common.Address{}, nil, params.Rules{IsHomestead: true, IsIstanbul: true})
 }

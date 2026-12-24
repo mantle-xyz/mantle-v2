@@ -5,8 +5,19 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMantleCheckInitialization(t *testing.T) {
+	cfg, err := NewDeployConfig("../../packages/contracts-bedrock/deploy-config/mantle-devnet.json")
+	require.NoError(t, err)
+	cfg.EIP1559DenominatorCanyon = cfg.EIP1559Denominator
+	cfg.ActivateMantleForkAtOffset(forks.MantleArsia, 100)
+	require.NoError(t, cfg.MantleCheck(log.Root()))
+	cfg.L2GenesisBlockGasLimit = 0
+	require.ErrorContains(t, cfg.MantleCheck(log.Root()), "L2 genesis block gas limit cannot be 0")
+}
 
 func TestSolidityMantleForkNumberElysium(t *testing.T) {
 	schedule := DefaultMantleHardforkSchedule()

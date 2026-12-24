@@ -8,8 +8,34 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum-optimism/optimism/op-core/forks"
-	"github.com/ethereum/go-ethereum/params"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
+	"github.com/ethereum-optimism/optimism/op-service/eth"
 )
+
+// Skadi activates newPayloadV4 before Isthmus. Limb upgrades only getPayload.
+func TestMantleEngineAPIVersions_SkadiAndLimb(t *testing.T) {
+	skadi, limb, arsia := uint64(10), uint64(20), uint64(30)
+	cfg := &Config{}
+	cfg.MantleActivateAt(forks.MantleSkadi, skadi)
+	cfg.MantleLimbTime = &limb
+	cfg.MantleArsiaTime = &arsia
+	require.NoError(t, cfg.AlignOpWithMantle())
+	for _, tc := range []struct {
+		ts                          uint64
+		fcu, newPayload, getPayload eth.EngineAPIMethod
+	}{
+		{skadi - 1, eth.FCUV1, eth.NewPayloadV2, eth.GetPayloadV2},
+		{skadi, eth.FCUV3, eth.NewPayloadV4, eth.GetPayloadV4},
+		{limb - 1, eth.FCUV3, eth.NewPayloadV4, eth.GetPayloadV4},
+		{limb, eth.FCUV3, eth.NewPayloadV4, eth.GetPayloadV5},
+		{arsia, eth.FCUV3, eth.NewPayloadV4, eth.GetPayloadV5},
+	} {
+		attrs := &eth.PayloadAttributes{Timestamp: eth.Uint64Quantity(tc.ts)}
+		require.Equal(t, tc.fcu, cfg.ForkchoiceUpdatedVersion(attrs), "timestamp %d", tc.ts)
+		require.Equal(t, tc.newPayload, cfg.NewPayloadVersion(tc.ts), "timestamp %d", tc.ts)
+		require.Equal(t, tc.getPayload, cfg.GetPayloadVersion(tc.ts), "timestamp %d", tc.ts)
+	}
+}
 
 // TestMantleActivations tests the activation condition of the various Mantle upgrades.
 func TestMantleActivations(t *testing.T) {
@@ -526,7 +552,7 @@ func TestAlignOpWithMantle(t *testing.T) {
 
 	t.Run("ChainOpConfigAlreadySet", func(t *testing.T) {
 		cfg := randConfig()
-		cfg.ChainOpConfig = &params.OptimismConfig{
+		cfg.ChainOpConfig = &opparams.OptimismConfig{
 			EIP1559Elasticity:  8,
 			EIP1559Denominator: 100,
 		}

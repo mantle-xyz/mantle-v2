@@ -6,8 +6,6 @@ import (
 	"path"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-e2e/config/secrets"
-	"github.com/ethereum-optimism/optimism/op-supervisor/supervisor/backend/depset"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
@@ -19,10 +17,14 @@ import (
 
 	altda "github.com/ethereum-optimism/optimism/op-alt-da"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
+	opgenesis "github.com/ethereum-optimism/optimism/op-core/genesis"
+	opparams "github.com/ethereum-optimism/optimism/op-core/params"
 	"github.com/ethereum-optimism/optimism/op-core/predeploys"
 	"github.com/ethereum-optimism/optimism/op-e2e/config"
+	"github.com/ethereum-optimism/optimism/op-e2e/config/secrets"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum-optimism/optimism/op-supervisor/supervisor/backend/depset"
 )
 
 var testingJWTSecret = [32]byte{123}
@@ -115,7 +117,7 @@ func MakeMantleDeployParams(t require.TestingT, tp *TestParams) *DeployParams {
 // SetupData bundles the L1, L2, rollup and deployment configuration data: everything for a full test setup.
 type SetupData struct {
 	L1Cfg         *core.Genesis
-	L2Cfg         *core.Genesis
+	L2Cfg         *opgenesis.Genesis
 	RollupCfg     *rollup.Config
 	DependencySet depset.DependencySet
 	ChainSpec     *rollup.ChainSpec
@@ -183,13 +185,20 @@ func GetMantleL2AllocsMode(dc *genesis.DeployConfig, t uint64) genesis.L2AllocsM
 	return genesis.L2AllocsLimb
 }
 
-// Setup computes the testing setup configurations from deployment configuration and optional allocation parameters.
-func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *SetupData {
+// SetupMantleL1 builds only the L1 portion of a Mantle test network. L1
+// action tests do not need an L2 execution client or its genesis decoder.
+func SetupMantleL1(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) (*genesis.DeployConfig, *core.Genesis, *genesis.L1Deployments) {
 	deployConf := deployParams.DeployConfig.Copy()
 	deployConf.L1GenesisBlockTimestamp = hexutil.Uint64(time.Now().Unix())
 	logger := log.NewLogger(log.DiscardHandler())
-	require.NoError(t, deployConf.Check(logger))
+	// Use MantleCheck instead of Check to allow multiple forks at the same time
+	// This is necessary for Arsia fork which encompasses multiple OP Stack forks
+	require.NoError(t, deployConf.MantleCheck(logger))
+	l1Genesis, deployments := buildL1(t, deployParams, deployConf, alloc)
+	return deployConf, l1Genesis, deployments
+}
 
+func buildL1(t require.TestingT, deployParams *DeployParams, deployConf *genesis.DeployConfig, alloc *AllocParams) (*core.Genesis, *genesis.L1Deployments) {
 	l1Deployments := config.L1Deployments(deployParams.AllocType)
 	require.NoError(t, l1Deployments.Check(deployConf))
 
@@ -199,6 +208,9 @@ func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *
 		l1Deployments,
 	)
 	require.NoError(t, err, "failed to create l1 genesis")
+	// Older test allocs lack the L1 system queues called at the end of each
+	// block from Prague. Install them before applying explicit test overrides.
+	genesis.InstallL1RequestQueues(l1Genesis.Config, l1Genesis.Alloc)
 	if alloc.PrefundTestUsers {
 		for _, addr := range deployParams.Addresses.All() {
 			l1Genesis.Alloc[addr] = types.Account{
@@ -209,13 +221,11 @@ func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *
 	for addr, val := range alloc.L1Alloc {
 		l1Genesis.Alloc[addr] = val
 	}
+	return l1Genesis, l1Deployments
+}
 
-	l1Block := l1Genesis.ToBlock()
-
-	allocsMode := GetL2AllocsMode(deployConf, l1Block.Time())
-	l2Allocs := config.L2Allocs(deployParams.AllocType, allocsMode)
-	l2Genesis, err := genesis.BuildL2Genesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
-	require.NoError(t, err, "failed to create l2 genesis")
+// Apply overrides before computing the rollup genesis hash or starting an engine.
+func applyL2Allocs(l2Genesis *opgenesis.Genesis, deployParams *DeployParams, alloc *AllocParams) {
 	if alloc.PrefundTestUsers {
 		for _, addr := range deployParams.Addresses.All() {
 			l2Genesis.Alloc[addr] = types.Account{
@@ -226,6 +236,23 @@ func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *
 	for addr, val := range alloc.L2Alloc {
 		l2Genesis.Alloc[addr] = val
 	}
+}
+
+// Setup computes the testing setup configurations from deployment configuration and optional allocation parameters.
+func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *SetupData {
+	deployConf := deployParams.DeployConfig.Copy()
+	deployConf.L1GenesisBlockTimestamp = hexutil.Uint64(time.Now().Unix())
+	logger := log.NewLogger(log.DiscardHandler())
+	require.NoError(t, deployConf.Check(logger))
+
+	l1Genesis, l1Deployments := buildL1(t, deployParams, deployConf, alloc)
+	l1Block := l1Genesis.ToBlock()
+
+	allocsMode := GetL2AllocsMode(deployConf, l1Block.Time())
+	l2Allocs := config.L2Allocs(deployParams.AllocType, allocsMode)
+	l2Genesis, err := genesis.BuildL2Genesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
+	require.NoError(t, err, "failed to create l2 genesis")
+	applyL2Allocs(l2Genesis, deployParams, alloc)
 
 	var pcfg *rollup.AltDAConfig
 	if deployConf.UseAltDA {
@@ -271,7 +298,7 @@ func Setup(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *
 		JovianTime:             deployConf.JovianTime(uint64(deployConf.L1GenesisBlockTimestamp)),
 		InteropTime:            deployConf.InteropTime(uint64(deployConf.L1GenesisBlockTimestamp)),
 		AltDAConfig:            pcfg,
-		ChainOpConfig: &params.OptimismConfig{
+		ChainOpConfig: &opparams.OptimismConfig{
 			EIP1559Elasticity:        deployConf.EIP1559Elasticity,
 			EIP1559Denominator:       deployConf.EIP1559Denominator,
 			EIP1559DenominatorCanyon: &deployConf.EIP1559DenominatorCanyon,
@@ -421,11 +448,8 @@ func ApplyMantleDeployConfigForks(deployConfig *genesis.DeployConfig) {
 	deployConfig.L1PragueTimeOffset = new(hexutil.Uint64)
 	//activate L1 Osaka
 	deployConfig.L1OsakaTimeOffset = new(hexutil.Uint64)
-	deployConfig.L1BlobScheduleConfig = &params.BlobScheduleConfig{
-		Cancun: params.DefaultCancunBlobConfig,
-		Prague: params.DefaultPragueBlobConfig,
-		Osaka:  params.DefaultOsakaBlobConfig, // Max = 9
-	}
+	schedule := *params.DefaultBlobSchedule
+	deployConfig.L1BlobScheduleConfig = &schedule
 }
 
 // SetupMantleNormal creates a Mantle test environment based on DeployConfig
@@ -434,34 +458,7 @@ func ApplyMantleDeployConfigForks(deployConfig *genesis.DeployConfig) {
 // 2. Does NOT modify any fork times - respects what's in DeployConfig
 // 3. Applies Mantle overrides to map OP Stack forks to Mantle forks
 func SetupMantleNormal(t require.TestingT, deployParams *DeployParams, alloc *AllocParams) *SetupData {
-	deployConf := deployParams.DeployConfig.Copy()
-	deployConf.L1GenesisBlockTimestamp = hexutil.Uint64(time.Now().Unix())
-	logger := log.NewLogger(log.DiscardHandler())
-	// Use MantleCheck instead of Check to allow multiple forks at the same time
-	// This is necessary for Arsia fork which encompasses multiple OP Stack forks
-	require.NoError(t, deployConf.MantleCheck(logger))
-
-	l1Deployments := config.L1Deployments(deployParams.AllocType)
-	require.NoError(t, l1Deployments.Check(deployConf))
-
-	// Build L1 genesis
-	l1Genesis, err := genesis.BuildL1DeveloperGenesis(
-		deployConf,
-		config.L1Allocs(deployParams.AllocType),
-		l1Deployments,
-	)
-	require.NoError(t, err, "failed to create l1 genesis")
-	if alloc.PrefundTestUsers {
-		for _, addr := range deployParams.Addresses.All() {
-			l1Genesis.Alloc[addr] = types.Account{
-				Balance: Ether(1e12),
-			}
-		}
-	}
-	for addr, val := range alloc.L1Alloc {
-		l1Genesis.Alloc[addr] = val
-	}
-
+	deployConf, l1Genesis, l1Deployments := SetupMantleL1(t, deployParams, alloc)
 	l1Block := l1Genesis.ToBlock()
 
 	// Build L2 genesis
@@ -473,23 +470,11 @@ func SetupMantleNormal(t require.TestingT, deployParams *DeployParams, alloc *Al
 	// This ensures ShanghaiTime and CancunTime are correctly mapped to MantleSkadiTime
 	l2Genesis, err := genesis.BuildMantleGenesis(deployConf, l2Allocs, eth.BlockRefFromHeader(l1Block.Header()))
 	require.NoError(t, err, "failed to create l2 genesis")
-	if alloc.PrefundTestUsers {
-		for _, addr := range deployParams.Addresses.All() {
-			l2Genesis.Alloc[addr] = types.Account{
-				Balance: Ether(1e12),
-			}
-		}
-	}
-	for addr, val := range alloc.L2Alloc {
-		l2Genesis.Alloc[addr] = val
-	}
+	applyL2Allocs(l2Genesis, deployParams, alloc)
 
-	// Apply GasPriceOracleTokenRatio override if specified in DeployConfig.
-	// The forge-generated L2 allocs contain a default tokenRatio (3000), but tests may
-	// need to override this value. If GasPriceOracleTokenRatio is non-zero, we override
-	// the storage slot 0 of GasPriceOracle contract.
-	if deployConf.GasPriceOracleTokenRatio != 0 {
-		ApplyGasPriceOracleTokenRatioOverride(l2Genesis, deployConf.GasPriceOracleTokenRatio)
+	// Override the default token ratio in slot zero of the forge-generated oracle.
+	if ratio := deployConf.GasPriceOracleTokenRatio; ratio != 0 {
+		ApplyGasPriceOracleTokenRatioOverride(l2Genesis, ratio)
 	}
 
 	// Setup AltDA if needed
@@ -547,7 +532,7 @@ func SetupMantleNormal(t require.TestingT, deployParams *DeployParams, alloc *Al
 		MantleArsiaTime:   deployConf.MantleArsiaTime(uint64(deployConf.L1GenesisBlockTimestamp)),
 		MantleElysiumTime: deployConf.MantleElysiumTime(uint64(deployConf.L1GenesisBlockTimestamp)),
 		AltDAConfig:       pcfg,
-		ChainOpConfig: &params.OptimismConfig{
+		ChainOpConfig: &opparams.OptimismConfig{
 			EIP1559Elasticity:        deployConf.EIP1559Elasticity,
 			EIP1559Denominator:       deployConf.EIP1559Denominator,
 			EIP1559DenominatorCanyon: &deployConf.EIP1559DenominatorCanyon,
@@ -576,23 +561,13 @@ func SetupMantleNormal(t require.TestingT, deployParams *DeployParams, alloc *Al
 	}
 }
 
-// ApplyGasPriceOracleTokenRatioOverride modifies the GasPriceOracle storage in the L2 genesis
-// to set the tokenRatio value. This is useful for tests that need to override the default
-// tokenRatio (3000) that comes from forge-generated allocs.
-//
-// This function should be called AFTER SetupMantleNormal to override the tokenRatio.
-//
-// Example usage:
-//
-//	sd := e2eutils.SetupMantleNormal(t, dp, helpers.DefaultAlloc)
-//	e2eutils.ApplyGasPriceOracleTokenRatioOverride(sd.L2Cfg, 1) // Set tokenRatio to 1
-func ApplyGasPriceOracleTokenRatioOverride(l2Genesis *core.Genesis, tokenRatio uint64) {
-	tokenRatioSlot := common.BigToHash(big.NewInt(0))
-	gpoAccount := l2Genesis.Alloc[predeploys.GasPriceOracleAddr]
-
-	if gpoAccount.Storage == nil {
-		gpoAccount.Storage = map[common.Hash]common.Hash{}
+// ApplyGasPriceOracleTokenRatioOverride updates the oracle before computing
+// the rollup genesis hash. Set GasPriceOracleTokenRatio before SetupMantleNormal.
+func ApplyGasPriceOracleTokenRatioOverride(l2Genesis *opgenesis.Genesis, tokenRatio uint64) {
+	gpo := l2Genesis.Alloc[predeploys.GasPriceOracleAddr]
+	if gpo.Storage == nil {
+		gpo.Storage = make(map[common.Hash]common.Hash)
 	}
-	gpoAccount.Storage[tokenRatioSlot] = common.BigToHash(new(big.Int).SetUint64(tokenRatio))
-	l2Genesis.Alloc[predeploys.GasPriceOracleAddr] = gpoAccount
+	gpo.Storage[common.Hash{}] = common.BigToHash(new(big.Int).SetUint64(tokenRatio))
+	l2Genesis.Alloc[predeploys.GasPriceOracleAddr] = gpo
 }

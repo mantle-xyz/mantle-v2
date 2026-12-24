@@ -178,7 +178,8 @@ func (ms *InteropMonitorService) dial(ctx context.Context, l2Rpc string) (*sourc
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
-	ethClient, err := sources.NewEthClient(client, ms.Log, nil, sources.DefaultEthClientConfig(1000))
+	cfg := sources.DefaultEthClientConfig(1000)
+	ethClient, err := sources.NewEthClient(client, ms.Log, nil, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create eth client: %w", err)
 	}

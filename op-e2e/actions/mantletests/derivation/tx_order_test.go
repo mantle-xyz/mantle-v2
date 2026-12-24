@@ -69,7 +69,7 @@ func TestL2TxOrderConsistency(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Prepare L1 block
 	miner.ActEmptyBlock(t)
@@ -111,7 +111,7 @@ func TestL2TxOrderConsistency(gt *testing.T) {
 		t.Logf("Sent tx %d: hash=%s", i, receipt.TxHash.Hex())
 	}
 
-	l2BlockNum := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	l2BlockNum := seqEngine.LatestHeader(t).Number.Uint64()
 	t.Logf("All %d transactions sent, current L2 block: %d", numTxs, l2BlockNum)
 
 	t.Log("PHASE 2: Submit batch to L1")
@@ -153,14 +153,9 @@ func TestL2TxOrderConsistency(gt *testing.T) {
 	// Iterate through all L2 blocks to collect transactions
 	genesisBlockNum := sd.RollupCfg.Genesis.L2.Number
 	for blockNum := genesisBlockNum + 1; blockNum <= l2BlockNum; blockNum++ {
-		block := seqEngine.L2Chain().GetBlockByNumber(blockNum)
-		require.NotNil(t, block, "Block %d should exist", blockNum)
-
-		for _, tx := range block.Transactions() {
-			// Skip deposit transactions (system transactions)
-			if tx.Type() == types.DepositTxType {
-				continue
-			}
+		_, txs, err := seqEngine.SourceClient().InfoAndUserTxsByNumber(t.Ctx(), blockNum)
+		require.NoError(t, err, "read block %d", blockNum)
+		for _, tx := range txs {
 			derivedTxs = append(derivedTxs, tx)
 			derivedTxHashes = append(derivedTxHashes, tx.Hash())
 		}
@@ -236,7 +231,7 @@ func TestHighTpsDerivationStability(gt *testing.T) {
 		DataAvailabilityType:     batcherFlags.BlobsType,
 		ForceSubmitSingularBatch: true,
 		EnableCellProofs:         true,
-	}, rollupSeqCl, miner.EthClient(), seqEngine.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
+	}, rollupSeqCl, miner.EthClient(), seqEngine.EngineClient(t, sd.RollupCfg))
 
 	// Prepare L1 block
 	miner.ActEmptyBlock(t)
@@ -315,14 +310,14 @@ func TestHighTpsDerivationStability(gt *testing.T) {
 		// End the block after including all transactions from this round
 		sequencer.ActL2EndBlock(t)
 
-		l2BlockNum := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+		l2BlockNum := seqEngine.LatestHeader(t).Number.Uint64()
 		if (round+1)%10 == 0 {
 			t.Logf("Progress: %d/%d rounds completed, %d txs sent, current L2 block: %d (avg %d tx/block)",
 				round+1, numRounds, totalTxsSent, l2BlockNum, txsPerRound)
 		}
 	}
 
-	finalL2Block := seqEngine.L2Chain().CurrentBlock().Number.Uint64()
+	finalL2Block := seqEngine.LatestHeader(t).Number.Uint64()
 	t.Logf("Phase 1 complete: %d rounds, %d transactions sent, L2 block: %d",
 		numRounds, totalTxsSent, finalL2Block)
 
@@ -362,24 +357,13 @@ func TestHighTpsDerivationStability(gt *testing.T) {
 		"Verifier should derive all L2 blocks")
 	t.Logf("Verifier synced to L2 block %d", verifierSafeHead.Number)
 
-	// Verify block continuity (no missing blocks)
+	// Fetch every block and count only user transactions, excluding deposits.
+	actualTxCount := 0
 	genesisBlockNum := sd.RollupCfg.Genesis.L2.Number
 	for blockNum := genesisBlockNum + 1; blockNum <= finalL2Block; blockNum++ {
-		block := seqEngine.L2Chain().GetBlockByNumber(blockNum)
-		require.NotNil(t, block, "Block %d should exist", blockNum)
-	}
-	t.Logf("All %d L2 blocks exist (no missing blocks)", finalL2Block-genesisBlockNum)
-
-	// Verify all transactions were included
-	actualTxCount := 0
-	for blockNum := genesisBlockNum + 1; blockNum <= finalL2Block; blockNum++ {
-		block := seqEngine.L2Chain().GetBlockByNumber(blockNum)
-		for _, tx := range block.Transactions() {
-			// Skip deposit transactions
-			if tx.Type() != types.DepositTxType {
-				actualTxCount++
-			}
-		}
+		_, txs, err := seqEngine.SourceClient().InfoAndUserTxsByNumber(t.Ctx(), blockNum)
+		require.NoError(t, err, "read block %d", blockNum)
+		actualTxCount += len(txs)
 	}
 
 	require.Equal(t, totalExpectedTxs, actualTxCount,

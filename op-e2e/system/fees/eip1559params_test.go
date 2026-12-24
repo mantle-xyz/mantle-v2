@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-core/eip1559"
 	op_e2e "github.com/ethereum-optimism/optimism/op-e2e"
 
 	legacybindings "github.com/ethereum-optimism/optimism/op-e2e/bindings"
@@ -14,7 +15,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-e2e/system/e2esys"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,7 +82,7 @@ func TestEIP1559Params(t *testing.T) {
 	require.NoError(t, err, "reading elasticity")
 	require.Equal(t, expectedElasticity, elasticity)
 
-	_, err = geth.WaitForL1OriginOnL2(sys.RollupConfig, receipt.BlockNumber.Uint64(), l2Seq, txTimeoutDuration)
+	_, err = geth.WaitForL1OriginOnL2(sys.RollupConfig, receipt.BlockNumber.Uint64(), sys.NodeSourceClient("sequencer"), txTimeoutDuration)
 	require.NoError(t, err, "waiting for L2 block to include the sysconfig update")
 
 	h, err := l2Seq.HeaderByNumber(context.Background(), nil)
@@ -97,8 +97,8 @@ func TestEIP1559Params(t *testing.T) {
 
 	b, err := geth.WaitForBlock(big.NewInt(h.Number.Int64()+1), l2Seq)
 	require.NoError(t, err, "waiting for next L2 block")
-	require.Equal(t, expectedNextFee, b.Header().BaseFee.Int64())
+	require.Equal(t, expectedNextFee, b.BaseFee.Int64())
 
 	// confirm the extraData is still being set as expected
-	require.Equal(t, eip1559.EncodeHoloceneExtraData(uint64(expectedDenom), uint64(expectedElasticity)), b.Header().Extra)
+	require.Equal(t, eip1559.EncodeHoloceneExtraData(uint64(expectedDenom), uint64(expectedElasticity)), b.Extra)
 }

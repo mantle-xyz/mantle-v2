@@ -3,34 +3,43 @@ package deployer
 import (
 	"context"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-service/ioutil"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script"
-	"github.com/ethereum-optimism/optimism/op-chain-ops/script/forking"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/broadcaster"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/pipeline"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/env"
-	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
-	"github.com/ethereum/go-ethereum/rpc"
 )
 
 func MantleApplyPipeline(
 	ctx context.Context,
 	opts ApplyPipelineOpts,
 ) error {
+	if _, err := NewDeploymentTarget(string(opts.DeploymentTarget)); err != nil {
+		return err
+	}
 	intent := opts.Intent
 	if err := intent.Check(); err != nil {
 		return err
 	}
 	st := opts.State
+
+	deployer := common.Address{0x01}
+	if opts.DeployerPrivateKey != nil {
+		deployer = crypto.PubkeyToAddress(opts.DeployerPrivateKey.PublicKey)
+	}
+
+	if opts.DeploymentTarget == DeploymentTargetGenesis {
+		if err := checkGenesisInputs(intent, st, deployer); err != nil {
+			return err
+		}
+	}
 
 	l1ArtifactsFS, err := artifacts.Download(ctx, intent.L1ContractsLocator, ioutil.BarProgressor(), opts.CacheDir)
 	if err != nil {
@@ -53,121 +62,48 @@ func MantleApplyPipeline(
 		L2: l2ArtifactsFS,
 	}
 
-	deployer := common.Address{0x01}
-	if opts.DeployerPrivateKey != nil {
-		deployer = crypto.PubkeyToAddress(opts.DeployerPrivateKey.PublicKey)
+	if err := pipeline.PreflightL2Genesis(ctx, intent, bundle, st, true); err != nil {
+		return err
 	}
 
-	var bcaster broadcaster.Broadcaster
-	var l1RPC *rpc.Client
 	var l1Client *ethclient.Client
-	var l1Host *script.Host
-
-	initForkHost := func() error {
-		l1Host, err = env.DefaultScriptHost(
-			bcaster,
-			opts.Logger,
-			deployer,
-			bundle.L1,
-			script.WithForkHook(func(cfg *script.ForkConfig) (forking.ForkSource, error) {
-				src, err := forking.RPCSourceByNumber(cfg.URLOrAlias, l1RPC, *cfg.BlockNumber)
-				if err != nil {
-					return nil, fmt.Errorf("failed to create RPC fork source: %w", err)
-				}
-				return forking.Cache(src), nil
-			}),
-		)
-		if err != nil {
-			return fmt.Errorf("failed to create L1 script host: %w", err)
-		}
-
-		latest, err := l1Client.HeaderByNumber(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("failed to get latest block: %w", err)
-		}
-
-		if _, err := l1Host.CreateSelectFork(
-			script.ForkWithURLOrAlias("main"),
-			script.ForkWithBlockNumberU256(latest.Number),
-		); err != nil {
-			return fmt.Errorf("failed to select fork: %w", err)
-		}
-
-		return nil
-	}
+	var live *opcm.ForgeLive
+	var genesis *forge.GenesisState
+	var mantleScripts *opcm.MantleScripts
 
 	switch opts.DeploymentTarget {
 	case DeploymentTargetLive:
-		l1RPC, err = rpc.Dial(opts.L1RPCUrl)
+		live, err = opcm.NewForgeLive(ctx, bundle.L1, opts.L1RPCUrl, opts.DeployerPrivateKey, opts.Logger)
 		if err != nil {
-			return fmt.Errorf("failed to connect to L1 RPC: %w", err)
+			return fmt.Errorf("prepare Forge deployment: %w", err)
 		}
-
-		l1Client = ethclient.NewClient(l1RPC)
-
-		chainID, err := l1Client.ChainID(ctx)
+		defer live.Close()
+		l1Client = live.Client
+		mantleScripts, err = opcm.NewMantleLiveScripts(ctx, live)
 		if err != nil {
-			return fmt.Errorf("failed to get chain ID: %w", err)
-		}
-
-		signer := opcrypto.SignerFnFromBind(opcrypto.PrivateKeySignerFn(opts.DeployerPrivateKey, chainID))
-
-		bcaster, err = broadcaster.NewKeyedBroadcaster(broadcaster.KeyedBroadcasterOpts{
-			Logger:  opts.Logger,
-			ChainID: new(big.Int).SetUint64(intent.L1ChainID),
-			Client:  l1Client,
-			Signer:  signer,
-			From:    deployer,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create broadcaster: %w", err)
-		}
-
-		if err := initForkHost(); err != nil {
-			return fmt.Errorf("failed to initialize L1 host: %w", err)
-		}
-	case DeploymentTargetCalldata, DeploymentTargetNoop:
-		l1RPC, err = rpc.Dial(opts.L1RPCUrl)
-		if err != nil {
-			return fmt.Errorf("failed to connect to L1 RPC: %w", err)
-		}
-
-		l1Client = ethclient.NewClient(l1RPC)
-
-		bcaster = new(broadcaster.CalldataBroadcaster)
-
-		if err := initForkHost(); err != nil {
-			return fmt.Errorf("failed to initialize L1 host: %w", err)
+			return fmt.Errorf("load Mantle scripts: %w", err)
 		}
 	case DeploymentTargetGenesis:
-		bcaster = broadcaster.NoopBroadcaster()
-		l1Host, err = env.DefaultScriptHost(
-			bcaster,
-			opts.Logger,
-			deployer,
-			bundle.L1,
-		)
+		genesis = forge.NewGenesisState(deployer, intent.L1ChainID, true)
+		runner, err := forge.NewGenesisBundle(ctx, bundle.L1, genesis)
 		if err != nil {
-			return fmt.Errorf("failed to create L1 script host: %w", err)
+			return fmt.Errorf("prepare Mantle L1 genesis: %w", err)
+		}
+		mantleScripts, err = opcm.NewMantleGenesisScripts(ctx, runner, bundle.L1)
+		if err != nil {
+			return fmt.Errorf("load Mantle genesis scripts: %w", err)
 		}
 	default:
 		return fmt.Errorf("invalid deployment target: '%s'", opts.DeploymentTarget)
 	}
 
-	// Now that we have the host, we can load the deployment scripts
-	//
-	// This step will error out if the ABIs don't match the Go types
-	mantleScripts, err := opcm.NewMantleScripts(l1Host)
-	if err != nil {
-		return fmt.Errorf("failed to load Mantle scripts: %w", err)
-	}
-
 	pEnv := &pipeline.Env{
-		StateWriter:   opts.StateWriter,
-		L1ScriptHost:  l1Host,
+		StateWriter: opts.StateWriter,
+
+		Live:          live,
+		Genesis:       genesis,
 		L1Client:      l1Client,
 		Logger:        opts.Logger,
-		Broadcaster:   bcaster,
 		Deployer:      deployer,
 		MantleScripts: mantleScripts,
 	}
@@ -202,7 +138,7 @@ func MantleApplyPipeline(
 		}, pipelineStage{
 			fmt.Sprintf("generate-l2-genesis-%s", chainID.Hex()),
 			func() error {
-				return pipeline.GenerateMantleL2Genesis(pEnv, intent, bundle, st, chainID)
+				return pipeline.GenerateMantleL2Genesis(ctx, pEnv, intent, bundle, st, chainID)
 			},
 		})
 	}
@@ -248,7 +184,7 @@ func MantleApplyPipeline(
 			fmt.Sprintf("set-start-block-%s", chainID.Hex()),
 			func() error {
 				if opts.DeploymentTarget == DeploymentTargetGenesis {
-					return pipeline.SetMantleStartBlockGenesisStrategy(pEnv, intent, st, chainID)
+					return pipeline.SetStartBlockGenesisStrategy(pEnv, intent, st, chainID)
 				}
 				return pipeline.SetStartBlockLiveStrategy(ctx, intent, pEnv, st, chainID)
 			},
@@ -276,19 +212,8 @@ func MantleApplyPipeline(
 		if err := stage.apply(); err != nil {
 			return fmt.Errorf("error in pipeline stage apply: %w", err)
 		}
-		if _, err := pEnv.Broadcaster.Broadcast(ctx); err != nil {
-			return fmt.Errorf("failed to broadcast stage %s: %w", stage.name, err)
-		}
 		if err := pEnv.StateWriter.WriteState(st); err != nil {
 			return fmt.Errorf("failed to write state: %w", err)
-		}
-	}
-
-	if opts.DeploymentTarget == DeploymentTargetCalldata {
-		cdCaster := pEnv.Broadcaster.(*broadcaster.CalldataBroadcaster)
-		st.DeploymentCalldata, err = cdCaster.Dump()
-		if err != nil {
-			return fmt.Errorf("failed to dump calldata: %w", err)
 		}
 	}
 

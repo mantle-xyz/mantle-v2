@@ -45,7 +45,8 @@ func newTransactOpts(lifetime context.Context, cfg *Config, awsSigner *hsm.AWSKM
 		if err != nil {
 			return nil, fmt.Errorf("decode GCP credentials: %w", err)
 		}
-		client, err := kms.NewKeyManagementClient(lifetime, option.WithCredentialsJSON(credentials))
+		// --hsm-creden is trusted operator input. Do not load RPC-supplied credentials.
+		client, err := kms.NewKeyManagementClient(lifetime, option.WithCredentialsJSON(credentials)) //nolint:staticcheck // SA1019: preserve legacy GCP credential types.
 		if err != nil {
 			return nil, fmt.Errorf("initialize GCP signer: %w", err)
 		}

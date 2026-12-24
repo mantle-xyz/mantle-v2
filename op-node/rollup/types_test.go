@@ -977,7 +977,7 @@ func TestConfigImplementsBlockType(t *testing.T) {
 }
 
 func TestConfig_ProbablyMissingPectraBlobSchedule(t *testing.T) {
-	hol, sep := params.HoleskyChainConfig, params.SepoliaChainConfig
+	hol, sep := eth.HoleskyChainConfig, params.SepoliaChainConfig
 
 	for _, tt := range []struct {
 		name                   string
@@ -1014,6 +1014,12 @@ func TestConfig_ProbablyMissingPectraBlobSchedule(t *testing.T) {
 			name:          "sepolia-young-genesis",
 			l2genesisTime: *sep.PragueTime + 1,
 			l1chainID:     sep.ChainID,
+		},
+		{
+			name:          "holesky-at-prague",
+			l2genesisTime: 1740434112,
+			l1chainID:     big.NewInt(17000),
+			expMissing:    true,
 		},
 		{
 			name:          "holesky-young-genesis",

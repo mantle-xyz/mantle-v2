@@ -86,7 +86,7 @@ func TestBoundary_SequencerActiveAcrossUpgrade(gt *testing.T) {
 	require.NotNil(aInfo.Header().BlockAccessListHash, "activation L1 origin must carry a BAL hash (genuine Glamsterdam)")
 	require.NotNil(aInfo.Header().SlotNumber, "activation L1 origin must carry a SlotNumber (genuine Glamsterdam)")
 
-	l2Info, _, err := sys.L2EL.Escape().EthClient().InfoAndTxsByHash(ctx, openerA.Hash)
+	l2Info, err := sys.L2EL.Escape().EthClient().InfoByHash(ctx, openerA.Hash)
 	require.NoError(err, "must read the activation epoch opener L2 block")
 	require.Nil(l2Info.Header().BlockAccessListHash, "the L2 block opening the activation epoch must stay Arsia (no BAL)")
 	require.Nil(l2Info.Header().SlotNumber, "the L2 block opening the activation epoch must stay Arsia (no SlotNumber)")

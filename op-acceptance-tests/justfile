@@ -151,7 +151,6 @@ acceptance-test-docker devnet="simple" gate="base":
 
 clean:
     kurtosis clean --all
-    rm -rf tests/interop/loadtest/artifacts
 
 
 # Build, vet, lint and test Go code in ./cmd

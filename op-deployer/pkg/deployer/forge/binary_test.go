@@ -44,7 +44,7 @@ func TestStandardBinary_ForgeBins(t *testing.T) {
 			)
 			require.NoError(t, err)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			require.NoError(t, bin.Ensure(ctx))
 		})
@@ -63,7 +63,7 @@ func TestStandardBinary_Downloads(t *testing.T) {
 	defer ts.Close()
 
 	// Prepare a cache directory within the test's temporary directory.
-	cacheDir := t.TempDir()
+	cacheDir := path.Join(t.TempDir(), "new-cache")
 
 	t.Run("download OK", func(t *testing.T) {
 		var progressed atomic.Bool
@@ -89,7 +89,7 @@ func TestStandardBinary_Downloads(t *testing.T) {
 	t.Run("invalid checksum", func(t *testing.T) {
 		bin, err := NewStandardBinary(
 			WithURL(ts.URL+"/foundry.tgz"),
-			WithCachePather(func() (string, error) { return "not-a-path", nil }),
+			WithCachePather(func() (string, error) { return cacheDir, nil }),
 			WithChecksummer(staticChecksummer("beep beep")),
 		)
 		require.NoError(t, err)

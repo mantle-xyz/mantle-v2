@@ -155,7 +155,7 @@ func newP(ctx context.Context, stderr io.Writer) devtest.P {
 	logHandler = logfilter.WrapContextHandler(logHandler)
 	logger := log.NewLogger(logHandler)
 	oplog.SetGlobalLogHandler(logHandler)
-	logger.SetContext(ctx)
+	logger = oplog.WithContext(logger, ctx)
 	onFail := func(now bool) {
 		logger.Error("Main failed")
 		debug.PrintStack()

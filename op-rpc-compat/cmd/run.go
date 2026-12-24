@@ -859,7 +859,10 @@ func loadTestFileFS(filesystem fs.FS, file string) ([]report.TestCase, error) {
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("testcase file has trailing JSON: %v", err)
+		if err == nil {
+			return nil, fmt.Errorf("testcase file has trailing JSON")
+		}
+		return nil, fmt.Errorf("testcase file has trailing JSON: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	for i := range tests {
