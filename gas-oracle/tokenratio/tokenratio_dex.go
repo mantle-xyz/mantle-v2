@@ -1,9 +1,11 @@
 package tokenratio
 
 import (
+	"context"
 	"math"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/log"
@@ -31,16 +33,20 @@ type uniswapClient struct {
 	usdtDecimals    *big.Float
 }
 
-func newUniswapClient(uniswapURL string) (*uniswapClient, error) {
-	l1Client, err := ethclient.Dial(uniswapURL)
+func newUniswapClient(ctx context.Context, uniswapURL string) (*uniswapClient, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, quoteTimeout)
+	defer cancel()
+	l1Client, err := ethclient.DialContext(dialCtx, uniswapURL)
 	if err != nil {
 		return nil, err
 	}
 
 	uniswapV3Quoter, err := bindings.NewUniswapv3Quoter(ContractV3Quoter, l1Client)
 	if err != nil {
+		l1Client.Close()
 		return nil, err
 	}
+	context.AfterFunc(ctx, l1Client.Close)
 
 	quoterClient := &uniswapClient{
 		uniswapV3Quoter: uniswapV3Quoter,
@@ -66,7 +72,7 @@ func (c *Client) getTokenPricesFromUniswap() (float64, float64) {
 		c.uniswapQuoterClient.usdttAddress, c.uniswapQuoterClient.usdtDecimals)
 	if err != nil {
 		log.Warn("get token prices from dex", "query eth/usdt error", err)
-		return 0, eth2mntPrice
+		return 0, 0
 	}
 
 	return eth2usdtPrice / eth2mntPrice, eth2usdtPrice
@@ -80,7 +86,9 @@ func (c *Client) getTokenPriceFromUniswap(fromToken, toToken common.Address, dec
 
 	var out []interface{}
 	rawCaller := &bindings.Uniswapv3QuoterRaw{Contract: c.uniswapQuoterClient.uniswapV3Quoter}
-	err := rawCaller.Call(nil, &out, "quoteExactInputSingle", fromToken, toToken,
+	ctx, cancel := context.WithTimeout(c.ctx, quoteTimeout)
+	defer cancel()
+	err := rawCaller.Call(&bind.CallOpts{Context: ctx}, &out, "quoteExactInputSingle", fromToken, toToken,
 		fee, fromAmount, sqrtPriceLimitX96)
 	if err != nil {
 		return 0, err

@@ -43,10 +43,6 @@ func DefaultMantleMinimalSystemWithSyncTester(dest *DefaultMinimalSystemWithSync
 
 	opt.Add(WithTestSequencer(ids.TestSequencer, ids.L1CL, ids.L2CL, ids.L1EL, ids.L2EL))
 
-	opt.Add(WithL2Challenger(ids.L2Challenger, ids.L1EL, ids.L1CL, nil, nil, &ids.L2CL, []stack.L2ELNodeID{
-		ids.L2EL,
-	}))
-
 	opt.Add(WithSyncTester(ids.SyncTester, []stack.L2ELNodeID{ids.L2EL}))
 
 	opt.Add(WithL2MetricsDashboard())

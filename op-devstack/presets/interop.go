@@ -9,12 +9,12 @@ import (
 	"github.com/ethereum-optimism/optimism/op-core/forks"
 	"github.com/ethereum-optimism/optimism/op-devstack/devtest"
 	"github.com/ethereum-optimism/optimism/op-devstack/dsl"
-	"github.com/ethereum-optimism/optimism/op-devstack/dsl/proofs"
 	"github.com/ethereum-optimism/optimism/op-devstack/shim"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack"
 	"github.com/ethereum-optimism/optimism/op-devstack/stack/match"
 	"github.com/ethereum-optimism/optimism/op-devstack/sysgo"
 	"github.com/ethereum-optimism/optimism/op-e2e/e2eutils/intentbuilder"
+	"github.com/ethereum-optimism/optimism/op-service/txintent/bindings"
 )
 
 type SingleChainInterop struct {
@@ -113,8 +113,8 @@ func (s *SimpleInterop) L2Networks() []*dsl.L2Network {
 	}
 }
 
-func (s *SimpleInterop) DisputeGameFactory() *proofs.DisputeGameFactory {
-	return proofs.NewDisputeGameFactory(s.T, s.L1Network, s.L1EL.EthClient(), s.L2ChainA.DisputeGameFactoryProxyAddr(), nil, nil, s.Supervisor, nil)
+func (s *SimpleInterop) DisputeGameFactory() *bindings.DisputeGameFactory {
+	return bindings.NewDisputeGameFactory(bindings.WithClient(s.L1EL.EthClient()), bindings.WithTo(s.L2ChainA.DisputeGameFactoryProxyAddr()), bindings.WithTest(s.T))
 }
 
 func (s *SingleChainInterop) StandardBridge(l2Chain *dsl.L2Network) *dsl.StandardBridge {

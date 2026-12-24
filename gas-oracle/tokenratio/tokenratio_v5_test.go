@@ -8,7 +8,7 @@ import (
 
 func TestGetTokenPriceV5(t *testing.T) {
 	rpc := rpcURL(t)
-	tokenPricer := NewClient(cexURL(t), rpc, 3)
+	tokenPricer := newClient(t.Context(), cexURL(t), rpc, 3, DefaultTokenRatio)
 	ethPrice, err := tokenPricer.queryV5(ETHUSDT)
 	require.NoError(t, err)
 	t.Logf("ETH price:%v", ethPrice)

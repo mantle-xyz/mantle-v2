@@ -110,9 +110,7 @@ func NewConfig(ctx *cli.Context) *Config {
 		cfg.GasPrice = new(big.Int).SetUint64(gasPrice)
 	}
 
-	if ctx.IsSet(flags.WaitForReceiptFlag.Name) {
-		cfg.WaitForReceipt = true
-	}
+	cfg.WaitForReceipt = ctx.Bool(flags.WaitForReceiptFlag.Name)
 
 	cfg.MetricsEnabled = ctx.Bool(flags.MetricsEnabledFlag.Name)
 	cfg.MetricsHTTP = ctx.String(flags.MetricsHTTPFlag.Name)
