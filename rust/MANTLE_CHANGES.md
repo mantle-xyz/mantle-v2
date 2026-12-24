@@ -1436,6 +1436,7 @@ the touched kona crates. Every package of `just check-no-std` (20) builds for
 | 7 | ~~riscv32 for kona-proof and kona-driver~~ | Closed: every `check-no-std` package builds for `riscv32imac-unknown-none-elf`. |
 | 8 | **Other crates still on revm** | `op-revm/`, `alloy-op-evm/` and `revm-ee-tests/` remain in the workspace, still on revm. No kona crate depends on them any more, except kona-host's `revm` (item 4). Remove them once mantle-xyz/reth no longer needs them from this tree. |
 | 9 | **Docker toolchain** | `kona/docker/apps/kona_app_generic.dockerfile` still installs 1.99.1 (§3.15). |
+| 10 | **A Go proof test skips** | #443 on `main` deleted `op-program` and checks Mantle's claims with `kona-host single --native`, which the host here does not support. `TestMantleKonaGenesisClaim` (`op-e2e/actions/mantletests/proofs`), the only test that does so today, skips at that step. It runs with `KONA_HOST_PATH` set to a `kona-host` built from `main`. A native mode on op-evm2 needs the deleted `kona/bin/client/src/single.rs`, without `fpvm_evm`. |
 
 Entries above this section that described `kona/bin/client` (§3.6 `fpvm_evm/tx.rs`, §3.8, §3.14,
 §5.2) no longer apply on this branch; they are marked in place.

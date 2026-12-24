@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/log"
@@ -21,10 +23,11 @@ type Client struct {
 
 	frequency time.Duration
 
+	mu           sync.RWMutex
 	lastEthPrice float64
 	lastMntPrice float64
-	lastRatio    float64
 	latestRatio  float64
+	ready        bool
 }
 
 var (
@@ -57,9 +60,31 @@ var (
 	MNTUSDT = "MNTUSDT"
 )
 
-// NewClient create a new Client given a remote HTTP url, update frequency for token ratio
+// NewClient starts price collection using DefaultTokenRatio.
+//
+// Deprecated: Use NewClientWithBaseline with the caller's context and the
+// unscaled on-chain token ratio.
 func NewClient(url, uniswapURL string, frequency uint64) *Client {
-	client := resty.New()
+	return NewClientWithBaseline(context.Background(), url, uniswapURL, frequency, DefaultTokenRatio)
+}
+
+// NewClientWithBaseline starts pricing from an unscaled on-chain ratio. A zero
+// baseline bootstraps from the first valid market quote.
+func NewClientWithBaseline(ctx context.Context, url, uniswapURL string, frequency uint64, baseline float64) *Client {
+	c := newClient(ctx, url, uniswapURL, frequency, baseline)
+	if c != nil {
+		go c.loop()
+	}
+	return c
+}
+
+const quoteTimeout = 10 * time.Second
+
+func newClient(ctx context.Context, url, uniswapURL string, frequency uint64, baseline float64) *Client {
+	if frequency == 0 || frequency > uint64(math.MaxInt64/int64(time.Second)) {
+		return nil
+	}
+	client := resty.New().SetTimeout(quoteTimeout)
 	client.SetBaseURL(url)
 	client.OnAfterResponse(func(c *resty.Client, r *resty.Response) error {
 		statusCode := r.StatusCode()
@@ -71,25 +96,18 @@ func NewClient(url, uniswapURL string, frequency uint64) *Client {
 		return nil
 	})
 
-	uniswapQuoterClient, err := newUniswapClient(uniswapURL)
+	uniswapQuoterClient, err := newUniswapClient(ctx, uniswapURL)
 	if err != nil {
 		return nil
 	}
 
-	tokenRatioClient := &Client{
-		ctx:                 context.Background(),
+	return &Client{
+		ctx:                 ctx,
 		client:              client,
 		uniswapQuoterClient: uniswapQuoterClient,
 		frequency:           time.Duration(frequency) * time.Second,
-		lastRatio:           DefaultTokenRatio,
-		latestRatio:         DefaultTokenRatio,
-		lastEthPrice:        DefaultETHPrice,
-		lastMntPrice:        DefaultMNTPrice,
+		latestRatio:         baseline,
 	}
-
-	go tokenRatioClient.loop()
-
-	return tokenRatioClient
 }
 
 func (c *Client) loop() {
@@ -99,23 +117,26 @@ func (c *Client) loop() {
 	for {
 		select {
 		case <-timer.C:
-			tokenRatio, err := c.tokenRatio()
+			_, err := c.tokenRatio()
 			if err != nil {
 				log.Error("token ratio", "tokenRatio", err)
-				time.Sleep(c.frequency)
-				continue
 			}
-			c.lastRatio = c.latestRatio
-			c.latestRatio = tokenRatio
-			log.Info("token ratio", "lastTokenRatio", c.lastRatio, "latestTokenRatio", c.latestRatio)
 		case <-c.ctx.Done():
-			break
+			return
 		}
 	}
 }
 
 func (c *Client) TokenRatio() float64 {
-	return c.latestRatio
+	ratio, _ := c.LatestQuote()
+	return ratio
+}
+
+// LatestQuote reports whether the ratio includes a valid market observation.
+func (c *Client) LatestQuote() (float64, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.latestRatio, c.ready
 }
 
 func (c *Client) tokenRatio() (float64, error) {
@@ -144,18 +165,30 @@ func (c *Client) tokenRatio() (float64, error) {
 	medianMNTPrice := getMedian(mntPrices)
 	medianETHPrice := getMedian(ethPrices)
 
-	// determine mnt_price, eth_price
-	mntPrice := c.determineMNTPrice(medianMNTPrice)
-	ethPrice := c.determineETHPrice(medianETHPrice)
-	log.Info("prices after determine", "mntPrice", mntPrice, "ethPrice", ethPrice)
+	return c.publishPrices(medianMNTPrice, medianETHPrice)
+}
 
-	// calculate ratio
+func (c *Client) publishPrices(mntPrice, ethPrice float64) (float64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	// A missing leg may use a previous market observation, never a startup default.
+	validMNT := mntPrice >= MNTPriceMin && mntPrice <= MNTPriceMax
+	validETH := ethPrice >= ETHPriceMin && ethPrice <= ETHPriceMax
+	if (!validMNT && !validETH) || (!c.ready && (!validMNT || !validETH)) {
+		return 0, errors.New("no valid market quote")
+	}
+	if !validMNT {
+		mntPrice = c.lastMntPrice
+	}
+	if !validETH {
+		ethPrice = c.lastEthPrice
+	}
+	previous := c.latestRatio
 	ratio := c.determineTokenRatio(mntPrice, ethPrice)
-
-	c.lastRatio = ratio
-	c.lastEthPrice = ethPrice
-	c.lastMntPrice = mntPrice
-
+	c.lastEthPrice, c.lastMntPrice = ethPrice, mntPrice
+	c.latestRatio, c.ready = ratio, true
+	log.Info("token ratio", "lastTokenRatio", previous, "latestTokenRatio", ratio)
 	return ratio, nil
 }
 
@@ -174,36 +207,12 @@ func (c *Client) getTokenPricesFromCex() (float64, float64) {
 	return mntPrice, ethPrice
 }
 
-func (c *Client) determineMNTPrice(price float64) float64 {
-	if price > MNTPriceMax || price < MNTPriceMin {
-		return c.lastMntPrice
-	}
-
-	return price
-}
-
-func (c *Client) determineETHPrice(price float64) float64 {
-	if price > ETHPriceMax || price < ETHPriceMin {
-		return c.lastEthPrice
-	}
-
-	return price
-}
-
 func (c *Client) determineTokenRatio(mntPrice, ethPrice float64) float64 {
-	// calculate [tokenRatioMin, tokenRatioMax]
-	tokenRatioMin := getMax(c.lastRatio*0.95, MinTokenRatio)
-	tokenRatioMax := getMin(c.lastRatio*1.05, MaxTokenRatio)
-
 	ratio := ethPrice / mntPrice
-	if ratio <= tokenRatioMin {
-		return tokenRatioMin
+	if c.latestRatio > 0 {
+		ratio = getMax(c.latestRatio*0.95, getMin(c.latestRatio*1.05, ratio))
 	}
-	if ratio >= tokenRatioMax {
-		return tokenRatioMax
-	}
-
-	return ratio
+	return getMax(MinTokenRatio, getMin(MaxTokenRatio, ratio))
 }
 
 func getMedian(nums []float64) float64 {

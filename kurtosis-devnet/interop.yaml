@@ -1,7 +1,6 @@
 {{- $local_images := dict
   "op_node" (localDockerImage "op-node")
   "op_batcher" (localDockerImage "op-batcher")
-  "op_challenger" (localDockerImage "op-challenger")
   "op_conductor" (localDockerImage "op-conductor")
   "op_proposer" (localDockerImage "op-proposer")
   "op_deployer" (localDockerImage "op-deployer")
@@ -10,7 +9,6 @@
   "op_interop_mon" (localDockerImage "op-interop-mon")
 -}}
 {{- $urls := dict
-  "prestate" (localPrestate.URL)
   "l1_artifacts" (localContractArtifacts "l1")
   "l2_artifacts" (localContractArtifacts "l2")
 -}}
@@ -127,22 +125,11 @@ optimism_package:
         - {{ $flags.log_format }}
         game_type: 1
         proposal_interval: 10m
-  challengers:
-    challenger:
-      enabled: true
-      image: {{ $local_images.op_challenger }}
-      participants: "*"
-      cannon_prestates_url: {{ localPrestate.URL }}
-      cannon_trace_types: ["super-cannon", "super-permissioned"]
-      extra_params:
-      - {{ $flags.log_level }}
-      - {{ $flags.log_format }}
+  challengers: {}
   op_contract_deployer_params:
     image: {{ $local_images.op_deployer }}
     l1_artifacts_locator: {{ $urls.l1_artifacts }}
     l2_artifacts_locator: {{ $urls.l2_artifacts }}
-    overrides:
-      faultGameAbsolutePrestate: {{ localPrestate.Hashes.prestate_interop }}
   global_log_level: "info"
   global_node_selectors: {}
   global_tolerations: []

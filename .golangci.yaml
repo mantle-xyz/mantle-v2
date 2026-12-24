@@ -9,7 +9,6 @@ linters:
 
     # Only enabled in specific cases. See settings and exclusions below
     - exhaustruct
-    - err113
 
     # Enabled by default but be explicit so it's easy to see what we're running
     - errcheck
@@ -27,10 +26,5 @@ issues:
   exclude:
     - 'errors.As'
     - 'errors.Is'
-  exclude-rules:
-    # Only apply err113 to op-program/client
-    - path-except: 'op-program/client/.*'
-      linters:
-        - err113
 run:
   timeout: 5m
