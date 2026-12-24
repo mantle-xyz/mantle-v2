@@ -83,18 +83,10 @@ func downloadHTTP(ctx context.Context, u *url.URL, progressor ioutil.Progressor,
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp dir: %w", err)
 	}
-	if strings.HasSuffix(tarballPath, ".tzst") {
-		_, err := ExtractFromFile(tmpDir, tarballPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to extract embedded artifacts: %w", err)
-		}
-	} else {
-		extractor := &TarballExtractor{
-			checker: checker,
-		}
-		if err := extractor.Extract(tarballPath, tmpDir); err != nil {
-			return nil, fmt.Errorf("failed to extract tarball: %w", err)
-		}
+	// TarballExtractor checks integrity and detects both gzip and zstd by content.
+	extractor := &TarballExtractor{checker: checker}
+	if err := extractor.Extract(tarballPath, tmpDir); err != nil {
+		return nil, fmt.Errorf("failed to extract tarball: %w", err)
 	}
 	// TODO(#18346): Change this to provide the parent directory of the forge-artifacts directory
 	return os.DirFS(path.Join(tmpDir, "forge-artifacts")), nil

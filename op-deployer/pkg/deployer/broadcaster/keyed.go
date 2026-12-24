@@ -166,6 +166,7 @@ func asTxCandidate(bcast Broadcast) txmgr.TxCandidate {
 		candidate = txmgr.TxCandidate{
 			TxData: bcast.Input,
 			To:     nil,
+			Value:  value,
 		}
 	case BroadcastCreate2:
 		txData := make([]byte, len(bcast.Salt)+len(bcast.Input))

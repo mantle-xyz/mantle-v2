@@ -123,6 +123,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
             op-deployer/pkg/deployer/artifacts/forge-artifacts
           key: forge-artifacts-${{ github.sha }}
 
@@ -150,6 +151,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
           key: forge-artifacts-${{ github.sha }}
       - name: Build go-ffi
         run: go build -o ./packages/contracts-bedrock/scripts/go-ffi/go-ffi ./packages/contracts-bedrock/scripts/go-ffi/
@@ -211,6 +213,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
           key: forge-artifacts-${{ github.sha }}
       - name: Build go-ffi
         run: go build -o ./packages/contracts-bedrock/scripts/go-ffi/go-ffi ./packages/contracts-bedrock/scripts/go-ffi/
@@ -253,6 +256,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
           key: forge-artifacts-${{ github.sha }}
       - name: Update selectors
         working-directory: packages/contracts-bedrock
@@ -320,6 +324,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
             op-deployer/pkg/deployer/artifacts/forge-artifacts
           key: forge-artifacts-${{ github.sha }}
       - name: Build contract artifacts on cache miss
@@ -403,6 +408,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
             op-deployer/pkg/deployer/artifacts/forge-artifacts
           key: forge-artifacts-${{ github.sha }}
       - name: Build contract artifacts on cache miss
@@ -539,6 +545,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
             op-deployer/pkg/deployer/artifacts/forge-artifacts
           key: forge-artifacts-${{ github.sha }}
       - name: Build contract artifacts on cache miss
@@ -658,6 +665,7 @@ jobs:
           path: |
             packages/contracts-bedrock/forge-artifacts
             packages/contracts-bedrock/cache
+            packages/contracts-bedrock/artifacts/build-info
             op-deployer/pkg/deployer/artifacts/forge-artifacts
           key: forge-artifacts-${{ github.sha }}
       - name: Build contract artifacts on cache miss

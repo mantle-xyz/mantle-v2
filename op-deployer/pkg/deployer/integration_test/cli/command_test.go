@@ -10,8 +10,6 @@ import (
 )
 
 func TestInitCommandFlagValidation(t *testing.T) {
-	runner := NewCLITestRunner(t)
-
 	tests := []struct {
 		name           string
 		args           []string
@@ -52,20 +50,17 @@ func TestInitCommandFlagValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			workDir := runner.GetWorkDir()
-			args := append(tt.args, "--workdir", workDir)
+			runner := NewCLITestRunner(t)
+			args := append(tt.args, "--workdir", runner.GetWorkDir())
 
 			if tt.expectError {
 				runner.ExpectErrorContains(t, args, nil, strings.Join(tt.expectContains, " "))
 			} else {
-				runner.ExpectSuccess(t, args, nil)
-				// For successful cases, validate output if expectContains is not empty
-				if len(tt.expectContains) > 0 {
-					output := runner.ExpectSuccess(t, args, nil)
-					for _, expected := range tt.expectContains {
-						require.Contains(t, output, expected, "Output should contain expected string: %s", expected)
-					}
+				output := runner.ExpectSuccess(t, args, nil)
+				for _, expected := range tt.expectContains {
+					require.Contains(t, output, expected, "Output should contain expected string: %s", expected)
 				}
+				runner.ExpectErrorContains(t, args, nil, "refusing to overwrite")
 			}
 		})
 	}

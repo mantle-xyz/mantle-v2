@@ -114,6 +114,19 @@ func TestDownloadArtifacts_MockArtifacts(t *testing.T) {
 	})
 }
 
+func TestDownloadProjectTZST(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, filepath.Join("testdata", "test.tar.zst"))
+	}))
+	defer server.Close()
+	loc, err := NewLocatorFromURL(server.URL + "/artifacts.tzst")
+	require.NoError(t, err)
+	fs, err := Download(t.Context(), loc, nil, t.TempDir())
+	require.NoError(t, err)
+	_, err = fs.Stat("WETH98.sol/WETH98.json")
+	require.NoError(t, err)
+}
+
 func TestTarballExtractor_Extract(t *testing.T) {
 	t.Run("gzip extraction", func(t *testing.T) {
 		extractor := &TarballExtractor{

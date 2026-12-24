@@ -2,19 +2,22 @@
 package l2genesis
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
+	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts/bundle"
 	opservice "github.com/ethereum-optimism/optimism/op-service"
 )
 
@@ -37,7 +40,24 @@ type Input struct {
 	FundDevAccounts             bool
 }
 
-func FromConfig(config *genesis.DeployConfig) Input {
+// MantleFork checks the final schedule before selecting the L2Genesis script enum.
+func MantleFork(schedule *genesis.UpgradeScheduleDeployConfig) (*big.Int, error) {
+	if err := schedule.MantleCheck(log.Root()); err != nil {
+		return nil, fmt.Errorf("invalid Mantle fork schedule: %w", err)
+	}
+	// ProxyOwnerUpgrade is the earliest fork supported by the script. After
+	// checking the order, no later fork can be active at genesis without it.
+	if offset := schedule.L2GenesisMantleProxyOwnerUpgradeTimeOffset; offset == nil || *offset != 0 {
+		return nil, fmt.Errorf("ProxyOwnerUpgrade must be active at genesis")
+	}
+	return big.NewInt(schedule.SolidityMantleForkNumber(1)), nil
+}
+
+func FromConfig(config *genesis.DeployConfig) (Input, error) {
+	fork, err := MantleFork(&config.UpgradeScheduleDeployConfig)
+	if err != nil {
+		return Input{}, err
+	}
 	return Input{
 		L1ChainID:                   new(big.Int).SetUint64(config.L1ChainID),
 		L2ChainID:                   new(big.Int).SetUint64(config.L2ChainID),
@@ -52,14 +72,20 @@ func FromConfig(config *genesis.DeployConfig) Input {
 		OperatorFeeVaultRecipient:   config.OperatorFeeVaultRecipient,
 		GasPriceOracleOwner:         config.GasPriceOracleOwner,
 		GasPriceOracleTokenRatio:    new(big.Int).SetUint64(config.GasPriceOracleTokenRatio),
-		MantleFork:                  big.NewInt(config.SolidityMantleForkNumber(1)),
+		MantleFork:                  fork,
 		FundDevAccounts:             config.FundDevAccounts,
-	}
+	}, nil
 }
 
-// Generate runs the local contracts project offline. It never broadcasts or needs
-// a signing key. An empty contractsDir selects the source checkout, at build time.
+// Generate uses the selected contracts build and the same script as op-deployer.
 func Generate(ctx context.Context, contractsDir string, deployer common.Address, input Input) (*foundry.ForgeAllocs, error) {
+	return GenerateWithLogger(ctx, log.Root(), contractsDir, deployer, input)
+}
+
+// GenerateWithLogger reports the selected project to the command's logger.
+// Without an explicit directory, prefer the frozen project from the checkout.
+// An independent L1 deployment can rewrite the working tree's Forge cache.
+func GenerateWithLogger(ctx context.Context, logger log.Logger, contractsDir string, deployer common.Address, input Input) (*foundry.ForgeAllocs, error) {
 	if contractsDir == "" {
 		_, file, _, ok := runtime.Caller(0)
 		if !ok || !filepath.IsAbs(file) {
@@ -69,60 +95,59 @@ func Generate(ctx context.Context, contractsDir string, deployer common.Address,
 		if err != nil {
 			return nil, fmt.Errorf("cannot locate contracts checkout, specify --foundry-dir: %w", err)
 		}
-		contractsDir = filepath.Join(root, "packages", "contracts-bedrock")
+		return generateFromCheckout(ctx, logger, root, deployer, input)
 	}
-	dir, err := filepath.Abs(contractsDir)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(filepath.Join(dir, "foundry.toml")); err != nil {
-		return nil, fmt.Errorf("locate contracts-bedrock project: %w", err)
-	}
-	encoder := forge.BytesScriptEncoder[Input]{TypeName: "Input"}
-	data, err := encoder.Encode(input)
-	if err != nil {
-		return nil, fmt.Errorf("encode L2 genesis input: %w", err)
-	}
-	return runForge(ctx, dir, deployer, "scripts/L2GenesisForge.s.sol:L2GenesisForge", data)
+	return generateFromDir(ctx, logger, contractsDir, deployer, input)
 }
 
-func runForge(ctx context.Context, dir string, deployer common.Address, script string, data []byte) (*foundry.ForgeAllocs, error) {
-	// Keep each dump private and inside the write permissions of foundry.toml.
-	scratch := filepath.Join(dir, ".testdata")
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
-		return nil, fmt.Errorf("prepare genesis output directory: %w", err)
+func generateFromCheckout(ctx context.Context, logger log.Logger, root string, deployer common.Address, input Input) (*foundry.ForgeAllocs, error) {
+	path := filepath.Join(root, "op-deployer", "pkg", "deployer", "artifacts", "forge-artifacts", "artifacts.tzst")
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return generateFromDir(ctx, logger, filepath.Join(root, "packages", "contracts-bedrock"), deployer, input)
 	}
-	tmp, err := os.MkdirTemp(scratch, "l2-genesis-")
-	if err != nil {
-		return nil, fmt.Errorf("create temporary genesis directory: %w", err)
-	}
-	defer os.RemoveAll(tmp)
-	output := filepath.Join(tmp, "allocs.json")
-
-	client := forge.NewClient(forge.PathBinary())
-	client.Wd = dir
-	client.Env = append(forge.ScriptEnv(), "MANTLE_L2_ALLOCS="+output)
-	var stdout, stderr bytes.Buffer
-	client.Stdout, client.Stderr = &stdout, &stderr
-	if _, err := client.RunScript(ctx, script, "runWithBytes(bytes)", data, "--offline", "--quiet", "--sender", deployer.Hex()); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("generate L2 allocation with Forge: %w\n%s%s", err, stdout.String(), stderr.String())
-	}
-
-	allocs, err := foundry.LoadForgeAllocs(output)
 	if err != nil {
 		return nil, err
 	}
-	// Exclude the script sender and reads of unset storage slots from genesis.
-	delete(allocs.Accounts, deployer)
-	for _, account := range allocs.Accounts {
-		for slot, value := range account.Storage {
-			if value == (common.Hash{}) {
-				delete(account.Storage, slot)
-			}
-		}
+	defer file.Close()
+	tmp, err := os.MkdirTemp("", "op-node-genesis-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	digest := sha256.New()
+	stream := io.TeeReader(file, digest)
+	fs, err := bundle.Extract(tmp, stream)
+	if err != nil {
+		return nil, fmt.Errorf("load %s (run just op-deployer/copy-contract-artifacts): %w", path, err)
+	}
+	// Include any bytes the archive reader buffered or left after the last tar entry.
+	if _, err := io.Copy(io.Discard, stream); err != nil {
+		return nil, fmt.Errorf("hash %s: %w", path, err)
+	}
+	logger.Info("Using L2 genesis bundle", "path", path, "commit", projectCommit(filepath.Dir(fmt.Sprint(fs))), "sha256", fmt.Sprintf("%x", digest.Sum(nil)))
+	allocs, err := GenerateFromArtifacts(ctx, fs, deployer, input.L2ChainID, input)
+	if err != nil {
+		return nil, fmt.Errorf("generate from %s (rebuild the contracts and bundle together): %w", path, err)
 	}
 	return allocs, nil
+}
+
+func generateFromDir(ctx context.Context, logger log.Logger, contractsDir string, deployer common.Address, input Input) (*foundry.ForgeAllocs, error) {
+	dir := filepath.Join(contractsDir, "forge-artifacts")
+	path := filepath.Join(dir, "L2Genesis.s.sol", "L2Genesis.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("missing L2Genesis artifact (run just build-no-tests in %s or specify --foundry-dir): %w", contractsDir, err)
+	}
+	logger.Info("Using L2 genesis project", "artifact", path, "commit", projectCommit(contractsDir), "artifact_sha256", fmt.Sprintf("%x", sha256.Sum256(data)))
+	return GenerateFromArtifacts(ctx, foundry.OpenArtifactsDir(dir).FS, deployer, input.L2ChainID, input)
+}
+
+func projectCommit(root string) string {
+	data, err := os.ReadFile(filepath.Join(root, "COMMIT"))
+	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+		return "unknown"
+	}
+	return strings.TrimSpace(string(data))
 }

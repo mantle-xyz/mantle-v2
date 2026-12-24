@@ -46,7 +46,6 @@ func TestMantleL1GenesisForge(t *testing.T) {
 	genesis := forge.NewGenesisState(sender, intent.L1ChainID, true)
 	bundle, err := forge.NewGenesisBundle(t.Context(), artifacts.FS, genesis)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, bundle.Close()) })
 	modern, err := opcm.NewMantleGenesisScripts(t.Context(), bundle, artifacts.FS)
 	require.NoError(t, err)
 	e := &Env{Logger: log.New(), Deployer: sender, Genesis: genesis, MantleScripts: modern}

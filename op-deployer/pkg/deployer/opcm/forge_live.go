@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -42,7 +43,8 @@ type ForgeLive struct {
 	chainID   *big.Int
 	key       *ecdsa.PrivateKey
 	logger    log.Logger
-	bundle    *forge.LiveBundle
+	runner    *forge.Client
+	rpcURL    string
 	artifacts foundry.ArtifactsFS
 	sentBlock uint64
 }
@@ -67,7 +69,7 @@ func NewForgeLive(ctx context.Context, artifacts foundry.StatDirFs, url string, 
 		client.Close()
 		return nil, fmt.Errorf("unsupported L1 chain ID %s", chainID)
 	}
-	bundle, err := forge.NewLiveBundle(ctx, artifacts, url)
+	runner, err := forge.NewProjectClient(ctx, artifacts)
 	if err != nil {
 		client.Close()
 		return nil, err
@@ -75,7 +77,7 @@ func NewForgeLive(ctx context.Context, artifacts foundry.StatDirFs, url string, 
 	if logger == nil {
 		logger = log.Root()
 	}
-	return &ForgeLive{Client: client, chainID: chainID, key: key, logger: logger, bundle: bundle, artifacts: foundry.ArtifactsFS{FS: artifacts}}, nil
+	return &ForgeLive{Client: client, chainID: chainID, key: key, logger: logger, runner: runner, rpcURL: url, artifacts: foundry.ArtifactsFS{FS: artifacts}}, nil
 }
 
 // ChainID is the chain bound to the signer when this session was created.
@@ -83,44 +85,52 @@ func (l *ForgeLive) ChainID() uint64 { return l.chainID.Uint64() }
 
 func (l *ForgeLive) Close() error {
 	l.Client.Close()
-	return l.bundle.Close()
+	return nil
 }
 
 // LiveScript binds a release artifact's typed run method to a keyless
 // simulation. View scripts may never authorize a transaction.
 func (l *ForgeLive) LiveScript(ctx context.Context, name string, readOnly bool) (forge.ForgeScript, error) {
+	return l.liveScript(ctx, name, readOnly, 0)
+}
+
+func (l *ForgeLive) liveScript(ctx context.Context, name string, readOnly bool, requiredTxs int) (forge.ForgeScript, error) {
 	return loadBundleScript(l.artifacts, name, func(contract abi.ABI, data []byte) ([]byte, error) {
 		m, err := contract.MethodById(data)
 		if err != nil {
 			return nil, err
 		}
-		return l.run(ctx, name, data, m.Outputs, readOnly)
+		return l.run(ctx, name, data[4:], m.Outputs, readOnly, requiredTxs)
 	})
 }
 
-func (l *ForgeLive) run(ctx context.Context, name string, data []byte, outputs abi.Arguments, readOnly bool) ([]byte, error) {
+func (l *ForgeLive) run(ctx context.Context, name string, data []byte, outputs abi.Arguments, readOnly bool, requiredTxs int) ([]byte, error) {
 	from := crypto.PubkeyToAddress(l.key.PublicKey)
 	for run := 1; ; run++ {
 		head, nonce, err := waitForSettledNonce(ctx, l.logger, l.Client, from, l.sentBlock)
 		if err != nil {
 			return nil, err
 		}
-		out, transactions, err := l.bundle.Simulate(ctx, name, data, from, l.ChainID(), head.Number.Uint64(), nonce)
+		out, transactions, err := l.runner.RunDeployment(ctx, name, data, "--no-storage-caching",
+			"--sender", from.Hex(), "--rpc-url", l.rpcURL, "--fork-block-number", head.Number.String(), "--skip-simulation")
 		if err != nil {
-			return nil, fmt.Errorf("simulate %s: %w", name, err)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("simulate %s: %s", name, strings.ReplaceAll(err.Error(), l.rpcURL, "[L1 RPC]"))
 		}
 		if err := checkScriptOutput(outputs, out); err != nil {
 			return nil, fmt.Errorf("invalid %s result: %w", name, err)
 		}
-		if len(transactions) == 0 {
-			return out, nil
-		}
-		if readOnly {
+		if readOnly && len(transactions) > 0 {
 			return nil, fmt.Errorf("read-only script %s attempted to send %d transactions", name, len(transactions))
 		}
-		bcasts, err := replayBroadcasts(transactions, l.chainID, from, nonce)
+		bcasts, err := replayBroadcasts(transactions, l.chainID, from, nonce, requiredTxs)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("check %s transactions: %w", name, err)
+		}
+		if len(bcasts) == 0 {
+			return out, nil
 		}
 		// Never simulate again after the first send. The signer guards each
 		// subsequent nonce, including replacement transactions.
@@ -272,7 +282,11 @@ func requireReplayNonce(ctx context.Context, client *ethclient.Client, from comm
 
 // replayBroadcasts checks the transactions that forge recorded and returns them as broadcasts, from
 // nonce on.
-func replayBroadcasts(transactions []forge.Transaction, chainID *big.Int, from common.Address, nonce uint64) ([]broadcaster.Broadcast, error) {
+func replayBroadcasts(transactions []forge.Transaction, chainID *big.Int, from common.Address, nonce uint64, requiredTxs int) ([]broadcaster.Broadcast, error) {
+	// Nonce continuity alone cannot detect a missing suffix, including an empty list.
+	if requiredTxs > 0 && len(transactions) != requiredTxs {
+		return nil, fmt.Errorf("incomplete simulation: got %d transactions, expected %d", len(transactions), requiredTxs)
+	}
 	bcasts := make([]broadcaster.Broadcast, 0, len(transactions))
 	for i, tx := range transactions {
 		bcast, err := replayBroadcast(tx, chainID, from, nonce+uint64(i))

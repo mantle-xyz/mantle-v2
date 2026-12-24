@@ -149,7 +149,7 @@ func CombineMantleDeployConfig(intent *Intent, chainIntent *ChainIntent, state *
 		}
 	}
 
-	if err := cfg.Check(log.New(log.DiscardHandler())); err != nil {
+	if err := cfg.MantleCheck(log.New(log.DiscardHandler())); err != nil {
 		return cfg, fmt.Errorf("combined deploy config failed validation: %w", err)
 	}
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
 	"github.com/ethereum-optimism/optimism/op-chain-ops/genesis"
@@ -39,6 +40,33 @@ type cgtConfig struct {
 	LiquidityControllerOwner   common.Address
 }
 
+// PreflightL2Genesis checks every pending chain before the first L1 stage.
+// A completed chain does not need its original L2 project to resume.
+func PreflightL2Genesis(ctx context.Context, intent *state.Intent, bundle ArtifactsBundle, st *state.State, mantle bool) error {
+	for _, chain := range intent.Chains {
+		existing, err := st.Chain(chain.ID)
+		if err != nil {
+			// New chains do not have proxy addresses until L1 deployment.
+			existing = &state.ChainState{ID: chain.ID}
+		} else if !shouldGenerateL2Genesis(existing) {
+			continue
+		}
+		var input any
+		if mantle {
+			input, err = mantleL2GenesisInput(intent, chain, existing)
+		} else {
+			input, err = l2GenesisInput(intent, chain, existing)
+		}
+		if err == nil {
+			err = l2genesis.Preflight(ctx, bundle.L2, chain.ID.Big(), input)
+		}
+		if err != nil {
+			return fmt.Errorf("preflight L2 genesis for chain %s: %w", chain.ID.Big(), err)
+		}
+	}
+	return nil
+}
+
 func GenerateL2Genesis(ctx context.Context, pEnv *Env, intent *state.Intent, bundle ArtifactsBundle, st *state.State, chainID common.Hash) error {
 	lgr := pEnv.Logger.New("stage", "generate-l2-genesis")
 
@@ -59,16 +87,37 @@ func GenerateL2Genesis(ctx context.Context, pEnv *Env, intent *state.Intent, bun
 
 	lgr.Info("generating L2 genesis", "id", chainID.Hex())
 
+	input, err := l2GenesisInput(intent, thisIntent, thisChainState)
+	if err != nil {
+		return err
+	}
+	dump, err := l2genesis.GenerateFromArtifacts(ctx, bundle.L2, pEnv.Deployer, input.L2ChainID, input)
+	if err != nil {
+		return fmt.Errorf("generate L2 genesis with Forge: %w", err)
+	}
+
+	thisChainState.Allocs = &state.GzipData[foundry.ForgeAllocs]{
+		Data: dump,
+	}
+
+	return nil
+}
+
+func l2GenesisInput(intent *state.Intent, thisIntent *state.ChainIntent, thisChainState *state.ChainState) (opcm.L2GenesisInput, error) {
 	overrides, schedule, err := calculateL2GenesisOverrides(intent, thisIntent)
 	if err != nil {
-		return fmt.Errorf("failed to calculate L2 genesis overrides: %w", err)
+		return opcm.L2GenesisInput{}, fmt.Errorf("failed to calculate L2 genesis overrides: %w", err)
+	}
+
+	if err := schedule.Check(log.Root()); err != nil {
+		return opcm.L2GenesisInput{}, fmt.Errorf("invalid OP fork schedule: %w", err)
 	}
 
 	cgt := buildCGTConfig(thisIntent)
 
-	input := opcm.L2GenesisInput{
+	return opcm.L2GenesisInput{
 		L1ChainID:                                new(big.Int).SetUint64(intent.L1ChainID),
-		L2ChainID:                                chainID.Big(),
+		L2ChainID:                                thisIntent.ID.Big(),
 		L1CrossDomainMessengerProxy:              thisChainState.L1CrossDomainMessengerProxy,
 		L1StandardBridgeProxy:                    thisChainState.L1StandardBridgeProxy,
 		L1ERC721BridgeProxy:                      thisChainState.L1Erc721BridgeProxy,
@@ -99,17 +148,7 @@ func GenerateL2Genesis(ctx context.Context, pEnv *Env, intent *state.Intent, bun
 		GasPayingTokenSymbol:       cgt.GasPayingTokenSymbol,
 		NativeAssetLiquidityAmount: cgt.NativeAssetLiquidityAmount,
 		LiquidityControllerOwner:   cgt.LiquidityControllerOwner,
-	}
-	dump, err := l2genesis.GenerateFromArtifacts(ctx, bundle.L2, pEnv.Deployer, input)
-	if err != nil {
-		return fmt.Errorf("generate L2 genesis with Forge: %w", err)
-	}
-
-	thisChainState.Allocs = &state.GzipData[foundry.ForgeAllocs]{
-		Data: dump,
-	}
-
-	return nil
+	}, nil
 }
 
 func calculateL2GenesisOverrides(intent *state.Intent, thisIntent *state.ChainIntent) (l2GenesisOverrides, *genesis.UpgradeScheduleDeployConfig, error) {

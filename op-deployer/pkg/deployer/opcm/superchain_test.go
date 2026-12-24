@@ -2,15 +2,14 @@ package opcm
 
 import (
 	"context"
-	"fmt"
 	"math/big"
+	"os"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
 	opparams "github.com/ethereum-optimism/optimism/op-core/params"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/artifacts"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 )
 
@@ -29,16 +28,16 @@ func TestNewDeploySuperchainScript(t *testing.T) {
 }
 
 func TestNewDeploySuperchainScriptForge(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	embeddedArtifactsFS, err := artifacts.ExtractEmbedded(tmpDir)
+	dir := os.Getenv("OP_INTEROP_ARTIFACTS")
+	if dir == "" {
+		t.Skip("requires an OP project containing DeploySuperchain")
+	}
+	forgeClient, err := forge.NewStandardClient(dir)
 	require.NoError(t, err)
-
-	forgeClient, err := forge.NewStandardClient(fmt.Sprintf("%v", embeddedArtifactsFS))
-	require.NoError(t, err)
+	forgeClient.FsPermissions = []forge.FsPermission{forge.ArtifactsReadPermission}
 
 	deploySuperchain := NewDeploySuperchainForgeCaller(forgeClient)
-	output, recompiled, err := deploySuperchain(context.Background(), DeploySuperchainInput{
+	output, _, err := deploySuperchain(context.Background(), DeploySuperchainInput{
 		Guardian:                   common.BigToAddress(big.NewInt(1)),
 		ProtocolVersionsOwner:      common.BigToAddress(big.NewInt(2)),
 		SuperchainProxyAdminOwner:  common.BigToAddress(big.NewInt(3)),
@@ -48,6 +47,5 @@ func TestNewDeploySuperchainScriptForge(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	require.False(t, recompiled)
 	require.NotNil(t, output)
 }

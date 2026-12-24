@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.15;
 
+import { DeployState } from "scripts/libraries/DeployState.sol";
 import { Script } from "forge-std/Script.sol";
 import { console2 as console } from "forge-std/console2.sol";
 import { IProxy } from "interfaces/universal/IProxy.sol";
@@ -14,11 +15,18 @@ import { IOptimismPortal } from "interfaces/L1/IOptimismPortal.sol";
 import { IOptimismMintableERC20Factory } from "interfaces/universal/IOptimismMintableERC20Factory.sol";
 import { IL1ERC721Bridge } from "interfaces/L1/IL1ERC721Bridge.sol";
 import { ISystemConfig } from "interfaces/L1/ISystemConfig.sol";
-import { IOwnable } from "interfaces/universal/IOwnable.sol";
 import { IAddressManager } from "interfaces/legacy/IAddressManager.sol";
 import { DeployUtils } from "scripts/libraries/DeployUtils.sol";
 
 contract DeployProxies is Script {
+    /// @notice Native entrypoint for op-deployer.
+    function runWithBytes(bytes memory) public returns (bytes memory) {
+        DeployState.load();
+        bytes memory result = abi.encode(run());
+        DeployState.dump(msg.sender);
+        return result;
+    }
+
     struct Output {
         IAddressManager addressManager;
         IProxyAdmin proxyAdmin;
@@ -40,6 +48,7 @@ contract DeployProxies is Script {
     }
 
     function _run(address _deployer) internal returns (Output memory output_) {
+        // Keep the 14 broadcasts in sync with NewMantleLiveScripts in op-deployer/pkg/deployer/opcm/mantle_genesis.go.
         vm.startBroadcast(_deployer);
         // deploy AddressManager
         output_.addressManager = IAddressManager(deployAddressManager());
@@ -63,13 +72,17 @@ contract DeployProxies is Script {
         output_.l1CrossDomainMessengerProxy =
             IL1CrossDomainMessenger(deployResolvedDelegateProxy(output_.addressManager, "BVM_L1CrossDomainMessenger"));
         output_.proxyAdmin.setProxyType(address(output_.l1CrossDomainMessengerProxy), IProxyAdmin.ProxyType.RESOLVED);
-        output_.proxyAdmin.setImplementationName(
-            address(output_.l1CrossDomainMessengerProxy), "BVM_L1CrossDomainMessenger"
-        );
+        output_.proxyAdmin
+            .setImplementationName(address(output_.l1CrossDomainMessengerProxy), "BVM_L1CrossDomainMessenger");
 
         // transfer ownership of AddressManager to ProxyAdmin
-        IOwnable(address(output_.addressManager)).transferOwnership(address(output_.proxyAdmin));
+        output_.addressManager.transferOwnership(address(output_.proxyAdmin));
         vm.stopBroadcast();
+
+        require(
+            output_.addressManager.owner() == address(output_.proxyAdmin),
+            "DeployProxies: AddressManager owner mismatch"
+        );
 
         vm.label(address(output_.proxyAdmin), "ProxyAdmin");
         vm.label(address(output_.addressManager), "AddressManager");
@@ -103,7 +116,9 @@ contract DeployProxies is Script {
     function deployL1ChugSplashProxy(IProxyAdmin _proxyAdmin) private returns (address proxy_) {
         proxy_ = DeployUtils.create1({
             _name: "L1ChugSplashProxy",
-            _args: DeployUtils.encodeConstructor(abi.encodeCall(IL1ChugSplashProxy.__constructor__, (address(_proxyAdmin))))
+            _args: DeployUtils.encodeConstructor(
+                abi.encodeCall(IL1ChugSplashProxy.__constructor__, (address(_proxyAdmin)))
+            )
         });
     }
 

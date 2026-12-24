@@ -1,25 +1,22 @@
 package forge
 
 import (
-	"bytes"
 	"context"
-	_ "embed"
-	"encoding/binary"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/ethereum-optimism/optimism/op-chain-ops/foundry"
+	"github.com/ethereum-optimism/optimism/op-service/ioutil"
+	"github.com/ethereum-optimism/optimism/op-service/jsonutil"
 )
-
-//go:embed BundleL1.s.sol
-var l1Wrapper []byte
 
 // GenesisState is the state of a genesis deployment. Each script runs offline in its own forge
 // process: it loads this state, and the state it leaves replaces it.
@@ -72,96 +69,127 @@ func (g *GenesisState) account(addr common.Address) types.Account {
 	return acc
 }
 
-// GenesisBundle runs a sequence of scripts from a source-free contract release.
-// Like OP #23666, each invocation gets the previous allocation and sender.
-// No signing material or RPC connection is needed.
+// GenesisBundle runs the native scripts of one built project against a shared state.
 type GenesisBundle struct {
-	dir   string
-	State *GenesisState
+	client *Client
+	State  *GenesisState
 }
 
 func NewGenesisBundle(ctx context.Context, artifacts foundry.StatDirFs, state *GenesisState) (*GenesisBundle, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if state == nil || state.Allocs == nil {
+		return nil, fmt.Errorf("missing genesis state")
 	}
-	if artifacts == nil || state == nil || state.Allocs == nil {
-		return nil, fmt.Errorf("missing L1 genesis artifacts or state")
-	}
-	dir, err := PrepareBundle(ctx, artifacts, "BundleL1.s.sol", l1Wrapper)
+	client, err := NewProjectClient(ctx, artifacts)
 	if err != nil {
 		return nil, err
 	}
-	return &GenesisBundle{dir: dir, State: state}, nil
+	return &GenesisBundle{client: client, State: state}, nil
 }
 
-func (b *GenesisBundle) Close() error { return os.RemoveAll(b.dir) }
+// CheckCache uses the same compile-before-selector check as warm-script-cache.sh.
+// Reaching the missing function proves that --no-compile accepted the project.
+// Never call the deployment entrypoint or connect to L1 during this check.
+func (b *GenesisBundle) CheckCache(ctx context.Context, name string) error {
+	_, err := b.client.WithEnv("FOUNDRY_ISOLATE=false").RunScript(ctx, name, cacheProbe, nil, "--skip-simulation")
+	if errors.Is(err, errCacheProbe) {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("unexpected cache probe entrypoint in %s", name)
+	}
+	return fmt.Errorf("check %s compile cache: %w", name, err)
+}
 
-func (b *GenesisBundle) Run(ctx context.Context, name string, data []byte) ([]byte, error) {
+// Run accepts the ABI-encoded arguments of the typed run method, without a selector.
+func (b *GenesisBundle) Run(ctx context.Context, name string, input []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	g := b.State
-	scratch := filepath.Join(b.dir, ".testdata")
-	if err := os.MkdirAll(scratch, 0700); err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp(scratch, "stage-")
+	var out []byte
+	err := b.State.run(b.client, func(client *Client, flags []string) error {
+		var err error
+		out, _, err = client.RunDeployment(ctx, name, input, flags...)
+		return err
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("run %s: %w", name, err)
+	}
+	return out, nil
+}
+
+// run runs one script on the state through fn, and replaces this state with the one it leaves.
+func (g *GenesisState) run(client *Client, fn func(client *Client, flags []string) error) error {
+	// The state files stay out of the bundle, which may be read-only.
+	dir, err := os.MkdirTemp("", "op-deployer-genesis-")
+	if err != nil {
+		return fmt.Errorf("failed to create the genesis state directory: %w", err)
 	}
 	defer os.RemoveAll(dir)
+
 	stateIn := filepath.Join(dir, "in.json")
 	stateOut := filepath.Join(dir, "out.json")
-	senderOut := filepath.Join(dir, "sender.bin")
-	// Forge starts an offline sender at nonce 1. Always restore the real nonce,
-	// including zero for the very first CREATE.
+	senderOut := filepath.Join(dir, "sender.json")
+	// Offline, forge starts the sender at nonce 1, so the state always holds the sender, to reset
+	// its nonce.
 	in := g.Allocs.Copy()
 	in.Accounts[g.Sender] = g.account(g.Sender)
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return nil, err
+	if err := jsonutil.WriteJSON(in, ioutil.ToBasicFile(stateIn, 0o644)); err != nil {
+		return fmt.Errorf("failed to write the genesis state: %w", err)
 	}
-	if err := os.WriteFile(stateIn, raw, 0600); err != nil {
-		return nil, err
-	}
-	client := NewClient(PathBinary())
-	client.Wd = b.dir
-	client.Env = append(ScriptEnv(),
-		"OP_DEPLOYER_STATE_IN="+stateIn,
-		"OP_DEPLOYER_STATE_OUT="+stateOut,
-		"OP_DEPLOYER_SENDER_OUT="+senderOut,
-		"OP_DEPLOYER_ARTIFACT=forge-artifacts/"+name+".s.sol/"+name+".json",
+	// forge isolates the top-level calls of a script unless the config turns it off, and the
+	// contracts bundle turns it on for its tests. An isolated call runs as a transaction, so a call
+	// that the script pranks bumps the nonce of the pranked address, such as the L2 depositor, and
+	// leaves it in the state. The genesis of earlier releases has no such account.
+	env := []string{
+		"OP_DEPLOYER_STATE_IN=" + stateIn,
+		"OP_DEPLOYER_STATE_OUT=" + stateOut,
+		"OP_DEPLOYER_SENDER_OUT=" + senderOut,
 		"FOUNDRY_ISOLATE=false",
-	)
-	var stdout, stderr bytes.Buffer
-	client.Stdout, client.Stderr = &stdout, &stderr
-	opts := []string{"--offline", "--quiet", "--sender", g.Sender.Hex(), "--chain-id", strconv.FormatUint(g.ChainID, 10), "--block-number", "0", "--block-timestamp", "0"}
+	}
+	flags := []string{
+		"--sender", g.Sender.Hex(),
+		"--chain", strconv.FormatUint(g.ChainID, 10),
+		"--block-number", "0",
+		"--block-timestamp", "0",
+	}
 	if g.NoCodeSizeLimit {
-		opts = append(opts, "--disable-code-size-limit")
+		flags = append(flags, "--disable-code-size-limit")
 	}
-	if _, err := client.RunScript(ctx, "scripts/BundleL1.s.sol:BundleL1", "runWithBytes(bytes)", data, opts...); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("run L1 script %s: %w\n%s%s", name, err, stdout.String(), stderr.String())
+	runClient := client.WithEnv(env...)
+	// An offline run deploys to no chain, so without a code size limit it may run a build of another
+	// profile, such as a lite build.
+	runClient.AnyCacheProfile = g.NoCodeSizeLimit
+	// This replaces the project's fs_permissions, so client.FsPermissions must grant what the script
+	// reads.
+	runClient.FsPermissions = append(slices.Clone(client.FsPermissions), FsPermission{Access: "read-write", Path: dir})
+	if err := fn(runClient, flags); err != nil {
+		return err
 	}
+
 	allocs, err := foundry.LoadForgeAllocs(stateOut)
 	if err != nil {
-		return nil, fmt.Errorf("read %s allocations: %w", name, err)
+		return fmt.Errorf("failed to read the genesis state that the script left: %w", err)
 	}
-	result, err := os.ReadFile(senderOut)
+	// forge leaves the sender out of the state dump, so the script writes it separately.
+	sender, err := jsonutil.LoadJSON[struct {
+		Nonce   string `json:"nonce"`
+		Balance string `json:"balance"`
+	}](senderOut)
 	if err != nil {
-		return nil, fmt.Errorf("read %s sender: %w", name, err)
+		return fmt.Errorf("failed to read the sender that the script left: %w", err)
 	}
-	// BundleL1 writes a uint64 nonce, a uint256 balance, and raw return data.
-	const prefix = 8 + 32
-	if len(result) < prefix {
-		return nil, fmt.Errorf("missing sender state for %s", name)
+	nonce, err := strconv.ParseUint(sender.Nonce, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid sender nonce %q: %w", sender.Nonce, err)
 	}
-	allocs.Accounts[g.Sender] = types.Account{Nonce: binary.BigEndian.Uint64(result[:8]), Balance: new(big.Int).SetBytes(result[8:prefix])}
+	balance, ok := new(big.Int).SetString(sender.Balance, 10)
+	if !ok || balance.Sign() < 0 || balance.BitLen() > 256 {
+		return fmt.Errorf("invalid sender balance %q", sender.Balance)
+	}
+	allocs.Accounts[g.Sender] = types.Account{Nonce: nonce, Balance: balance}
 	g.Allocs = allocs
 	g.normalize()
-	return result[prefix:], nil
+	return nil
 }
 
 // normalize drops zero storage slots and empty accounts, as the EVM does.

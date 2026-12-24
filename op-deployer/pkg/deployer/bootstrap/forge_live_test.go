@@ -18,7 +18,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/testutils/devnet"
 )
 
-// Use an artifact-only release with the Superchain ABI. The Mantle release
+// Use a minimal built project with the Superchain ABI. The Mantle release
 // does not ship the OP Superchain contracts.
 func TestForgeLiveBootstrap(t *testing.T) {
 	if testing.Short() {
@@ -29,10 +29,11 @@ func TestForgeLiveBootstrap(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "src"), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "src", "DeploySuperchain.s.sol"), []byte(superchainFixture), 0600))
-	build := forge.NewClient(forge.PathBinary())
-	build.Wd, build.Env = dir, forge.ScriptEnv()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "foundry.toml"), []byte("[profile.default]\nout = 'forge-artifacts'\n"), 0600))
+	build, err := forge.NewStandardClient(dir)
+	require.NoError(t, err)
 	require.NoError(t, build.Build(ctx, "--offline"))
-	loc, err := artifacts.NewLocatorFromURL("file://" + filepath.Join(dir, "out"))
+	loc, err := artifacts.NewLocatorFromURL("file://" + filepath.Join(dir, "forge-artifacts"))
 	require.NoError(t, err)
 
 	logger := log.New()
@@ -87,7 +88,10 @@ contract DeploySuperchain {
         address superchainConfigProxy;
         address superchainProxyAdmin;
     }
-    function run(Input memory input) external returns (Output memory out) {
+    function runWithBytes(bytes memory data) external returns (bytes memory) {
+        return abi.encode(run(abi.decode(data, (Input))));
+    }
+    function run(Input memory input) public returns (Output memory out) {
         Vm vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
         require(bytes(vm.envOr("PRIVATE_KEY", "")).length == 0);
         require(input.guardian == msg.sender);

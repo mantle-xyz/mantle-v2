@@ -2,9 +2,8 @@ package l2genesis
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
-	"os"
+	"math/big"
 	"reflect"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -14,33 +13,57 @@ import (
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 )
 
-//go:embed BundleGenesis.s.sol
-var bundleScript []byte
-
-// GenerateFromArtifacts uses only the L2 artifacts selected by the deployment
-// intent. A release bundle may contain neither sources nor a Forge project.
-func GenerateFromArtifacts(ctx context.Context, artifacts foundry.StatDirFs, deployer common.Address, input any) (*foundry.ForgeAllocs, error) {
-	if err := ctx.Err(); err != nil {
+// GenerateFromArtifacts uses the prebuilt L2 project selected by the deployment intent.
+func GenerateFromArtifacts(ctx context.Context, artifacts foundry.StatDirFs, deployer common.Address, chainID *big.Int, input any) (*foundry.ForgeAllocs, error) {
+	runner, data, err := prepare(ctx, artifacts, deployer, chainID, input)
+	if err != nil {
 		return nil, err
 	}
+	if _, err = runner.Run(ctx, "L2Genesis", data); err != nil {
+		return nil, err
+	}
+	runner.State.Wipe(deployer)
+	return runner.State.Allocs, nil
+}
+
+// Preflight checks exactly the same project, ABI and arguments as generation,
+// without executing any script or requiring the future L1 proxy addresses.
+func Preflight(ctx context.Context, artifacts foundry.StatDirFs, chainID *big.Int, input any) error {
+	runner, _, err := prepare(ctx, artifacts, common.Address{}, chainID, input)
+	if err != nil {
+		return err
+	}
+	return runner.CheckCache(ctx, "L2Genesis")
+}
+
+func prepare(ctx context.Context, artifacts foundry.StatDirFs, deployer common.Address, chainID *big.Int, input any) (*forge.GenesisBundle, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if artifacts == nil {
-		return nil, fmt.Errorf("missing L2 contract artifacts")
+		return nil, nil, fmt.Errorf("missing L2 contract artifacts")
 	}
 	af := foundry.ArtifactsFS{FS: artifacts}
 	script, err := af.ReadArtifact("L2Genesis.s.sol", "L2Genesis")
 	if err != nil {
-		return nil, fmt.Errorf("load L2Genesis: %w", err)
+		return nil, nil, fmt.Errorf("load L2Genesis: %w", err)
 	}
 	data, err := encodeRun(script.ABI, input)
 	if err != nil {
-		return nil, fmt.Errorf("encode L2Genesis.run: %w", err)
+		return nil, nil, fmt.Errorf("encode L2Genesis.run: %w", err)
 	}
-	dir, err := forge.PrepareBundle(ctx, artifacts, "BundleGenesis.s.sol", bundleScript)
+	if err := forge.CheckEntrypoint("L2Genesis", script.ABI); err != nil {
+		return nil, nil, err
+	}
+	if chainID == nil || !chainID.IsUint64() || chainID.Sign() == 0 {
+		return nil, nil, fmt.Errorf("invalid L2 chain ID %v", chainID)
+	}
+	state := forge.NewGenesisState(deployer, chainID.Uint64(), false)
+	runner, err := forge.NewGenesisBundle(ctx, artifacts, state)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer os.RemoveAll(dir)
-	return runForge(ctx, dir, deployer, "scripts/BundleGenesis.s.sol:BundleGenesis", data)
+	return runner, data, nil
 }
 
 // Matching the selector alone cannot detect swapped address fields. Require
@@ -69,5 +92,5 @@ func encodeRun(contract abi.ABI, input any) ([]byte, error) {
 			return nil, fmt.Errorf("missing L2Genesis field %s", field.Name)
 		}
 	}
-	return contract.Pack("run", input)
+	return method.Inputs.Pack(input)
 }

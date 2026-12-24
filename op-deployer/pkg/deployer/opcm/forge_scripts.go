@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"reflect"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -29,8 +28,17 @@ func (l *ForgeLive) scriptLoader(ctx context.Context) scriptLoader {
 func genesisScriptLoader(ctx context.Context, bundle *forge.GenesisBundle, artifacts foundry.StatDirFs) scriptLoader {
 	f := foundry.ArtifactsFS{FS: artifacts}
 	return func(name string, _ bool) (forge.ForgeScript, error) {
-		return loadBundleScript(f, name, func(_ abi.ABI, data []byte) ([]byte, error) {
-			return bundle.Run(ctx, name, data)
+		return loadBundleScript(f, name, func(contract abi.ABI, data []byte) ([]byte, error) {
+			method, err := contract.MethodById(data)
+			if err != nil {
+				return nil, err
+			}
+			// The native entrypoint takes the arguments of run, without its selector.
+			input := data[4:]
+			if method.Sig == "setMantlePreinstalls()" {
+				input = common.LeftPadBytes([]byte{1}, 32)
+			}
+			return bundle.Run(ctx, name, input)
 		})
 	}
 }
@@ -135,7 +143,7 @@ func newForgeScripts(load scriptLoader, artifacts fs.FS, games GameScripts) (*Sc
 	return &out, nil
 }
 
-// Both OP registration ABIs select the factory overload by gameArgs length.
+// The registration script selects the factory overload by gameArgs length.
 // UseV2 is used when constructing the arguments and is not a Solidity field.
 type gameRegistration struct {
 	Factory             common.Address
@@ -146,43 +154,26 @@ type gameRegistration struct {
 }
 
 // Transitional releases overload run. Select the tuple by signature, not
-// by the order in the artifact. Legacy bundles expose only run(address).
+// by the order in the artifact.
 func bindGameRegistration(s forge.ForgeScript) (func(SetDisputeGameImplInput) error, error) {
-	var typed, legacy *abi.Method
+	var method *abi.Method
 	for _, m := range s.ABI().Methods {
 		if len(m.Outputs) != 0 {
 			continue
 		}
-		switch m.Sig {
-		case "run((address,address,address,uint32,bytes))":
+		if m.Sig == "run((address,address,address,uint32,bytes))" {
 			if !slices.Equal(m.Inputs[0].Type.TupleRawNames, []string{"factory", "impl", "anchorStateRegistry", "gameType", "gameArgs"}) {
 				return nil, fmt.Errorf("unexpected SetDisputeGameImpl input fields")
 			}
-			typed = &m
-		case "run(address)":
-			legacy = &m
+			method = &m
 		}
-	}
-	method := typed
-	if method == nil {
-		method = legacy
 	}
 	if method == nil {
 		return nil, fmt.Errorf("unsupported SetDisputeGameImpl.run ABI")
 	}
-	args := method.Inputs
-	if typed == nil {
-		// LegacyGameInput.sol expands this tuple into the input contract's
-		// getters before invoking the release's original run(address) method.
-		tuple, err := forge.GoStructToABITuple(reflect.TypeFor[gameRegistration](), "Input")
-		if err != nil {
-			return nil, err
-		}
-		args = abi.Arguments{{Type: tuple}}
-	}
 	return func(in SetDisputeGameImplInput) error {
 		input := gameRegistration{in.Factory, in.Impl, in.AnchorStateRegistry, in.GameType, in.GameArgs}
-		encoded, err := args.Pack(input)
+		encoded, err := method.Inputs.Pack(input)
 		if err != nil {
 			return err
 		}

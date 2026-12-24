@@ -2,15 +2,9 @@ package forge
 
 import (
 	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,59 +46,33 @@ func TestDecodeTransaction(t *testing.T) {
 	}
 }
 
-func TestReadSimulation(t *testing.T) {
-	const chainID = 31337
-	const header = `{"chain":31337,"transactions":[`
-	const call = header + `{"transactionType":"CALL","transaction":` + testTransaction + `}]}`
-	create := strings.ReplaceAll(strings.Replace(call, "CALL", "CREATE", 1), `"0x0000000000000000000000000000000000000054"`, "null")
-	result := func(first, end uint64) []byte {
-		integer := abi.Type{T: abi.UintTy, Size: 64}
-		outputs := abi.Arguments{{Type: integer}, {Type: integer}, {Type: abi.Type{T: abi.BytesTy}}}
-		raw, err := outputs.Pack(first, end, []byte{0xfa})
-		require.NoError(t, err)
-		return []byte(fmt.Sprintf("{\"success\":true,\"returned\":%q}\nTransactions saved to broadcast/...", hexutil.Encode(raw)))
-	}
-	good := result(3, 4)
-	for _, tt := range []struct {
-		name      string
-		stdout    []byte
-		manifests []string
-		err       string
-	}{
-		{"call", good, []string{call}, ""},
-		{"create", good, []string{create}, ""},
-		{"no broadcasts", result(3, 3), nil, ""},
-		{"missing manifest", good, nil, "expected one"},
-		{"multiple manifests", good, []string{call, call}, "expected one"},
-		{"truncated", good, []string{header}, "invalid forge transaction file"},
-		{"missing list", good, []string{`{"chain":31337}`}, "no transaction list"},
-		{"partial list", result(3, 5), []string{call}, "recorded 1 transactions, expected 2"},
-		{"unexpected list", result(3, 3), []string{call}, "recorded 1 transactions, expected 0"},
-		{"wrong chain", good, []string{strings.Replace(call, "31337", "1", 1)}, "does not match chain"},
-		{"bad create", good, []string{strings.Replace(call, "CALL", "CREATE", 1)}, "has a target"},
-		{"bad call", good, []string{strings.Replace(create, "CREATE", "CALL", 1)}, "has no target"},
-		{"unsupported", good, []string{strings.Replace(call, "CALL", "OTHER", 1)}, "unsupported forge transaction kind"},
-		{"wrong start", result(2, 3), []string{call}, "invalid simulated nonce range"},
-		{"end before start", result(3, 2), nil, "invalid simulated nonce range"},
-		{"failed", []byte(`{"success":false,"returned":"0x"}`), nil, "did not report success"},
-		{"bad return", []byte(`{"success":true,"returned":"0x00"}`), nil, "invalid BundleLive output"},
+// TestDecodeTransactionOfflineCreate checks the contract creation of a run without an RPC, which
+// forge records without a chain ID.
+func TestDecodeTransactionOfflineCreate(t *testing.T) {
+	out, err := decodeTransaction([]byte(`{"from":"0x0000000000000000000000000000000000000046","to":null,"nonce":"0x1","value":"0x0","input":"0x60"}`))
+	require.NoError(t, err)
+	require.Nil(t, out.To)
+	require.Nil(t, out.ChainID)
+}
+
+func TestScriptTransactions(t *testing.T) {
+	const valid = `{"success":true,"returned":"0x","broadcastable_transactions":[` + testTransaction + `]}`
+	result, err := parseResultLine([]byte(valid))
+	require.NoError(t, err)
+	run, err := result.scriptRun()
+	require.NoError(t, err)
+	require.Len(t, run.Transactions, 1)
+	require.Equal(t, common.Address{19: 'T'}, *run.Transactions[0].To)
+	for _, line := range []string{
+		`{"success":false,"returned":"0x","broadcastable_transactions":[]}`,
+		`{"success":true,"broadcastable_transactions":[]}`,
+		`{"success":true,"returned":"0x"}`,
+		`{"success":true,"returned":"0x","broadcastable_transactions":[` + testTransaction + `,{}]}`,
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			for i, manifest := range tt.manifests {
-				path := filepath.Join(dir, "BundleLive.s.sol", "31337", "dry-run")
-				require.NoError(t, os.MkdirAll(path, 0700))
-				require.NoError(t, os.WriteFile(filepath.Join(path, fmt.Sprintf("run-%d-latest.json", i)), []byte(manifest), 0600))
-			}
-			out, txs, err := readSimulation(tt.stdout, dir, chainID, 3)
-			if tt.err != "" {
-				require.ErrorContains(t, err, tt.err)
-				require.Nil(t, txs)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, []byte{0xfa}, out)
-			require.Len(t, txs, len(tt.manifests))
-		})
+		result, err := parseResultLine([]byte(line))
+		require.NoError(t, err)
+		run, err := result.scriptRun()
+		require.Error(t, err)
+		require.Empty(t, run.Transactions)
 	}
 }

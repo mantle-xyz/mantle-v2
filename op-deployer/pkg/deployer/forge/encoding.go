@@ -168,3 +168,14 @@ func (d *BytesScriptDecoder[T]) Decode(rawOutput []byte) (T, error) {
 
 	return ConvertAnonStructToTyped[T](unpacked[0])
 }
+
+var bytesArguments = abi.Arguments{{Type: abi.Type{T: abi.BytesTy}}}
+
+// unpackBytes decodes the return data of a function that returns bytes.
+func unpackBytes(returned []byte) ([]byte, error) {
+	values, err := bytesArguments.Unpack(returned)
+	if err != nil {
+		return nil, err
+	}
+	return values[0].([]byte), nil
+}

@@ -27,6 +27,9 @@ func loadBundleScript(fs foundry.ArtifactsFS, name string, call func(abi.ABI, []
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", name, err)
 	}
+	if err := forge.CheckEntrypoint(name, a.ABI); err != nil {
+		return nil, err
+	}
 	return &bundleScript{name: name, contract: a.ABI, call: call}, nil
 }
 
@@ -45,7 +48,22 @@ func NewMantleGenesisScripts(ctx context.Context, bundle *forge.GenesisBundle, a
 }
 
 func NewMantleLiveScripts(ctx context.Context, live *ForgeLive) (*MantleScripts, error) {
-	return newMantleBundleScripts(live.scriptLoader(ctx))
+	// Each Mantle stage has a fixed broadcast sequence. Keep the checks local:
+	// generic OP scripts may legitimately find an existing deployment and emit nothing.
+	return newMantleBundleScripts(func(name string, readOnly bool) (forge.ForgeScript, error) {
+		var required int
+		switch name {
+		case "DeployProxies":
+			required = 14 // Nine creations, four configuration calls and AddressManager ownership.
+		case "DeployImplementations":
+			required = 7 // One creation per implementation.
+		case "DeployOPChain":
+			required = 8 // Seven proxy upgrades and ProxyAdmin ownership.
+		default:
+			return nil, fmt.Errorf("unknown Mantle deployment script %s", name)
+		}
+		return live.liveScript(ctx, name, readOnly, required)
+	})
 }
 
 func newMantleBundleScripts(load scriptLoader) (*MantleScripts, error) {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -146,9 +147,19 @@ func TestReplayRejectsPartialBatch(t *testing.T) {
 	id := big.NewInt(900)
 	tx := forge.Transaction{From: from, ChainID: (*hexutil.Big)(id), Value: new(hexutil.U256)}
 	// A valid first transaction must not be sent if the last nonce is a duplicate.
-	txs, err := replayBroadcasts([]forge.Transaction{tx, tx}, id, from, 0)
+	txs, err := replayBroadcasts([]forge.Transaction{tx, tx}, id, from, 0, 2)
 	require.ErrorContains(t, err, "nonce mismatch")
 	require.Nil(t, txs)
+
+	// Even a contiguous list cannot be replayed if Forge dropped the last transaction.
+	for _, list := range [][]forge.Transaction{nil, {tx}, {tx, tx, tx}} {
+		txs, err := replayBroadcasts(list, id, from, 0, 2)
+		require.ErrorContains(t, err, "incomplete simulation")
+		require.Nil(t, txs)
+	}
+	txs, err = replayBroadcasts(nil, id, from, 0, 0)
+	require.NoError(t, err)
+	require.Empty(t, txs)
 }
 
 func TestCheckScriptOutput(t *testing.T) {
@@ -195,6 +206,12 @@ func TestForgeLiveMantleProxies(t *testing.T) {
 	require.NoError(t, requireReplayNonce(ctx, client, from, 14))
 	require.Equal(t, crypto.CreateAddress(from, 0), out.AddressManager)
 	require.Equal(t, crypto.CreateAddress(from, 1), out.ProxyAdmin)
+	for contract, owner := range map[common.Address]common.Address{out.AddressManager: out.ProxyAdmin, out.ProxyAdmin: from} {
+		call := ethereum.CallMsg{To: &contract, Data: crypto.Keccak256([]byte("owner()"))[:4]}
+		data, err := client.CallContract(ctx, call, nil)
+		require.NoError(t, err)
+		require.Equal(t, common.LeftPadBytes(owner.Bytes(), 32), data, contract)
+	}
 	for _, addr := range []common.Address{out.AddressManager, out.ProxyAdmin, out.SystemConfigProxy, out.OptimismPortalProxy, out.L1StandardBridgeProxy, out.L2OutputOracleProxy} {
 		code, err := client.CodeAt(ctx, addr, nil)
 		require.NoError(t, err)

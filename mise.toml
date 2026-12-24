@@ -32,9 +32,9 @@ svm-rs = "0.5.19"
 # Foundry is a special case because it supplies multiple binaries at the same
 # GitHub release, so we need to use the aliasing trick to get mise to not error
 # Pin the same stable release for local development, CI and op-deployer.
-forge = "1.8.3"
-cast = "1.8.3"
-anvil = "1.8.3"
+forge = "1.10.1"
+cast = "1.10.1"
+anvil = "1.10.1"
 
 # Other dependencies
 codecov-uploader = "0.8.0"

@@ -66,7 +66,32 @@ func TestGenesisL2(t *testing.T) {
 	require.Equal(t, g.Config.MantleArsiaTime, r.MantleArsiaTime)
 }
 
-func TestGenesisL2MissingForge(t *testing.T) {
+func TestGenesisL2InvalidForkSchedule(t *testing.T) {
+	root, err := opservice.FindMonorepoRoot(".")
+	require.NoError(t, err)
+	for _, test := range []struct{ name, config, want string }{
+		{"missing minimum fork", "{}", "ProxyOwnerUpgrade must be active at genesis"},
+		{"missing predecessor", `{"l2GenesisMantleArsiaTimeOffset":"0x0"}`, "prior fork mantle_limb missing"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			require.NoError(t, os.WriteFile(path, []byte(test.config), 0600))
+			app := &cli.App{Commands: Subcommands}
+			out := filepath.Join(dir, "genesis.json")
+			err := app.RunContext(t.Context(), []string{"genesis", "l2",
+				"--l1-rpc", "http://127.0.0.1:0", "--foundry-dir", dir,
+				"--deploy-config", path,
+				"--l1-deployments", filepath.Join(root, "op-chain-ops/genesis/testdata/l1-deployments.json"),
+				"--outfile.l2", out,
+			})
+			require.ErrorContains(t, err, test.want)
+			require.NoFileExists(t, out)
+		})
+	}
+}
+
+func TestGenesisL2MissingArtifacts(t *testing.T) {
 	root, err := opservice.FindMonorepoRoot(".")
 	require.NoError(t, err)
 	dir := t.TempDir()
@@ -81,9 +106,7 @@ func TestGenesisL2MissingForge(t *testing.T) {
 		"--l1-deployments", filepath.Join(root, "op-chain-ops/genesis/testdata/l1-deployments.json"),
 		"--outfile.l2", out,
 	})
-	require.ErrorContains(t, err, "could not find binary")
+	require.ErrorContains(t, err, "missing L2Genesis artifact")
 	require.NoFileExists(t, out)
-	files, err := os.ReadDir(filepath.Join(dir, ".testdata"))
-	require.NoError(t, err)
-	require.Empty(t, files)
+	require.NoDirExists(t, filepath.Join(dir, ".testdata"))
 }

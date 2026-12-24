@@ -33,7 +33,6 @@ func opGenesis(t *testing.T) (*Scripts, *forge.GenesisState) {
 	state := forge.NewGenesisState(common.Address{1}, 900, true)
 	bundle, err := forge.NewGenesisBundle(t.Context(), artifacts.FS, state)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, bundle.Close()) })
 	scripts, err := NewGenesisScripts(t.Context(), bundle, artifacts.FS, GameScripts{Alphabet: true, MIPS: true})
 	require.NoError(t, err)
 	return scripts, state

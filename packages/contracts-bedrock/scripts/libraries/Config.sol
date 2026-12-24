@@ -107,6 +107,21 @@ library Config {
     /// @notice Foundry cheatcode VM.
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
+    /// @notice Returns the state to load for an offline op-deployer run, or "".
+    function opDeployerStateIn() internal view returns (string memory) {
+        return vm.envOr("OP_DEPLOYER_STATE_IN", string(""));
+    }
+
+    /// @notice Returns the file to which an op-deployer script run dumps the genesis state, or "".
+    function opDeployerStateOut() internal view returns (string memory) {
+        return vm.envOr("OP_DEPLOYER_STATE_OUT", string(""));
+    }
+
+    /// @notice Returns the file to which an op-deployer run writes the sender's nonce and balance.
+    function opDeployerSenderOut() internal view returns (string memory) {
+        return vm.envString("OP_DEPLOYER_SENDER_OUT");
+    }
+
     /// @notice Returns the path on the local filesystem where the deployment artifact is
     ///         written to disk after doing a deployment.
     function deploymentOutfile() internal view returns (string memory env_) {

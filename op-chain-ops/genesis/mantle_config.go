@@ -276,6 +276,12 @@ func (d *UpgradeScheduleDeployConfig) ActivateMantleForkAtGenesis(fork rollup.Ma
 	d.ActivateMantleForkAtOffset(fork, 0)
 }
 
+// MantleCheck must validate all initialization fields. Otherwise the embedded
+// upgrade schedule promotes its own MantleCheck and skips the other checks.
+func (d *L2InitializationConfig) MantleCheck(logger log.Logger) error {
+	return mantleCheckConfigBundle(d, logger)
+}
+
 // MantleCheck performs Mantle-specific validation that allows multiple forks to activate at the same time.
 // This uses mantleCheckConfigBundle which will call MantleCheck() on UpgradeScheduleDeployConfig,
 // allowing Arsia fork to activate all constituent OP Stack forks simultaneously.

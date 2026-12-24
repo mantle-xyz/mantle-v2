@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.15;
 
+import { DeployState } from "scripts/libraries/DeployState.sol";
 import { Script } from "forge-std/Script.sol";
 
 // Libraries
@@ -20,6 +21,14 @@ import { DeployUtils } from "scripts/libraries/DeployUtils.sol";
 import { Solarray } from "scripts/libraries/Solarray.sol";
 
 contract DeployImplementations is Script {
+    /// @notice Native entrypoint for op-deployer.
+    function runWithBytes(bytes memory _input) public returns (bytes memory) {
+        DeployState.load();
+        bytes memory result = abi.encode(run(abi.decode(_input, (Input))));
+        DeployState.dump(msg.sender);
+        return result;
+    }
+
     struct Input {
         address systemConfigOwner;
         bytes32 systemConfigBatcherHash;
@@ -79,6 +88,7 @@ contract DeployImplementations is Script {
         assertValidInput(_input);
 
         // Deploy the implementations.
+        // Keep the 7 broadcasts in sync with NewMantleLiveScripts in op-deployer/pkg/deployer/opcm/mantle_genesis.go.
         vm.startBroadcast(_deployer);
 
         deploySystemConfigImpl(_input, output_);
@@ -157,7 +167,8 @@ contract DeployImplementations is Script {
                 _name: "L1StandardBridge",
                 _args: DeployUtils.encodeConstructor(
                     abi.encodeCall(
-                        IL1StandardBridge.__constructor__, (payable(address(_input.l1CrossDomainMessenger)), _input.l1MNT)
+                        IL1StandardBridge.__constructor__,
+                        (payable(address(_input.l1CrossDomainMessenger)), _input.l1MNT)
                     )
                 )
             })

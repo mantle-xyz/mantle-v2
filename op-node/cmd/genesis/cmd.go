@@ -53,7 +53,7 @@ var (
 	}
 	foundryDirFlag = &cli.PathFlag{
 		Name:  "foundry-dir",
-		Usage: "Path to the contracts-bedrock project for offline Forge generation (defaults to the source checkout)",
+		Usage: "Path to the built contracts-bedrock project (overrides the checkout artifacts.tzst and local build)",
 	}
 	l2AllocsFlag = &cli.StringFlag{
 		Name:  "l2-allocs",
@@ -158,8 +158,12 @@ var Subcommands = cli.Commands{
 			}
 			config.SetDeployments(deployments)
 
+			input, err := l2genesis.FromConfig(config)
+			if err != nil {
+				return fmt.Errorf("deploy config at %s invalid: %w", deployConfig, err)
+			}
 			logger.Info("Generating L2 genesis with Forge", "id", config.L2ChainID)
-			l2Allocs, err := l2genesis.Generate(ctx.Context, ctx.Path(foundryDirFlag.Name), common.Address{0x01}, l2genesis.FromConfig(config))
+			l2Allocs, err := l2genesis.GenerateWithLogger(ctx.Context, logger, ctx.Path(foundryDirFlag.Name), common.Address{0x01}, input)
 			if err != nil {
 				return fmt.Errorf("failed to generate L2 genesis: %w", err)
 			}
@@ -193,7 +197,7 @@ var Subcommands = cli.Commands{
 
 			// Sanity check the config. Do this after filling in the L1StartingBlockTag
 			// if it is not defined.
-			if err := config.Check(logger); err != nil {
+			if err := config.MantleCheck(logger); err != nil {
 				return err
 			}
 

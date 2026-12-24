@@ -210,7 +210,8 @@ func TestSyncStatus(t *testing.T) {
 	safeReader := &mockSafeDBReader{}
 	rng := rand.New(rand.NewSource(1234))
 	status := randomSyncStatus(rng)
-	drClient.On("SyncStatus").Return(status)
+	drClient.On("SyncStatus").Return((*eth.SyncStatus)(nil)).Once()
+	drClient.On("SyncStatus").Return(status).Once()
 
 	rpcCfg := &oprpc.CLIConfig{
 		ListenAddr: "localhost",
@@ -226,12 +227,17 @@ func TestSyncStatus(t *testing.T) {
 		require.NoError(t, server.Stop())
 	}()
 
-	client, err := rpcclient.NewRPC(context.Background(), log, "http://"+server.Endpoint(), rpcclient.WithDialAttempts(3))
-	assert.NoError(t, err)
+	client, err := rpcclient.NewRPC(t.Context(), log, "http://"+server.Endpoint(), rpcclient.WithDialAttempts(3))
+	require.NoError(t, err)
+	defer client.Close()
+
+	// An empty result must encode as null and leave the RPC server usable.
+	var empty json.RawMessage
+	require.NoError(t, client.CallContext(t.Context(), &empty, "optimism_syncStatus"))
+	require.JSONEq(t, "null", string(empty))
 
 	var out *eth.SyncStatus
-	err = client.CallContext(context.Background(), &out, "optimism_syncStatus")
-	assert.NoError(t, err)
+	require.NoError(t, client.CallContext(t.Context(), &out, "optimism_syncStatus"))
 	assert.Equal(t, status, out)
 }
 

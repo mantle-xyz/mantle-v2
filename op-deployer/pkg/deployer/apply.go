@@ -188,6 +188,25 @@ type ApplyPipelineOpts struct {
 	PreStateBuilder    pipeline.PreStateBuilder
 }
 
+func checkGenesisInputs(intent *state.Intent, st *state.State, deployer common.Address) error {
+	// Forge starts with empty L1 allocs. Reusing deployment records would skip
+	// contracts and overwrite the saved state with an incomplete genesis.
+	// A CREATE2 salt alone is safe to reuse before the first deployment.
+	if st == nil || len(st.Chains) != 0 || st.SuperchainDeployment != nil || st.ImplementationsDeployment != nil ||
+		st.L1StateDump != nil || st.L1DevGenesis != nil || st.AppliedIntent != nil {
+		return fmt.Errorf("genesis requires fresh deployment state: initialize a new workdir instead of reusing state.json")
+	}
+
+	// The deployer is removed from the genesis after the last script. Its CREATE
+	// nonce cannot be reset safely on a funded account (upstream OP #24173).
+	if intent.L1DevGenesisParams != nil {
+		if _, ok := intent.L1DevGenesisParams.Prefund[deployer]; ok {
+			return fmt.Errorf("l1DevGenesisParams.prefund has an entry for the deployer %s, whose account a genesis apply removes from the L1 genesis; prefund another account instead", deployer)
+		}
+	}
+	return nil
+}
+
 func ApplyPipeline(
 	ctx context.Context,
 	opts ApplyPipelineOpts,
@@ -205,7 +224,7 @@ func ApplyPipeline(
 		deployer = crypto.PubkeyToAddress(opts.DeployerPrivateKey.PublicKey)
 	}
 	if opts.DeploymentTarget == DeploymentTargetGenesis {
-		if err := checkNoL1DeployerPrefund(intent, deployer); err != nil {
+		if err := checkGenesisInputs(intent, st, deployer); err != nil {
 			return err
 		}
 	}
@@ -235,6 +254,10 @@ func ApplyPipeline(
 		L2: l2ArtifactsFS,
 	}
 
+	if err := pipeline.PreflightL2Genesis(ctx, intent, bundle, st, false); err != nil {
+		return err
+	}
+
 	var l1Client *ethclient.Client
 	var live *opcm.ForgeLive
 	var genesis *forge.GenesisState
@@ -254,7 +277,6 @@ func ApplyPipeline(
 		if errBundle != nil {
 			return fmt.Errorf("prepare L1 genesis: %w", errBundle)
 		}
-		defer runner.Close()
 		opcmScripts, err = opcm.NewGenesisScripts(ctx, runner, bundle.L1, games)
 	default:
 		return fmt.Errorf("invalid deployment target: '%s'", opts.DeploymentTarget)

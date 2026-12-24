@@ -4,18 +4,22 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/ethereum-optimism/optimism/op-service/apis"
 	"github.com/ethereum-optimism/optimism/op-service/client"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/testlog"
+	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/log"
 	gn "github.com/ethereum/go-ethereum/node"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -38,6 +42,39 @@ func TestHandler(t *testing.T) {
 	require.NoError(t, h.AddAPIToRPC("/extra", rpcEntry))
 
 	// WS-RPC / HTTP-RPC / health are tested in server_test.go
+}
+
+// Geth calls MarshalJSON directly on top-level RPC results, including typed
+// nil pointers. json.Marshal alone would hide a nil-unsafe receiver.
+func TestRPCNilPointerResults(t *testing.T) {
+	for _, api := range []reflect.Type{
+		reflect.TypeFor[apis.RollupNodeServer](),
+		reflect.TypeFor[apis.OpnodeAdminServer](),
+		reflect.TypeFor[apis.P2PClient](),
+		reflect.TypeFor[apis.OPStackAPI](),
+		reflect.TypeFor[apis.BatcherAdminServer](),
+		reflect.TypeFor[apis.ProposerAdminServer](),
+		reflect.TypeFor[*txmgr.SimpleTxmgrAPI](),
+	} {
+		for i := 0; i < api.NumMethod(); i++ {
+			method := api.Method(i)
+			if method.Type.NumOut() == 0 || method.Type.Out(0).Kind() != reflect.Pointer {
+				continue
+			}
+			t.Run(api.String()+"/"+method.Name, func(t *testing.T) {
+				result := reflect.Zero(method.Type.Out(0)).Interface()
+				var data []byte
+				var err error
+				if m, ok := result.(json.Marshaler); ok {
+					require.NotPanics(t, func() { data, err = m.MarshalJSON() })
+				} else {
+					data, err = json.Marshal(result)
+				}
+				require.NoError(t, err)
+				require.JSONEq(t, "null", string(data))
+			})
+		}
+	}
 }
 
 func TestHandlerAuthentication(t *testing.T) {

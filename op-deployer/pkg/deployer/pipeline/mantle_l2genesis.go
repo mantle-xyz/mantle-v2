@@ -34,14 +34,35 @@ func GenerateMantleL2Genesis(ctx context.Context, pEnv *Env, intent *state.Inten
 
 	lgr.Info("generating Mantle L2 genesis", "id", chainID.Hex())
 
-	overrides, schedule, err := calculateMantleL2GenesisOverrides(intent, thisIntent)
+	input, err := mantleL2GenesisInput(intent, thisIntent, thisChainState)
 	if err != nil {
-		return fmt.Errorf("failed to calculate L2 genesis overrides: %w", err)
+		return err
+	}
+	dump, err := l2genesis.GenerateFromArtifacts(ctx, bundle.L2, pEnv.Deployer, input.L2ChainID, input)
+	if err != nil {
+		return fmt.Errorf("generate L2 genesis with Forge: %w", err)
 	}
 
-	input := l2genesis.Input{
+	thisChainState.Allocs = &state.GzipData[foundry.ForgeAllocs]{
+		Data: dump,
+	}
+	return nil
+}
+
+func mantleL2GenesisInput(intent *state.Intent, thisIntent *state.ChainIntent, thisChainState *state.ChainState) (l2genesis.Input, error) {
+	overrides, schedule, err := calculateMantleL2GenesisOverrides(intent, thisIntent)
+	if err != nil {
+		return l2genesis.Input{}, fmt.Errorf("failed to calculate L2 genesis overrides: %w", err)
+	}
+
+	fork, err := l2genesis.MantleFork(schedule)
+	if err != nil {
+		return l2genesis.Input{}, err
+	}
+
+	return l2genesis.Input{
 		L1ChainID:                   new(big.Int).SetUint64(intent.L1ChainID),
-		L2ChainID:                   chainID.Big(),
+		L2ChainID:                   thisIntent.ID.Big(),
 		L1CrossDomainMessengerProxy: thisChainState.L1CrossDomainMessengerProxy,
 		L1StandardBridgeProxy:       thisChainState.L1StandardBridgeProxy,
 		L1ERC721BridgeProxy:         thisChainState.L1Erc721BridgeProxy,
@@ -53,18 +74,9 @@ func GenerateMantleL2Genesis(ctx context.Context, pEnv *Env, intent *state.Inten
 		OperatorFeeVaultRecipient:   thisIntent.OperatorFeeVaultRecipient,
 		GasPriceOracleOwner:         thisIntent.GasPriceOracleOwner,
 		GasPriceOracleTokenRatio:    new(big.Int).SetUint64(thisIntent.GasPriceOracleTokenRatio),
-		MantleFork:                  big.NewInt(schedule.SolidityMantleForkNumber(1)),
+		MantleFork:                  fork,
 		FundDevAccounts:             overrides.FundDevAccounts,
-	}
-	dump, err := l2genesis.GenerateFromArtifacts(ctx, bundle.L2, pEnv.Deployer, input)
-	if err != nil {
-		return fmt.Errorf("generate L2 genesis with Forge: %w", err)
-	}
-
-	thisChainState.Allocs = &state.GzipData[foundry.ForgeAllocs]{
-		Data: dump,
-	}
-	return nil
+	}, nil
 }
 
 func calculateMantleL2GenesisOverrides(intent *state.Intent, thisIntent *state.ChainIntent) (l2GenesisOverrides, *genesis.UpgradeScheduleDeployConfig, error) {
@@ -103,5 +115,9 @@ func calculateMantleL2GenesisOverrides(intent *state.Intent, thisIntent *state.C
 // DefaultMantleL2GenesisStates generates a standalone genesis from the local contracts project.
 func DefaultMantleL2GenesisStates(logger log.Logger, deployer common.Address, config *genesis.DeployConfig) (*foundry.ForgeAllocs, error) {
 	logger.Info("generating L2 genesis with Forge", "id", config.L2ChainID)
-	return l2genesis.Generate(context.Background(), "", deployer, l2genesis.FromConfig(config))
+	input, err := l2genesis.FromConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	return l2genesis.GenerateWithLogger(context.Background(), logger, "", deployer, input)
 }

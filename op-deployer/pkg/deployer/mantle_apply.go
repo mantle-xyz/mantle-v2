@@ -11,7 +11,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/forge"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/opcm"
 	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/pipeline"
-	"github.com/ethereum-optimism/optimism/op-deployer/pkg/deployer/state"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -37,7 +36,7 @@ func MantleApplyPipeline(
 	}
 
 	if opts.DeploymentTarget == DeploymentTargetGenesis {
-		if err := checkNoL1DeployerPrefund(intent, deployer); err != nil {
+		if err := checkGenesisInputs(intent, st, deployer); err != nil {
 			return err
 		}
 	}
@@ -63,6 +62,10 @@ func MantleApplyPipeline(
 		L2: l2ArtifactsFS,
 	}
 
+	if err := pipeline.PreflightL2Genesis(ctx, intent, bundle, st, true); err != nil {
+		return err
+	}
+
 	var l1Client *ethclient.Client
 	var live *opcm.ForgeLive
 	var genesis *forge.GenesisState
@@ -86,7 +89,6 @@ func MantleApplyPipeline(
 		if err != nil {
 			return fmt.Errorf("prepare Mantle L1 genesis: %w", err)
 		}
-		defer runner.Close()
 		mantleScripts, err = opcm.NewMantleGenesisScripts(ctx, runner, bundle.L1)
 		if err != nil {
 			return fmt.Errorf("load Mantle genesis scripts: %w", err)
@@ -220,17 +222,5 @@ func MantleApplyPipeline(
 		return fmt.Errorf("failed to write state: %w", err)
 	}
 
-	return nil
-}
-
-// The deployer is removed from the genesis after the last script. Its CREATE
-// nonce cannot be reset safely on a funded account (upstream OP #24173).
-func checkNoL1DeployerPrefund(intent *state.Intent, deployer common.Address) error {
-	if intent.L1DevGenesisParams == nil {
-		return nil
-	}
-	if _, ok := intent.L1DevGenesisParams.Prefund[deployer]; ok {
-		return fmt.Errorf("l1DevGenesisParams.prefund has an entry for the deployer %s, whose account a genesis apply removes from the L1 genesis; prefund another account instead", deployer)
-	}
 	return nil
 }

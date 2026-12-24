@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.15;
 
+import { DeployState } from "scripts/libraries/DeployState.sol";
 import { Script } from "forge-std/Script.sol";
 import { console2 as console } from "forge-std/console2.sol";
 
@@ -20,11 +21,18 @@ import { IOptimismPortal } from "interfaces/L1/IOptimismPortal.sol";
 import { IOptimismMintableERC20Factory } from "interfaces/universal/IOptimismMintableERC20Factory.sol";
 import { IL1ERC721Bridge } from "interfaces/L1/IL1ERC721Bridge.sol";
 import { ISystemConfig } from "interfaces/L1/ISystemConfig.sol";
-import { IOwnable } from "interfaces/universal/IOwnable.sol";
 import { IAddressManager } from "interfaces/legacy/IAddressManager.sol";
 import { IResourceMetering } from "interfaces/L1/IResourceMetering.sol";
 
 contract DeployOPChain is Script {
+    /// @notice Native entrypoint for op-deployer.
+    function runWithBytes(bytes memory _input) public returns (bytes memory) {
+        DeployState.load();
+        run(abi.decode(_input, (Input)));
+        DeployState.dump(msg.sender);
+        return "";
+    }
+
     struct Input {
         IProxyAdmin proxyAdmin;
         IOptimismPortal optimismPortalImpl;
@@ -62,12 +70,13 @@ contract DeployOPChain is Script {
     }
 
     function _run(Input memory _input, address _deployer) internal {
+        // Keep the 8 broadcasts in sync with NewMantleLiveScripts in op-deployer/pkg/deployer/opcm/mantle_genesis.go.
         _initializeProxies(_input, _deployer);
 
-        address proxyAdmin = address(_input.proxyAdmin);
-        address finalSystemOwner = _input.finalSystemOwner;
         vm.broadcast(_deployer);
-        _transferOwnership(proxyAdmin, finalSystemOwner);
+        _input.proxyAdmin.transferOwnership(_input.finalSystemOwner);
+
+        require(_input.proxyAdmin.owner() == _input.finalSystemOwner, "DeployOPChain: ProxyAdmin owner mismatch");
     }
 
     function _initializeProxies(Input memory _input, address _deployer) internal {
@@ -82,10 +91,6 @@ contract DeployOPChain is Script {
         initializeL2OutputOracle(_input);
         initializeOptimismPortal(_input);
         vm.stopBroadcast();
-    }
-
-    function _transferOwnership(address _contract, address _newOwner) internal {
-        IOwnable(_contract).transferOwnership(_newOwner);
     }
 
     /// @notice Returns the default resource config. We encourage using interface instead of the original contract.
